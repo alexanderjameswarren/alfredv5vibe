@@ -2973,3 +2973,74 @@ The field names are the data runs thread's own. Built in runContract.js `request
 - **Database:** 17.11's three items stand. The queue doesn't check operation.steps' keys, and compares operation.steps whole under "other details", so a data operation's steps (files and hashes included) must equal its pre-check's. Item 2 there already names steps[i].file and file_sha256 for the correct function's file edit. Nothing here blocks queueing.
 - Deployed at s37b: switchboard-runner v27 and mcp v237. Each answers an unauthenticated POST with its own 401.
 
+### 17.13 s38: O25 (a delete's and an undelete's pre-check, result.reads) and O26 (undo.cannot_undo) (2026-11-28; deployed at s38b)
+
+The names are the data runs thread's own, as agreed with the hub. The rules live in runContract.js, shared by the page, the queue and correct tools, and the runner.
+
+- **O25, step codes.** All are in the Production pre-check group, on production.
+  - A delete's pre-check lists `count_children`, `check_blanked_links`, `check_blocking_links` and `login_can_delete` (DELETE_PRECHECK_STEPS). It checks login_can_delete in place of login_can_change.
+  - An undelete's lists `check_in_bin`, `check_parents_exist` and `check_unique_unused` (UNDELETE_PRECHECK_STEPS), and keeps login_can_change, in a restore's words.
+  - Refused:
+    - a pre-check missing its codes ("Add the delete's pre-check steps: …");
+    - a code on any other operation ("Fix steps[i]: count_children is for a delete's pre-check only.");
+    - login_can_change on a delete ("…checks login_can_delete, not login_can_change.");
+    - any of them off the pre-check, by its group.
+  - A correction reruns them with the count check, or the login check for login_can_delete.
+  - "Run the pre-check and rehearsal again" lists the operation's own codes.
+  - **Wording**, each in plain words:
+    - "Count the child records that would be deleted with the N records."
+    - "Count the links on other records that the delete would leave blank."
+    - "Count the links on other records that would stop the delete."
+    - "Check the login doing the delete may delete Gift records."
+    - "Confirm the N records are still in the recycle bin, and read the days left before Salesforce empties it."
+    - "Confirm the parent record each one points at still exists, so it can come back."
+    - "Confirm no live record now holds a unique value one of them had, which would stop the restore."
+  - **No update wording on a delete or undelete page.**
+    - login_can_change reads "…doing the restore may restore Gift records from the recycle bin" on an undelete. On a delete, which never lists it, it would read as a delete.
+    - rehearse_operation reads "Run the same delete (restore) and confirm each one is in the recycle bin (is back)".
+    - An undelete's create_test adds "and delete them to the recycle bin", and its rehearse_undo reads "…back in the recycle bin".
+    - Tests check that no delete or undelete pre-check, data operation or undelete page has "may change", "doing the update" or "changed".
+- **O25, result.reads** (`readsProblem`, `readsView`).
+  - The shape is set by the request's operation:
+    - a delete gives exactly `{knock_on_counts: {children, links_blanked, links_blocking}, undo_until}`. Each count is a whole number, 0 or more, and undo_until is an ISO date and time with its zone (`YYYY-MM-DDTHH:MM[:SS[.s]]` with Z or ±HH:MM, which must parse);
+    - an undelete gives exactly `{days_left}`, a whole number from 0 to 15.
+  - **Refused** by the runner before anything is stored, with a 400 and the run failed:
+    - reads on any other operation;
+    - a missing or extra key;
+    - any other shape;
+    - reads with ok not true;
+    - reads from a write's or a check's run.
+  - Kept on any run with ok true (a pass or a FAIL), and only when the run has its link's request to check the shape against.
+  - undo_until must name a real day: 2026-02-30 is refused, although Date.parse would roll it over.
+  - The runner keeps reads on the run row's result, beside the checks, and get_switchboard_run shows it in run.result.
+  - On the pre-check (or correction) page the status line adds "The pre-check read:".
+    - A delete shows "11 child records would be deleted with them.", "3 links on other records would be left blank." and "0 links on other records would stop the delete."
+    - It then shows "The recycle bin keeps them until <local time>, so the undo must run before then."
+    - An undelete shows "9 days left before Salesforce empties the recycle bin."
+    - Malformed reads draw nothing.
+- **O26, undo.cannot_undo.** A list of sentences in diagnosis's words.
+  - It goes on a pre-check, a data operation or a correction. Anywhere else it is refused ("Leave undo.cannot_undo out…").
+  - A delete on those pages needs at least one sentence ("Add undo.cannot_undo: …; a delete always has some.").
+  - Any other shape gets "Fix undo.cannot_undo: …".
+  - The page shows it as its own block, "The undo can't put back:" with one bullet per sentence, after the undo line and before Approve. A closed undo has none.
+- **Pretend mode** (simulation.js) has four new scenarios:
+  - `precheck-delete` and `precheck-undelete`, waiting;
+  - `pretend-precheck-delete` and `pretend-precheck-undelete`, finished with a PASS and their reads (pretend scenarios delete_precheck_ok and undelete_precheck_ok).
+  - `dataop-delete` now carries cannot_undo.
+  - Each pretend pre-check carries its data operation's operation and counts, so 259's queue would accept it as that data operation's pre-check (simulation.test.js checks this the way 259 compares).
+  - The RunPage test prints the two pretend pages' text.
+- **Descriptions:** queue_switchboard_run_request names the seven codes, the reads shape and cannot_undo.
+- **What the database still lacks.** Checked live: queue e9327477, correct 8d964aea, preview 97ee0731 and record_run_evidence 5548ba77 are 259's. None mentions the new codes, reads or cannot_undo. No SQL was changed. A later migration must:
+  0. *Queue: the data operation against its pre-check (found in cold review).* 259 compares the operation (minus kind, object, field, value and file) and the counts (minus total, expected, skipped and undo_up_to) whole.
+     - An undelete data operation must carry operation.days_left. A delete may carry counts.children, links_blanked and links_blocking. In both cases the pre-check must carry the same values, or naming it is refused ("the operation's other details", "the count").
+     - These are what the pre-check reads, and days_left drops each day. The later migration should leave operation.days_left and the three knock-on counts out of that comparison, or take them from the pre-check run's reads.
+     - **Until then this does block walking an undelete** unless diagnosis puts the same operation.days_left on both requests: the pre-check's estimate, carried unchanged to the data operation. The pretend pair does this (days_left 9 on both).
+     - A delete is not blocked: the knock-on counts are optional, or the same counts go on both, as the pretend pair does.
+     - A pre-check that carries the counts shows them twice: in its Knock-on row and in "The pre-check read:". The numbers can differ, since the first are diagnosis's and the second the run's.
+  1. *Preview.* `switchboard_run_preview`'s run adds `reads` when `result.reads` is an object, as it does for kept_test_records. Until then a real (or real pretend) page draws no "The pre-check read:" block. The reads are still on the run row, and get_switchboard_run shows them. **This does not block walking a delete or undelete;** only the page's reads block waits.
+  2. *Correct.* `undo.cannot_undo` changes today only with a field, records or records_filter edit, all of which take out the whole of `undo`. A wording edit that changes only those sentences is refused, naming undo.cannot_undo. The later migration should let a wording edit change undo.cannot_undo, since the sentences are wording and rerun nothing. Not blocking: queue a corrected request instead.
+  3. *Queue (optional backstop).* Refuse a delete's pre-check or data operation without undo.cannot_undo, and the seven codes on the wrong operation, as the page's rules already do. Not blocking.
+  - No change is needed for the step codes themselves. The queue checks only keep_test and delete_test, and the correct function checks no step codes. Evidence check names (count, login, …) are unchanged. On the page, a correction reruns the new codes with the count and login checks, so the helper should report them under count and login. **Data runs to confirm.**
+- **Deploy:** held at s38 (the hub held tool changes while two client fixes were mid-run, and the runner also serves the v2 runs). Done at s38b, 2026-11-28, after Alex confirmed at 08:52 that no client work was running: mcp v238 and switchboard-runner v28, from a worktree level with main. Unauthenticated POSTs got each one's own 401 (mcp "Unauthorized"; the runner's /queue `{"ok":false,"error":"unauthorized"}`), with no boot error.
+- **Migration 260 (next):** items 0, 1 and 2 above, in switchboard_queue_run_request, switchboard_run_preview and switchboard_correct_run_request. Item 3 stays optional.
+

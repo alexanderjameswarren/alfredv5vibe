@@ -62,6 +62,17 @@ export const CHECK_STEPS = {
   rehearsal: ['create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'],
   code_review: [],
 };
+/**
+ * s38 (O25): the steps only a delete's or an undelete's pre-check lists (the data runs thread's codes). A delete
+ * checks login_can_delete in place of login_can_change; an undelete keeps login_can_change, in a restore's words.
+ */
+export const DELETE_PRECHECK_STEPS = ['count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete'];
+export const UNDELETE_PRECHECK_STEPS = ['check_in_bin', 'check_parents_exist', 'check_unique_unused'];
+/** s38: the check each of those codes reruns with, for a correction (count, or login). */
+const KIND_STEP_CHECKS = {
+  count_children: 'count', check_blanked_links: 'count', check_blocking_links: 'count', login_can_delete: 'login',
+  check_in_bin: 'count', check_parents_exist: 'count', check_unique_unused: 'count',
+};
 /** The steps a correction runs again, as codes, for its "This run will:". */
 export const rerunSteps = (editKind) => {
   const reruns = EDIT_RERUNS[editKind];
@@ -73,6 +84,8 @@ const plural = (v, one, many = `${one}s`) => (v === 1 ? one : many);
 const recs = (v) => `${n(v)} ${plural(v, 'record')}`;
 /** "A, B and C". */
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+/** s38: the operation's records as people say them: "Gift records". */
+const objectWords = (r) => `${r?.operation?.object_label ?? r?.operation?.object ?? 'these'} records`;
 /** A step's or operation's object as people say it, plural ("Accounts"); the API name when there is none. */
 const pluralLabel = (o) => o?.label_plural ?? o?.object ?? '?';
 // upsert_undo: an upsert's undo deletes what it created and puts the updated records back.
@@ -119,13 +132,40 @@ export const STEPS = {
   // Pre-check page, production reads.
   count_listed: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count how many of the ${recs(r.counts?.expected)} listed still exist.` },
   count_filter: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count what the filter matches now, against diagnosis's expected ${n(r.counts?.expected)}.` },
-  login_can_change: { group: 'Production pre-check', org: 'production', text: (s, r) => `Check the login doing the update may change ${r.operation?.field ?? 'the field'}.` },
+  // s38 (O25): never the update's words on a delete or an undelete.
+  login_can_change: { group: 'Production pre-check', org: 'production', text: (s, r) => {
+    const k = r.operation?.kind;
+    if (k === 'delete') return `Check the login doing the delete may delete ${objectWords(r)}.`;
+    if (k === 'undelete') return `Check the login doing the restore may restore ${objectWords(r)} from the recycle bin.`;
+    return `Check the login doing the update may change ${r.operation?.field ?? 'the field'}.`;
+  } },
+  // s38 (O25): a delete's pre-check (the data runs thread's codes), each in its own words.
+  count_children: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count the child records that would be deleted with the ${recs(r.counts?.expected)}.` },
+  check_blanked_links: { group: 'Production pre-check', org: 'production', text: () => 'Count the links on other records that the delete would leave blank.' },
+  check_blocking_links: { group: 'Production pre-check', org: 'production', text: () => 'Count the links on other records that would stop the delete.' },
+  login_can_delete: { group: 'Production pre-check', org: 'production', text: (s, r) => `Check the login doing the delete may delete ${objectWords(r)}.` },
+  // s38 (O25): an undelete's pre-check.
+  check_in_bin: { group: 'Production pre-check', org: 'production', text: (s, r) => `Confirm the ${recs(r.counts?.expected)} ${plural(r.counts?.expected, 'is', 'are')} still in the recycle bin, and read the days left before Salesforce empties it.` },
+  check_parents_exist: { group: 'Production pre-check', org: 'production', text: () => 'Confirm the parent record each one points at still exists, so it can come back.' },
+  check_unique_unused: { group: 'Production pre-check', org: 'production', text: () => 'Confirm no live record now holds a unique value one of them had, which would stop the restore.' },
   list_automation: { group: 'Production pre-check', org: 'production', text: () => 'List the triggers and flows that fire on save.' },
   save_backup: { group: 'Production pre-check', org: 'production', text: () => "Save the records' current values to your PC as the backup, and send one sample record to Alfred." },
   // Pre-check page, sandbox rehearsal.
-  create_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => (isFilter(r) ? "Create 3 TEST records that match the filter and 1 that doesn't." : 'Create 3 TEST records like the sample.') },
-  rehearse_operation: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => (isFilter(r) ? "Run the same operation and confirm each of the 3 changed and the 1 didn't." : 'Run the same operation and confirm each one changed.') },
-  rehearse_undo: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => 'Run the standard undo and confirm each one is back.' },
+  create_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => {
+    const made = isFilter(r) ? "Create 3 TEST records that match the filter and 1 that doesn't" : 'Create 3 TEST records like the sample';
+    // s38: an undelete rehearses on records in the recycle bin.
+    return r.operation?.kind === 'undelete' ? `${made}, and delete them to the recycle bin.` : `${made}.`;
+  } },
+  rehearse_operation: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => {
+    const k = r.operation?.kind;
+    // s38 (O25): a delete or undelete says what it does, not "changed".
+    if (k === 'delete') return isFilter(r) ? "Run the same delete and confirm each of the 3 is in the recycle bin and the 1 isn't." : 'Run the same delete and confirm each one is in the recycle bin.';
+    if (k === 'undelete') return isFilter(r) ? "Run the same restore and confirm each of the 3 is back and the 1 is still in the recycle bin." : 'Run the same restore and confirm each one is back.';
+    return isFilter(r) ? "Run the same operation and confirm each of the 3 changed and the 1 didn't." : 'Run the same operation and confirm each one changed.';
+  } },
+  rehearse_undo: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => (r.operation?.kind === 'undelete'
+    ? 'Run the standard undo and confirm each one is back in the recycle bin.'
+    : 'Run the standard undo and confirm each one is back.') },
   delete_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => 'Delete the TEST records.' },
   // s34 (O18): in place of delete_test when the request keeps them (the data runs thread's wording).
   keep_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => 'Keep the TEST records in the sandbox for later.' },
@@ -463,7 +503,11 @@ export function runEnd(run) {
 /** The pre-check and rehearsal that "Run the pre-check and rehearsal again" runs, listed in full beneath it. */
 export function rerunRequest(r) {
   const count = r?.selected_by?.kind === 'filter' ? 'count_filter' : 'count_listed';
-  const codes = [count, 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo',
+  // s38 (O25): a delete's or an undelete's pre-check lists its own codes.
+  const kind = r?.operation?.kind;
+  const reads = kind === 'delete' ? [...DELETE_PRECHECK_STEPS.slice(0, 3), 'login_can_delete']
+    : kind === 'undelete' ? [...UNDELETE_PRECHECK_STEPS, 'login_can_change'] : ['login_can_change'];
+  const codes = [count, ...reads, 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo',
     keepsTestRecords(r) ? 'keep_test' : 'delete_test'];
   return { ...r, page: 'precheck', steps: codes.map((code) => ({ code })) };
 }
@@ -542,6 +586,82 @@ export function keptTestLine(r, run) {
   sets.forEach((k) => by.set(k.sandbox, (by.get(k.sandbox) ?? 0) + k.count));
   return [...by].map(([sb, c]) => `${n(c)} TEST ${plural(c, 'record')} kept in ${sb}.`).join(' ');
 }
+/**
+ * s38 (O26): what the undo can't put back, diagnosis's sentences, for its own line before Approve; empty when there
+ * are none, on any other page, or when the list is malformed (requestProblems refuses that at queue time).
+ */
+export function cannotUndoLines(r) {
+  const cu = r?.undo?.cannot_undo;
+  if (!['precheck', 'dataop', 'correction'].includes(r?.page) || !Array.isArray(cu) || !cu.every(text)) return [];
+  return cu.map((s) => s.trim());
+}
+
+/** s38 (O25): the keys of a pre-check's result.reads, and of its knock_on_counts. */
+export const READS_KEYS = ['knock_on_counts', 'undo_until', 'days_left'];
+export const KNOCK_ON_KEYS = ['children', 'links_blanked', 'links_blocking'];
+/** The recycle bin keeps a record 15 days, so an undelete has 0 to 15 days left. */
+export const RECYCLE_BIN_DAYS = 15;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+/** The date part names a real day (Date.parse rolls 2026-02-30 over to 2 March). */
+const realDate = (s) => {
+  const [y, m, d] = s.slice(0, 10).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+};
+
+/**
+ * s38 (O25): why a pre-check's result.reads can't be kept, or null. Its shape, by the operation (kind):
+ * a delete reads {knock_on_counts: {children, links_blanked, links_blocking}, undo_until}, each count a whole number
+ * 0 or more and undo_until an ISO date and time with its zone (when the recycle bin empties); an undelete reads
+ * {days_left}, a whole number 0 to 15. Nothing else, and only from a delete's or an undelete's pre-check.
+ */
+export function readsProblem(reads, kind) {
+  if (!['delete', 'undelete'].includes(kind)) return "reads come only from a delete's or an undelete's pre-check; leave them out.";
+  if (!isPlain(reads)) return 'reads must be an object: {knock_on_counts, undo_until} on a delete, {days_left} on an undelete.';
+  const want = kind === 'delete' ? ['knock_on_counts', 'undo_until'] : ['days_left'];
+  const extra = Object.keys(reads).filter((k) => !want.includes(k));
+  if (extra.length) return `reads on ${kind === 'delete' ? 'a delete' : 'an undelete'} has ${want.join(' and ')} only; leave out ${extra.join(', ')}.`;
+  const lacking = want.filter((k) => reads[k] === undefined);
+  if (lacking.length) return `reads on ${kind === 'delete' ? 'a delete' : 'an undelete'} needs ${lacking.join(' and ')}.`;
+  if (kind === 'delete') {
+    const k = reads.knock_on_counts;
+    if (!isPlain(k) || Object.keys(k).length !== KNOCK_ON_KEYS.length || !KNOCK_ON_KEYS.every((x) => count0(k[x]))) {
+      return 'reads.knock_on_counts must be exactly {children, links_blanked, links_blocking}, each a whole number, 0 or more.';
+    }
+    if (typeof reads.undo_until !== 'string' || !ISO_TIME.test(reads.undo_until) || Number.isNaN(Date.parse(reads.undo_until)) || !realDate(reads.undo_until)) {
+      return 'reads.undo_until must be an ISO date and time with its zone, e.g. 2026-12-12T09:30:00Z: when the recycle bin empties.';
+    }
+    return null;
+  }
+  const d = reads.days_left;
+  return Number.isInteger(d) && d >= 0 && d <= RECYCLE_BIN_DAYS ? null : `reads.days_left must be a whole number from 0 to ${RECYCLE_BIN_DAYS}.`;
+}
+
+/**
+ * s38 (O25): what a pre-check read, for its page, from its run's result.reads: {knock_on: [sentences], undo_until
+ * (an ISO time, which the page writes in local time), days_left (a sentence)}, or null when there are none, the page
+ * isn't a pre-check or correction, or the reads are malformed (never half drawn).
+ */
+export function readsView(r, run) {
+  if (!['precheck', 'correction'].includes(r?.page) || run?.reads === undefined) return null;
+  const kind = r.operation?.kind;
+  if (readsProblem(run.reads, kind)) return null;
+  const x = run.reads;
+  if (kind === 'undelete') {
+    return { knock_on: [], undo_until: null, days_left: `${n(x.days_left)} ${plural(x.days_left, 'day')} left before Salesforce empties the recycle bin.` };
+  }
+  const k = x.knock_on_counts;
+  return {
+    knock_on: [
+      `${n(k.children)} child ${plural(k.children, 'record')} would be deleted with them.`,
+      `${n(k.links_blanked)} ${plural(k.links_blanked, 'link')} on other records would be left blank.`,
+      `${n(k.links_blocking)} ${plural(k.links_blocking, 'link')} on other records would stop the delete.`,
+    ],
+    undo_until: x.undo_until,
+    days_left: null,
+  };
+}
+
 /** s34 (O24): why a delete page can't be drawn: any org other than its one sandbox. Null when it can. */
 export function deletePageOrgProblem(r) {
   if (r?.page !== DELETE_TEST_PAGE) return null;
@@ -900,6 +1020,33 @@ export function requestProblems(r, opts = {}) {
   if (keepsTestRecords(r) && codesHere.includes('delete_test')) out.push('Fix steps: a request that keeps its TEST records lists keep_test, not delete_test.');
   if (!keepsTestRecords(r) && codesHere.includes('keep_test')) out.push('Fix steps: keep_test needs keep_test_records true; otherwise the rehearsal lists delete_test.');
   if (keepsTestRecords(r) && r.page === 'precheck' && !codesHere.includes('keep_test')) out.push('Add the keep_test step: a request that keeps its TEST records says so in its rehearsal.');
+  // s38 (O25): a delete's and an undelete's own pre-check codes, only on that operation; its pre-check lists them all.
+  const opKind = r.operation?.kind;
+  steps.forEach((s, i) => {
+    if (DELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'delete') out.push(`Fix steps[${i}]: ${s.code} is for a delete's pre-check only.`);
+    if (UNDELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'undelete') out.push(`Fix steps[${i}]: ${s.code} is for an undelete's pre-check only.`);
+  });
+  if (r.page === 'precheck' && opKind === 'delete') {
+    const missing = DELETE_PRECHECK_STEPS.filter((c) => !codesHere.includes(c));
+    if (missing.length) out.push(`Add the delete's pre-check steps: ${andList(missing)}.`);
+  }
+  if (r.page === 'precheck' && opKind === 'undelete') {
+    const missing = UNDELETE_PRECHECK_STEPS.filter((c) => !codesHere.includes(c));
+    if (missing.length) out.push(`Add the undelete's pre-check steps: ${andList(missing)}.`);
+  }
+  if (['precheck', 'correction'].includes(r.page) && opKind === 'delete' && codesHere.includes('login_can_change')) {
+    out.push("Fix steps: a delete's pre-check checks login_can_delete, not login_can_change.");
+  }
+  // s38 (O26): what the undo can't put back, in diagnosis's words; a delete always has some.
+  const cu = r.undo?.cannot_undo;
+  const CU_PAGES = ['precheck', 'dataop', 'correction'];
+  if (cu !== undefined && !CU_PAGES.includes(r.page)) {
+    out.push("Leave undo.cannot_undo out: only a pre-check, a data operation or a correction says what its undo can't put back.");
+  } else if (cu !== undefined && !(Array.isArray(cu) && cu.every(text))) {
+    out.push("Fix undo.cannot_undo: a list of sentences in diagnosis's words, each what the undo can't put back.");
+  } else if (CU_PAGES.includes(r.page) && opKind === 'delete' && !(Array.isArray(cu) && cu.length)) {
+    out.push("Add undo.cannot_undo: at least one sentence in diagnosis's words saying what the undo can't put back; a delete always has some.");
+  }
   steps.forEach((s, i) => {
     const def = stepDef(s?.code, r.page);
     if (!def) out.push(`Fix steps[${i}]: ${JSON.stringify(s?.code ?? null)} is not a known step code.`);
@@ -923,6 +1070,8 @@ export function requestProblems(r, opts = {}) {
     const allowed = new Set(reruns.flatMap((c) => CHECK_STEPS[c] ?? []));
     // s34: a rehearsal that keeps its TEST records ends with keep_test where it would delete them.
     if (allowed.has('delete_test')) allowed.add('keep_test');
+    // s38 (O25): a delete's or an undelete's own codes rerun with the count or the login check.
+    Object.entries(KIND_STEP_CHECKS).forEach(([code, check]) => { if (reruns.includes(check)) allowed.add(code); });
     steps.forEach((s, i) => {
       if (STEPS[s?.code] && reruns.length && !allowed.has(s.code)) out.push(`Fix steps[${i}]: a ${r.changed.edit_kind} edit doesn't run ${s.code} again.`);
     });

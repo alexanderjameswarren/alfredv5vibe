@@ -8,7 +8,7 @@ import {
   countDetail, countSentence, daysLeftLine, groupedSteps, knockOnLines, notStarted, pageExpired, phaseWord, rehearsalOrg,
   rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, undoClosedReason,
   checkOutcomeView, outcomeView, undoHasDeadline, undoLine, undoScopeLine, validUntil, whatChanges,
-  DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine,
+  DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -120,6 +120,7 @@ function StatusLine({ r, run, closed }) {
   const until = validUntil(r.evidence);
   // s34 (O18): what the pre-check's runs kept in the sandbox, every set summed.
   const kept = keptTestLine(r, run);
+  const reads = readsView(r, run);
   // A used link (A7): the phase being run reads running or how it ended (runEnd), from the stored run, not "waiting".
   // s21b: a failed run reads failed, never finished.
   const end = runEnd(run);
@@ -144,6 +145,15 @@ function StatusLine({ r, run, closed }) {
       {/* An undo has no 24-hour expiry, only its own deadline (Alex, s6); a check reads only, so nothing expires. */}
       {/* s34 (O18): what the pre-check's runs kept, right after how the run ended. */}
       {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
+      {/* s38 (O25): what a delete's or an undelete's pre-check read, in plain words. */}
+      {reads && (
+        <div data-testid="run-reads" className="mt-1">
+          <p className="m-0 font-medium">The pre-check read:</p>
+          {reads.knock_on.map((k) => <p key={k} data-testid="run-reads-knock-on" className="m-0">{k}</p>)}
+          {reads.undo_until && <p data-testid="run-reads-undo-until" className="m-0">The recycle bin keeps them until {localTime(reads.undo_until)}, so the undo must run before then.</p>}
+          {reads.days_left && <p data-testid="run-reads-days-left" className="m-0">{reads.days_left}</p>}
+        </div>
+      )}
       {/* s34: nor does a delete page, which has no checks of its own. */}
       {r.page !== 'undo' && r.page !== 'check' && r.page !== DELETE_TEST_PAGE && (
         <p data-testid="run-valid-until" className="m-0">
@@ -533,6 +543,13 @@ export default function RunPage({ source }) {
       <ChangedBlock changed={r.changed} />
       <SampleRecord r={r} sample={loaded.sample} closed={closed} />
       {undo && <p data-testid="run-undo" className="mb-4 text-dark font-medium break-words">{undo}</p>}
+      {/* s38 (O26): what the undo can't put back, its own block before Approve. */}
+      {!closed && cannotUndoLines(r).length > 0 && (
+        <div data-testid="run-cannot-undo" className="mb-4 text-dark break-words">
+          <p className="m-0 font-bold">The undo can't put back:</p>
+          <ul className="list-disc pl-6 m-0">{cannotUndoLines(r).map((l) => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
       {/* A closed undo will run nothing, so "This run will:" is left out (A7). */}
       {!closed && <RunWill r={r} />}
       <StillValid r={r} />

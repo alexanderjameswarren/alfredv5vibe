@@ -144,6 +144,49 @@ function deleteTestPage(now) {
   };
 }
 
+// s38 (O25, O26): a delete's and an undelete's pre-check, each with its own codes, its undo's limits and, once run,
+// what it read (result.reads).
+const DELETE_CANNOT_UNDO = [
+  'The 3 links on other records the delete leaves blank stay blank after a restore.',
+  'Rollup totals on the donors recalculate on delete, and again on restore, so their history shows both.',
+];
+const DELETE_PRECHECK = ['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
+  'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
+const UNDELETE_PRECHECK = ['count_listed', 'check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change',
+  'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
+/** A delete's or an undelete's pre-check, waiting, or (`reads`) finished with a PASS and what it read. */
+function kindPrecheck(now, kind, reads) {
+  const del = kind === 'delete';
+  const s = SCENARIOS[del ? 'dataop-delete' : 'dataop-undelete'].build(now).request;
+  return {
+    request: base({
+      page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
+      headline: del
+        ? `PRE-CHECK AND REHEARSAL ${CODE}: READS 8 GIFTS IN example-prod BEFORE A DELETE, REHEARSES ON example-dev1`
+        : `PRE-CHECK AND REHEARSAL ${CODE}: READS 8 GIFTS IN THE example-prod RECYCLE BIN BEFORE A RESTORE, REHEARSES ON example-dev1`,
+      // 259's queue compares the operation whole: an undelete's pre-check carries the data operation's days_left.
+      operation: del ? s.operation : { kind: 'undelete', object: 'Gift__c', object_label: 'Gift', days_left: 9 },
+      selected_by: s.selected_by,
+      problem: del
+        ? { label: 'P2', sentence: 'The Spring import created 8 duplicate gifts, so those donors are thanked and counted twice.' }
+        : { label: 'P3', sentence: 'A clean-up on 17 November deleted 8 real gifts by mistake, so their donors show no giving this year.' },
+      side_effects: del
+        ? "Deleting a gift deletes its 11 payment allocations with it and blanks 3 links to it; each donor's rollups recalculate."
+        : "Restoring a gift brings back its payment allocations; each donor's rollups recalculate.",
+      // 259's queue compares the counts too: a delete's pre-check carries the data operation's knock-on counts.
+      counts: s.counts,
+      ...(del ? { undo: { cannot_undo: DELETE_CANNOT_UNDO } } : {}),
+      steps: codes(del ? DELETE_PRECHECK : UNDELETE_PRECHECK), evidence: reads ? passedEvidence(now, 0.5) : [],
+      phases: [{ name: 'Pre-check and rehearsal', state: reads ? 'passed' : 'waiting', ...(reads ? { at: iso(now - 30 * MIN) } : {}) },
+        { name: 'Data operation', state: 'not_started' }],
+      details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'request.json', sha256: hash(del ? 8 : 9) }], queries: [{ label: RECORDS_QUERY, soql: IDS_SOQL }] },
+    }),
+    ...(reads ? { run: { consumed_at: iso(now - 40 * MIN), picked_up_at: iso(now - 39 * MIN), finished_at: iso(now - 30 * MIN), status: 'succeeded', ok: true, pass: true, reads } } : {}),
+  };
+}
+const DELETE_READS = (now) => ({ knock_on_counts: { children: 11, links_blanked: 3, links_blocking: 0 }, undo_until: new Date(now + 15 * 24 * HOUR).toISOString() });
+const UNDELETE_READS = { days_left: 9 };
+
 /** Every scenario: its request, the sample the page holds (not on a pre-check) and the desktop answers, in order. */
 export const SCENARIOS = {
   'precheck-ids': {
@@ -250,7 +293,7 @@ export const SCENARIOS = {
       operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' },
       selected_by: { kind: 'ids', text: 'The 8 duplicate gifts diagnosis listed.' },
       counts: { expected: 8, total: 8, children: 11, links_blanked: 3, links_blocking: 0 },
-      undo: { level: 'standard', mechanics: 'Restores them, with their children, from the recycle bin.', deadline: dayDate(now, 15) },
+      undo: { level: 'standard', mechanics: 'Restores them, with their children, from the recycle bin.', deadline: dayDate(now, 15), cannot_undo: DELETE_CANNOT_UNDO },
     }, [{ role: 'record', id_label: 'Gift G-000777', child_count: 2, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] }]),
   },
   'dataop-undelete': {
@@ -474,6 +517,32 @@ export const SCENARIOS = {
     build: (now) => {
       const s = SCENARIOS['precheck-ids'].build(now);
       return { ...s, request: { ...s.request, pretend: { scenario: 'count_ok' } } };
+    },
+  },
+  // s38 (O25, O26): a delete's and an undelete's pre-check, waiting; and each as a pretend run that finished, with
+  // what it read. Still made up here: nothing leaves the browser.
+  'precheck-delete': {
+    title: "Pre-check and rehearsal before a delete: its own checks, and what the undo can't put back",
+    build: (now) => kindPrecheck(now, 'delete', null),
+  },
+  'precheck-undelete': {
+    title: 'Pre-check and rehearsal before an undelete: the recycle bin, parents and unique values',
+    build: (now) => kindPrecheck(now, 'undelete', null),
+  },
+  'pretend-precheck-delete': {
+    title: 'Pretend pre-check before a delete, finished: PASS, with the knock-on counts and the recycle bin date it read',
+    kind: 'pretend',
+    build: (now) => {
+      const s = kindPrecheck(now, 'delete', DELETE_READS(now));
+      return { ...s, request: { ...s.request, pretend: { scenario: 'delete_precheck_ok' } } };
+    },
+  },
+  'pretend-precheck-undelete': {
+    title: 'Pretend pre-check before an undelete, finished: PASS, with the days left it read',
+    kind: 'pretend',
+    build: (now) => {
+      const s = kindPrecheck(now, 'undelete', UNDELETE_READS);
+      return { ...s, request: { ...s.request, pretend: { scenario: 'undelete_precheck_ok' } } };
     },
   },
   // s34 (O18): a pre-check that keeps its TEST records, after its run: keep_test in place of delete_test, and the

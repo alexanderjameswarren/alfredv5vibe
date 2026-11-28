@@ -306,6 +306,17 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   // s37b (O30): a multi's files are on its steps, with match_field and label_plural; inserts only, for now.
   assert.match(q.cfg.description, /A multi has no file on the operation: each entry of operation.steps that has a file names its own file and file_sha256, and may carry match_field and label_plural/);
   assert.match(q.cfg.description, /at least one step has a file, and every step is an insert, for now/);
+  // s38 (O25, O26): the delete's and undelete's own steps, reads and cannot_undo, as runContract has them.
+  const rc = readFileSync(new URL("../../../src/switchboard/runs/runContract.js", import.meta.url), "utf8");
+  for (const code of ["count_children", "check_blanked_links", "check_blocking_links", "login_can_delete", "check_in_bin", "check_parents_exist", "check_unique_unused"]) {
+    assert.ok(q.cfg.description.includes(code), code);
+    assert.ok(rc.includes(`'${code}'`), `runContract has ${code}`);
+  }
+  assert.match(q.cfg.description, /login_can_delete in place of login_can_change/);
+  assert.match(q.cfg.description, /\{knock_on_counts: \{children, links_blanked, links_blocking\}/);
+  assert.match(q.cfg.description, /on an undelete \{days_left, 0 to 15\}/);
+  assert.match(q.cfg.description, /undo\.cannot_undo is a list of sentences in diagnosis's words/);
+  assert.match(q.cfg.description, /a delete needs at least one/);
   const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
   const cr = registered.find((r) => r.name === "correct_switchboard_run_request").cfg.description;
   assert.match(cr, /A file edit changes operation\.file only, for now: the database refuses a changed operation\.file_sha256/);
