@@ -1623,7 +1623,7 @@ const SR_PICKED = { action_id: "sr-1", run_id: "run-s", kind: "sf_run", project_
 const CHECKS = [{ check: "count", org: "production" }, { check: "rehearsal", org: "sandbox", commit: "abc1234" }];
 const SAMPLE = { records: [{ Id: "003000000000001AAA", Name: "Sam Ple" }] };
 
-function srFakes({ link = LINK_ROW, request = REQ_ROW, action = {}, run = {}, evidence, sample, outcome } = {}) {
+function srFakes({ link = LINK_ROW, request = REQ_ROW, action = {}, run = {}, evidence, sample, outcome, kept } = {}) {
   const order = [];
   const f = fakes({
     pickupHelper: async (u, k, p) => (order.push("pickup"), f.calls.helperArgs = [u, k, p], { ...SR_PICKED }),
@@ -1643,6 +1643,8 @@ function srFakes({ link = LINK_ROW, request = REQ_ROW, action = {}, run = {}, ev
     dropRunSample: async (id) => (order.push(`drop ${id}`), 0),
     recordRunOutcome: outcome ?? (async (id, o) => (order.push(`outcome ${id}`), (f.calls.outcomes ??= []).push([id, o]),
       { recorded: true, already: false, request_id: REQ_ID })),
+    // s36b: 259's kept TEST records.
+    recordKeptTestRecords: kept ?? (async (id) => (order.push(`kept ${id}`), { recorded: true, already: false, request_id: REQ_ID, kept: 4 })),
   });
   f.order = order;
   return f;
@@ -2692,4 +2694,158 @@ test("s32: a real run's lines are byte-identical to before", async () => {
 test("index.ts: the outcome goes by rpc with the run id and the helper's write", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /coded\(await db\.rpc\("switchboard_record_run_outcome", \{ p_run_id: runId, p_outcome: outcome \}\)\)/);
+  // s36b: the kept TEST records go by rpc with the run id alone.
+  assert.match(src, /coded\(await db\.rpc\("switchboard_record_kept_test_records", \{ p_run_id: runId \}\)\)/);
+});
+
+// ---------------------------------------------------------------------------
+// s36b (O18, O24; spec 17.1, 17.2, 17.7; migration 259): kept TEST records and the delete sandbox test data page
+// ---------------------------------------------------------------------------
+
+const KEPT = { count: 4, sandbox: "test-sb" };
+const KEEP_REQ = { ...REQ_ROW, request: { ...REQ_ROW.request, keep_test_records: true,
+  orgs: [{ alias: "test-prod", org_type: "production", role: "target" }, { alias: "test-sb", org_type: "sandbox", role: "rehearsal" }] } };
+const DELETE_REQ = { ...REQ_ROW, page: "delete_test_data", base_page: "delete_test_data", total_count: 7,
+  request: { headline: "DELETE TEST DATA", orgs: [{ alias: "test-sb", org_type: "sandbox", role: "target" }] } };
+const DELETED = { changed: 7 };
+
+test("s36b O18: a keeping pre-check's kept_test_records is kept on the run row and recorded before the evidence", async () => {
+  const { deps, calls, order } = srFakes({ request: KEEP_REQ });
+  const res = await handle(srResult({ kept_test_records: KEPT }), deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.line, `run ${LINK_ID} done: PASS`);
+  assert.deepEqual(body.kept_test_records, { recorded: true, already: false, request_id: REQ_ID, kept: 4 });
+  assert.deepEqual(calls.finished[0].result, { ok: true, pass: true, checks: CHECKS, kept_test_records: KEPT });
+  assert.deepEqual(order, [...READS, "finish", "kept run-s", "evidence run-s", "status succeeded"]);
+  // A FAIL at the rehearsal keeps them too, its line done: FAIL.
+  const f = srFakes({ request: KEEP_REQ });
+  const b = await (await handle(srResult({ ...FAILED_AT_REHEARSAL, kept_test_records: KEPT }), f.deps)).json();
+  assert.equal(b.line, `run ${LINK_ID} done: FAIL`);
+  assert.deepEqual(f.calls.finished[0].result, { ok: true, pass: false, checks: PROD_CHECKS, failed_check: "rehearsal", kept_test_records: KEPT });
+  assert.deepEqual(f.order, [...READS, "finish", "kept run-s", "evidence run-s", "status succeeded"]);
+  // Without kept_test_records nothing new is called, and the reply has no kept_test_records key.
+  const n = srFakes({ request: KEEP_REQ });
+  const nb = await (await handle(srResult(), n.deps)).json();
+  assert.ok(!("kept_test_records" in nb));
+  assert.ok(!n.order.some((o) => o.startsWith("kept")));
+});
+
+test("s36b O18: a pretend run's kept_test_records goes the same way, its line SIMULATION", async () => {
+  const p = pretendFakes({ request: { ...PRETEND_REQ, request: { ...PRETEND_REQ.request, ...KEEP_REQ.request } } });
+  const body = await (await handle(srResult({ kept_test_records: KEPT }), p.deps)).json();
+  assert.equal(body.line, `SIMULATION run ${LINK_ID} done: PASS`);
+  assert.equal(body.kept_test_records.recorded, true);
+  assert.deepEqual(p.order, [...READS, "finish", "kept run-s", "evidence run-s", "status succeeded"]);
+});
+
+test("s36b O18: kept_test_records in any other place or shape is refused before anything is stored", async () => {
+  for (const [request, over, why] of [
+    [REQ_ROW, { kept_test_records: KEPT }, /comes only from a pre-check that keeps its TEST records/],
+    [KEEP_REQ, { pass: false, kept_test_records: KEPT }, /comes only with a pass, or a FAIL at the rehearsal/],
+    [KEEP_REQ, { ok: false, pass: undefined, checks: undefined, kept_test_records: KEPT }, /comes only with a pass, or a FAIL at the rehearsal/],
+    [KEEP_REQ, { kept_test_records: { count: 0, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { count: 1000000000, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { count: 2.5, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { count: "4", sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { count: 4 } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { ...KEPT, ids: [] } }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: [4] }, /must be exactly \{count, sandbox\}/],
+    [KEEP_REQ, { kept_test_records: { count: 4, sandbox: "test-prod" } }, /must be the request's rehearsal sandbox/],
+    [WRITE_REQ, { kept_test_records: KEPT }, /is reported only by a pre-check's run/],
+  ]) {
+    const { deps, calls, order } = srFakes({ request });
+    const res = await handle(srResult(over), deps);
+    assert.equal(res.status, 400, String(why));
+    const body = await res.json();
+    assert.match(body.error, why);
+    assert.equal(body.line, `run ${LINK_ID} failed`);
+    assert.ok(!order.some((o) => o.startsWith("kept") || o.startsWith("evidence") || o.startsWith("sample")), String(why));
+    assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+  }
+  // On a check page, kept_test_records is one of the keys it never reports.
+  const c = srFakes({ request: CHECK_REQ });
+  const res = await handle(checkResult({ kept_test_records: KEPT }), c.deps);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /reports check, not kept_test_records/);
+});
+
+test("s36b O18: 259's refusal is noted, a missing function noted, a network error retried; the run goes on", async () => {
+  for (const code of ["P0002", "23514", "55000"]) {
+    const { deps, calls, order } = srFakes({ request: KEEP_REQ, kept: async () => { throw coded(code, "not the rehearsal sandbox"); } });
+    const body = await (await handle(srResult({ kept_test_records: KEPT }), deps)).json();
+    assert.equal(body.status, "succeeded", code);
+    assert.equal(body.line, `run ${LINK_ID} done: PASS`);
+    assert.equal(body.kept_test_records, null);
+    assert.match(calls.finished.at(-1).summary, new RegExp(`\\(kept TEST records refused \\(${code}\\): not the rehearsal sandbox\\)$`));
+    assert.ok(order.includes("evidence run-s"), code);
+  }
+  for (const code of ["PGRST202", "42883", "42501"]) {
+    const { deps, calls } = srFakes({ request: KEEP_REQ, kept: async () => { throw coded(code, "no such function"); } });
+    const body = await (await handle(srResult({ kept_test_records: KEPT }), deps)).json();
+    assert.equal(body.status, "succeeded", code);
+    assert.match(calls.finished.at(-1).summary, new RegExp(`kept TEST records not recorded \\(${code}\\): switchboard_record_kept_test_records is missing or not granted`));
+  }
+  const { deps, calls, order } = srFakes({ request: KEEP_REQ, kept: async () => { throw new Error("fetch failed"); } });
+  const res = await handle(srResult({ kept_test_records: KEPT }), deps);
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).retry, true);
+  assert.deepEqual(calls.status, []);
+  assert.ok(!order.includes("evidence run-s"));
+  // The retry finds the run row finished with kept_test_records on it, and records them again (259 answers already).
+  const again = srFakes({ request: KEEP_REQ, run: { finished_at: "2026-11-24T10:05:00Z", result: { ok: true, pass: true, checks: CHECKS, kept_test_records: KEPT } },
+    kept: async (id) => (again.order.push(`kept ${id}`), { recorded: false, already: true, request_id: REQ_ID, kept: 4 }) });
+  const ab = await (await handle(srResult({ kept_test_records: KEPT }), again.deps)).json();
+  assert.equal(ab.kept_test_records.already, true);
+  // Cold review: the retry goes on to the evidence and the status, in order, and writes no second run row.
+  assert.deepEqual(again.order, [...READS, "kept run-s", "evidence run-s", "status succeeded"]);
+  assert.equal(ab.status, "succeeded");
+  // A second rehearsal sandbox on the request: either alias is accepted, as 259 accepts it.
+  const two = srFakes({ request: { ...KEEP_REQ, request: { ...KEEP_REQ.request,
+    orgs: [...KEEP_REQ.request.orgs, { alias: "test-sb2", org_type: "sandbox", role: "rehearsal" }] } } });
+  assert.equal((await handle(srResult({ kept_test_records: { count: 4, sandbox: "test-sb2" } }), two.deps)).status, 200);
+});
+
+test("s36b O24: a delete page runs as a write: its write goes to the outcome, its line is a write's, its sample dropped", async () => {
+  const { sfRunKind } = await import("./core.ts");
+  assert.equal(sfRunKind("a1", { action_id: "a1", rerun_action_id: null }, { base_page: "delete_test_data" }), "write");
+  const { deps, calls, order } = srFakes({ request: DELETE_REQ });
+  const res = await handle(srResult({ checks: undefined, write: DELETED }), deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.run_kind, "write");
+  assert.equal(body.line, `run ${LINK_ID} done: PASS`);
+  assert.deepEqual(calls.outcomes, [["run-s", DELETED]]);
+  assert.equal(body.sample_dropped, 0);
+  assert.deepEqual(order, [...READS, "finish", "outcome run-s", `drop ${REQ_ID}`, "status succeeded"]);
+  // A failed delete run keeps run <link id> failed; its write, if any, still goes to the outcome.
+  const f = srFakes({ request: DELETE_REQ });
+  const fb = await (await handle(srResult({ ok: false, pass: undefined, checks: undefined, write: { changed: 2 } }), f.deps)).json();
+  assert.equal(fb.line, `run ${LINK_ID} failed`);
+  assert.deepEqual(f.calls.outcomes, [["run-s", { changed: 2 }]]);
+  // A pretend delete page's line starts SIMULATION.
+  const p = pretendFakes({ request: { ...DELETE_REQ, simulation: true, pretend: true,
+    request: { ...DELETE_REQ.request, simulation: true, pretend: { scenario: "delete_ok" } } } });
+  const pb = await (await handle(srResult({ checks: undefined, write: DELETED }), p.deps)).json();
+  assert.equal(pb.line, `SIMULATION run ${LINK_ID} done: PASS`);
+  assert.deepEqual(p.calls.outcomes, [["run-s", DELETED]]);
+});
+
+test("s36b O24: a delete page's run that succeeded must send write; kept_test_records and failed_check are refused", async () => {
+  for (const [over, why] of [
+    [{ checks: undefined }, /a delete page's run that succeeded must report write/],
+    [{ checks: undefined, write: "seven" }, /a delete page's run that succeeded must report write/],
+    [{ checks: undefined, write: DELETED, kept_test_records: KEPT }, /is reported only by a pre-check's run/],
+    [{ ...FAILED_AT_REHEARSAL, write: DELETED }, /failed_check is reported only by a pre-check/],
+  ]) {
+    const { deps, calls, order } = srFakes({ request: DELETE_REQ });
+    const res = await handle(srResult(over), deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+    assert.ok(!order.some((o) => o.startsWith("kept") || o.startsWith("evidence")), String(why));
+    assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+  }
+  // A data operation's run without write is unchanged: still accepted.
+  const d = srFakes({ request: WRITE_REQ });
+  assert.equal((await handle(srResult({ checks: undefined }), d.deps)).status, 200);
 });

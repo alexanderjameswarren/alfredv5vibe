@@ -290,6 +290,22 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /labelled "sandbox records" when selected_by\.sandbox_text is set/);
   assert.match(q.cfg.description, /joined by AND: no OR, NOT, IN, LIKE, INCLUDES, EXCLUDES or brackets, and no relative date/);
   assert.match(q.cfg.description, /interrupted\.request_id, that request's id, on a check page only/);
+  // s36b (O18, O24): keep_test_records, kept_test_records and the delete page; the quoted refusals are 259's, word
+  // for word (read from the migration, so they can't drift apart).
+  assert.match(q.cfg.description, /page \(precheck, dataop, undo, check or delete_test_data\)/);
+  assert.match(q.cfg.description, /keep_test_records true, only on a pre-check with a rehearsal sandbox org/);
+  assert.match(q.cfg.description, /kept_test_records \{count, sandbox\}/);
+  assert.match(q.cfg.description, /request\.kept_test_records/);
+  assert.match(q.cfg.description, /test_data_of \{request_id, run_tag\}/);
+  assert.match(q.cfg.description, /steps find_kept_test, type_count, delete_kept_test, confirm_gone/);
+  const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
+  const cr = registered.find((r) => r.name === "correct_switchboard_run_request").cfg.description;
+  for (const [desc, quoted] of [[q.cfg.description, "a pre-check that keeps its TEST records lists keep_test, not delete_test."],
+    [q.cfg.description, "a delete page runs on one sandbox only: one org, org_type sandbox, role target."],
+    [q.cfg.description, "the pre-check has no kept TEST records left to delete."], [cr, "queue a new delete page instead"]]) {
+    assert.ok(desc.includes(quoted), quoted);
+    assert.ok(m259.includes(quoted), `259 says: ${quoted}`);
+  }
   assert.deepEqual(Object.keys(registered.find((r) => r.name === "correct_switchboard_run_request").cfg.inputSchema).sort(),
     ["changed", "edit_kind", "request", "request_id"]);
   assert.deepEqual(Object.keys(registered.find((r) => r.name === "issue_switchboard_run_link").cfg.inputSchema).sort(), ["request_id", "review_id"]);

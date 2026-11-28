@@ -142,6 +142,35 @@ test("queue (s30, O23): interrupted.request_id is lower-cased on a check page; r
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), interrupted: { run_tag: "x", request_id: PRE_ID } } }, /only a check names/);
 });
 
+// s36b (O24): the delete sandbox test data page, as runContract and 259 take it.
+const DELETE_PAGE = (testDataOf = {}) => ({
+  page: "delete_test_data", project_code: "cd_fixc-q8d", run_tag: "cd_fixc-q8d-s9-ab12", headline: "DELETE TEST DATA",
+  problem: { label: "P1a", sentence: "The rehearsal kept its TEST records." }, side_effects: "None.",
+  orgs: [{ alias: "test-sb", org_type: "sandbox", role: "target" }], operation: { kind: "delete", object: "Gift__c", object_label: "Gift" },
+  counts: { expected: 7 }, test_data_of: { request_id: PRE_ID, run_tag: "cd_fixc-q8d-s3-ef56", ...testDataOf },
+  steps: ["find_kept_test", "type_count", "delete_kept_test", "confirm_gone"].map((code) => ({ code })),
+});
+
+test("queue (s36b, O24): test_data_of.request_id is lower-cased before the page's rules and 259, which refuse capitals", async () => {
+  const { db } = await run(m.queueSwitchboardRunRequestTool, { request: DELETE_PAGE({ request_id: ` ${PRE_ID.toUpperCase()} ` }) });
+  assert.equal(db.calls[0][0], "switchboard_queue_run_request");
+  assert.equal(db.calls[0][1].p_request.test_data_of.request_id, PRE_ID);
+  // A delete page with a production org never reaches the database.
+  const prod = await refusal(m.queueSwitchboardRunRequestTool,
+    { request: { ...DELETE_PAGE(), orgs: [{ alias: "test-prod", org_type: "production", role: "target" }] } }, /a delete page runs on one sandbox only/);
+  assert.equal(prod.calls.length, 0);
+  // keep_test_records on a pre-check goes through (the tool lists switchboard_actions, which 259's queue reads).
+  assert.ok(m.queueSwitchboardRunRequestTool.tables.reads.includes("switchboard_actions"));
+});
+
+test("correct (s36b): an echoed test_data_of.request_id in capitals is lower-cased before the database", async () => {
+  const changed = { reason: "r", items: [{ what: "w", old: "o", new: "n" }] };
+  const db = fakeDb({ data: { ok: true }, error: null }, { page: "delete_test_data", base_page: "delete_test_data" });
+  await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "wording",
+    request: DELETE_PAGE({ request_id: PRE_ID.toUpperCase() }), changed }, { db });
+  assert.equal(rpcs(db)[0][1].p_request.test_data_of.request_id, PRE_ID);
+});
+
 test("queue (s30, 16.2): a filter needs its records query (and sandbox records with sandbox_text), each WHERE clause ANDs only", async () => {
   const ok = await run(m.queueSwitchboardRunRequestTool, { request: FILTER_OP() });
   assert.equal(ok.db.calls[0][0], "switchboard_queue_run_request");

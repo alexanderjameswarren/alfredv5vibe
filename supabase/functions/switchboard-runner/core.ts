@@ -130,6 +130,8 @@ export type Deps = {
   dropRunSample(requestId: string): Promise<number>;
   /** switchboard_record_run_outcome (254), with the service role. A repeat returns already: true. Throws when refused. */
   recordRunOutcome(runId: string, outcome: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** s36b: switchboard_record_kept_test_records (259), with the service role. A repeat returns already: true. */
+  recordKeptTestRecords(runId: string): Promise<Record<string, unknown>>;
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
 };
 
@@ -797,12 +799,13 @@ const COMMIT = /^[0-9a-f]{7,40}$/;
  * s32: a pre-check that stopped at the rehearsal adds failed_check: 'rehearsal' (item b); a check page's run reports
  * check: {job, at_goal, at_backup, neither} instead of pass (item e), its shape as runContract's checkResultProblem.
  */
-export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKind = "pre-check"): string | null {
+export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKind = "pre-check",
+                                   request: Record<string, unknown> | null = null): string | null {
   if (body.pass !== undefined && typeof body.pass !== "boolean") return "pass must be true or false.";
   // s32 (item e): a check reports what it found, not pass; its result is `check`, required when it succeeded.
   if (kind === "check") {
     // s32 cold review: a check reports check instead of pass, and keeps no checks or sample.
-    const extra = ["pass", "checks", "failed_check", "sample"].filter((k) => body[k] !== undefined);
+    const extra = ["pass", "checks", "failed_check", "sample", "kept_test_records"].filter((k) => body[k] !== undefined);
     if (extra.length) return `a check page's run reports check, not ${extra.join(", ")}; leave ${extra.length === 1 ? "it" : "them"} out.`;
     if (body.check === undefined) return body.ok === true ? "a check that succeeded must report check: {job, at_goal, at_backup, neither}." : null;
     if (body.ok !== true) return "check comes only with ok true; a failed check run reports no check.";
@@ -837,6 +840,32 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
       return "sample must be an object: {records: [one record, or two for an upsert]}.";
     }
   }
+  // s36b (O18, 17.1, 17.7): the TEST records a keeping pre-check left in its rehearsal sandbox, exactly
+  // {count, sandbox}, on a pass or a FAIL at the rehearsal, never on ok false; 259 records them per run.
+  if (body.kept_test_records !== undefined) {
+    if (kind !== "pre-check") return "kept_test_records is reported only by a pre-check's run.";
+    if (request && request.request && isPlain(request.request) && request.request.keep_test_records !== true) {
+      return "kept_test_records comes only from a pre-check that keeps its TEST records (keep_test_records true); leave it out.";
+    }
+    if (body.ok !== true || !(body.pass === true || (body.pass === false && body.failed_check === "rehearsal"))) {
+      return "kept_test_records comes only with a pass, or a FAIL at the rehearsal (ok true, pass false, failed_check rehearsal).";
+    }
+    const k = body.kept_test_records;
+    if (!isPlain(k) || Object.keys(k).some((x) => x !== "count" && x !== "sandbox")
+        || !Number.isInteger(k.count) || (k.count as number) < 1 || (k.count as number) > 999_999_999
+        || typeof k.sandbox !== "string" || !k.sandbox.trim()) {
+      return "kept_test_records must be exactly {count, sandbox}: count a whole number from 1 to 999,999,999, sandbox the rehearsal sandbox's alias.";
+    }
+    const orgs = request && isPlain(request.request) && Array.isArray(request.request.orgs) ? request.request.orgs : [];
+    // As 259: any of the request's rehearsal sandboxes (cold review: not only the first).
+    const rehearsals = orgs.filter((o) => isPlain(o) && o.role === "rehearsal" && o.org_type === "sandbox");
+    if (rehearsals.length && !rehearsals.some((o) => o.alias === k.sandbox)) return "kept_test_records.sandbox must be the request's rehearsal sandbox.";
+  }
+  // s36b (O24, 17.2): a delete page's run that succeeded reports what it deleted, as write; the outcome marks its kept
+  // sets deleted only from a recorded outcome, so without write they would stay kept.
+  if (kind === "write" && request?.base_page === "delete_test_data" && body.ok === true && !isPlain(body.write)) {
+    return "a delete page's run that succeeded must report write: what it found and deleted, as a data operation's.";
+  }
   return null;
 }
 
@@ -853,7 +882,8 @@ export function sfRunKind(actionId: string, link: Record<string, unknown>, reque
   if (actionId === link.rerun_action_id) return "pre-check";
   if (actionId !== link.action_id) return "other";
   if (request.base_page === "precheck") return "pre-check";
-  if (request.base_page === "dataop" || request.base_page === "undo") return "write";
+  // s36b (O24, 17.2): the delete sandbox test data page writes, as a data operation does (259 keeps its outcome).
+  if (request.base_page === "dataop" || request.base_page === "undo" || request.base_page === "delete_test_data") return "write";
   if (request.base_page === "check") return "check";
   return "other";
 }
@@ -1022,7 +1052,7 @@ async function sfRunRecord(
       { ...exit, refused: "mode" }, 422, false);
   }
 
-  const problem = sfRunReportProblem(body, kind);
+  const problem = sfRunReportProblem(body, kind, request);
   if (problem) {
     // A retry after a failed write keeps the result already on the run; only a first report is closed by its shape.
     if (r.finished_at) return json({ ok: false, error: problem, ...ids }, 400);
@@ -1037,6 +1067,8 @@ async function sfRunRecord(
     ...(Array.isArray(body.checks) ? { checks: body.checks } : {}),
     ...(body.failed_check === "rehearsal" ? { failed_check: "rehearsal" } : {}),
     ...(kind === "check" && isPlain(body.check) ? { check: body.check } : {}),
+    // s36b (O18): the kept TEST records go on the run row, which is all 259's switchboard_record_kept_test_records reads.
+    ...(kind === "pre-check" && isPlain(body.kept_test_records) ? { kept_test_records: body.kept_test_records } : {}),
   };
   if (!link || !request) {
     return final(`sf_run ${a.id}: ${!link ? `no run link ${linkId}` : `run link ${linkId} has no request`} — queue the request again and approve its new link.`, result);
@@ -1046,6 +1078,25 @@ async function sfRunRecord(
   const ok = result.ok === true;
   let evidence: Record<string, unknown> | null = null;
   let sampleStored = false;
+  // s36b (O18, spec 17.1): the kept TEST records first, before the evidence, whose refusal can end the run through
+  // final(): the records are in the sandbox either way. A refusal is noted; a missing function is noted, not retried;
+  // anything else is retried (259 records a run once, so a repeat answers already).
+  let keptTestRecords: Record<string, unknown> | null = null;
+  if (kind === "pre-check" && isPlain(result.kept_test_records)) {
+    try {
+      keptTestRecords = await deps.recordKeptTestRecords(r.id);
+    } catch (e) {
+      const code = sqlstateOf(e);
+      if (FINAL_SQLSTATES.includes(code)) {
+        runSummary = noted(runSummary, ` (kept TEST records refused (${code}): ${blankIds(messageOf(e)).slice(0, 100)})`);
+      } else if (OUTCOME_MISSING_CODES.includes(code)) {
+        runSummary = noted(runSummary, ` (kept TEST records not recorded (${code}): switchboard_record_kept_test_records is missing or not granted)`);
+      } else {
+        return retry("kept TEST records", e);
+      }
+      await deps.finishRun(r.id, { summary: runSummary });
+    }
+  }
   // s32 (item b): a stop at the rehearsal keeps its passed production checks; 258 records them and voids the rehearsal.
   const keptChecks = kind === "pre-check" && ok && result.pass === false && result.failed_check === "rehearsal";
   if (kind === "pre-check" && ok && (result.pass === true || keptChecks) && Array.isArray(result.checks) && result.checks.length > 0) {
@@ -1090,7 +1141,9 @@ async function sfRunRecord(
   // s32 (item e): a check that succeeded answers checkLine; a failed one keeps "run <link id> failed".
   const line = kind === "check" && ok && isPlain(result.check)
     ? checkLine(linkId, result.check, simulated) : sfRunLine(linkId, ok, result.pass, simulated);
-  return json({ ok: true, ...ids, run_kind: kind, status, line, evidence, sample_stored: sampleStored, ...writeReply() });
+  return json({ ok: true, ...ids, run_kind: kind, status, line, evidence, sample_stored: sampleStored,
+                ...(kind === "pre-check" && isPlain(result.kept_test_records) ? { kept_test_records: keptTestRecords } : {}),
+                ...writeReply() });
 }
 
 /** The helper's report: closes the run and marks the action succeeded or failed. Only for a pick still waiting. */

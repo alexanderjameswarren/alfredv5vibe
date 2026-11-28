@@ -2861,3 +2861,73 @@ Five refusal bodies are not raised; only their conditions are evaluated:
   - the grants are as intended.
 - The database still trusts org_type as declared, so the helper's IsSandbox check (17.7 answer 8) remains the real guard against production.
 
+### 17.10 s36b: the runner, tool and mcp side (2026-11-27; deployed at s36c)
+
+**s36c (deploy):**
+- **Deployed** holding db:deploy, with main's commits present: switchboard-runner and mcp, both "Deployed Functions." by 14:39:11. `functions list` shows both active and deployed from this worktree: switchboard-runner version 24, mcp version 234. Before the deploy, `git merge-base --is-ancestor main HEAD` was true and the worktree was 0 commits behind. db:deploy was released, and `claims.cmd status` lists no db: claim.
+- **Boot:** both answer an unauthenticated POST with their own 401 (verify_jwt is false on both, so the gateway didn't answer): the runner's /result with `{"ok":false,"error":"unauthorized"}`, mcp with `Unauthorized`. Neither shows a boot error.
+- **Not proved live:** mcp's tools list with the new descriptions. It needs Alex's OAuth token, and this session's Alfred connector doesn't list the run page tools. index.test.mjs's "LOADS and REGISTERS" test and the s36b description test prove them in the built code. A tools list from a fresh Claude chat would prove them live.
+
+Test 10 passed 101 of 101 (run 82a13037-c20f-45b4-852c-3213c212b2a8). 259 and test 10 are on main.
+
+**switchboard-runner (core.ts, index.ts):**
+- **The report check:** sfRunReportProblem takes the request. kept_test_records must be exactly {count, sandbox}:
+  - count a whole number from 1 to 999,999,999;
+  - sandbox one of the request's rehearsal sandboxes;
+  - only on a pre-check whose request has keep_test_records true;
+  - only with ok true and pass true, or pass false with failed_check rehearsal.
+
+  Anything else is a 400 naming the fix. On a check page it is one of the keys refused, and on a write "is reported only by a pre-check's run".
+- **The run row** keeps kept_test_records.
+- **The kept-records call:** switchboard_record_kept_test_records(run_id) is called after the run row is finished and before the evidence, so an evidence refusal or retry can't orphan the records.
+  - A refusal (P0002, 23514, 55000) is noted: "(kept TEST records refused (code): …)".
+  - A missing function (PGRST202, 42883, 42501) is noted, not retried.
+  - Any other error is a 503 retry. A retry calls it again, and 259 answers already.
+  - The reply adds kept_test_records, the function's answer.
+- **The delete page:** sfRunKind maps base_page delete_test_data to write.
+  - A succeeded delete run must send write, as a data operation's ("a delete page's run that succeeded must report write…"); without it, no outcome would mark the sets deleted.
+  - Its write goes through switchboard_record_run_outcome, its sample drop runs as a write's (none to drop), and its line is sfRunLine's.
+  - A pretend run's line starts SIMULATION.
+- **index.ts** wires recordKeptTestRecords by rpc.
+
+**Tool (switchboard-runs.ts):** lowerIds lower-cases test_data_of.request_id, on the queue and on the correction. The queue tool's reads list switchboard_actions, which 259's queue reads.
+
+**mcp (index.ts):**
+- The queue tool's description names the page delete_test_data, keep_test_records, kept_test_records (run.result and the preview's request.kept_test_records), and the delete page's orgs, operation, counts.expected, test_data_of and steps.
+- The correction tool says keep_test_records and test_data_of never change, and that a delete page takes only wording or allows.
+- Four refusals are quoted word for word, and a test reads 259 to check each.
+
+**Tests:**
+- runner 191 (7 new);
+- tool, mcp and tables 73;
+- function suites 377;
+- scripts 77;
+- full app suite 3941 (7 skipped). Its first run had one failure that didn't come back on the rerun, in files this step didn't touch.
+- No added line has an arrow followed by arithmetic.
+
+**Cold review** (one round): no must-fix. Should-fixes taken:
+- any rehearsal sandbox matches, as 259 has it;
+- a missing verb in mcp's sentence;
+- the retry test now follows through to the evidence and the status.
+
+Noted, not changed: a malformed kept_test_records ends the run through final(), as 17.1 says, so those records go unrecorded. The helper must send the shape below.
+
+**Not deployed.** The plan guard read the scope's deploy line "switchboard-runner and mcp" as one name, refused both deploys, and db:deploy was released. A follow-up step with `deploy: switchboard-runner, mcp` deploys them.
+
+**For the desktop helper (the data runs thread), exactly:**
+- **A pre-check with request.keep_test_records true:**
+  - its rehearsal's keep_test step leaves the TEST records in the rehearsal sandbox;
+  - on a pass, or on a FAIL at the rehearsal (ok true, pass false, failed_check "rehearsal", checks the production checks that passed), its /result body adds `kept_test_records: {count, sandbox}`, where count is the TEST records left (1 to 999,999,999) and sandbox is the rehearsal sandbox's alias exactly as in request.orgs;
+  - it is never sent on ok false, on any other FAIL, or from a request without keep_test_records;
+  - it keeps the record Ids on the PC (rehearsal-ids.csv).
+  - The reply's kept_test_records is 259's answer {recorded, already, request_id, kept}, or null with a note in the summary if refused.
+- **A delete_test_data page:** an sf_run like any other, its request in the payload's link.
+  1. Confirm Organization.IsSandbox on orgs[0] before anything, and stop with nothing deleted if not.
+  2. find_kept_test reads the Ids from the PC, and stops with nothing deleted if any isn't a TEST record. Records already gone are counted and reported.
+  3. type_count asks for the number found.
+  4. delete_kept_test deletes only those records.
+  5. confirm_gone confirms none are left.
+  6. Its /result is a data operation's: {ok, pass, write: {…counts…}}, and write is required when ok is true.
+  
+  ok true with pass true marks the pre-check's kept sets deleted (259). Pretend makes its data up as for any pretend run, with the reply's lines starting SIMULATION.
+
