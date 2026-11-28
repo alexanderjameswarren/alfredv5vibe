@@ -2931,3 +2931,45 @@ Noted, not changed: a malformed kept_test_records ends the run through final(), 
   
   ok true with pass true marks the pre-check's kept sets deleted (259). Pretend makes its data up as for any pretend run, with the reply's lines starting SIMULATION.
 
+### 17.11 s37: O29 (selected_by kind file) and O27 (file_sha256) (2026-11-28)
+
+The field names are the data runs thread's own. Built in runContract.js `requestProblems`, so the queue tool and the correct tool apply the rules before the database, and the page draws only requests that pass them.
+
+- **O29, kind file.** `selected_by {kind: "file", text}` is accepted on insert, upsert and multi only (`FILE_SELECT_KINDS`).
+  - It needs no details.queries "records" entry. A "sandbox records" query, or selected_by.sandbox_text, is refused: those belong to a filter.
+  - It needs selected_by.text, operation.file (an insert already needed it) and operation.file_sha256.
+  - On update, delete and undelete it is refused: "Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; an update picks records that exist, so use ids or filter."
+  - "Add selected_by" says "kind ids, filter or file" where a file is allowed, and "kind ids or filter" elsewhere.
+- **O27, file_sha256.** It must be 64 lower-case hex characters (`FILE_SHA256`), on the operation and on each multi step that has a file.
+  - It is required on the operation when a file selects, and on every multi step with a file.
+  - An Id-list insert may send it, and its shape is checked all the same.
+  - Any other shape gets "Fix …file_sha256: 64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased)."
+  - A hash with no file gets "Leave …file_sha256 out, or add …file".
+  - **Decision:** a hash is not required on an insert selected by ids. Requiring it would refuse today's insert and upsert simulations (simulation.js, outside this step).
+- **The page.** `selectedByText` gives the file's text, then "The rows come from <file>, a file of rows on your PC, not from a query of records."
+- **Descriptions.** queue_switchboard_run_request covers kind file and file_sha256. correct_switchboard_run_request says a file edit changes operation.file only for now (below).
+- **What the database still lacks** (checked live: queue e9327477 and correct 8d964aea are 259's, and neither mentions file_sha256). This is for a later migration; no SQL was changed here.
+  1. *Queue.* A data operation whose operation.file_sha256 differs from its pre-check's is already refused, but under "the operation's other details (external id, steps)". The later migration should compare file_sha256 beside file and name it "the file". **This does not block data runs queueing an insert:** kind file is accepted, since the queue doesn't check selected_by's kind, and a matching hash passes.
+  2. *Correct, file edit.* 259 sets aside only operation.file, so a new file with a new hash is refused, naming operation.file_sha256. It should also set aside operation.file_sha256, plus each operation.steps[i].file and file_sha256. Until then a changed file of rows means a new pre-check. This doesn't block queueing; it blocks only correcting a file in place.
+  3. *Correct, records edit.* On a file selection, a change of rows is a change of the file, so it should be a file edit (rehearsal), not records. The later migration should refuse kind records on a kind-file request, naming the file edit. A change from ids to file falls under records_filter today, which reruns the count, backup, sample and rehearsal.
+- **Not changed:** the precheck's count step for a file selection is still count_listed ("Count how many of the N listed still exist"), as on today's insert simulation. Its own wording for a file is for a later step if wanted.
+- Deployed at s37: switchboard-runner v26 (it imports runContract.js) and mcp v236. Each answers an unauthenticated POST with its own 401. These are the second deploys, made after the cold review's two wording fixes. The first deploys, v25 and v235, came before those fixes.
+
+### 17.12 s37b: two fixes from the data runs thread (2026-11-28)
+
+1. **A multi with files (O30, as closed at data runs' s13b).** A multi has no file on the operation, so under kind file it isn't asked for operation.file or operation.file_sha256.
+   - Each entry of operation.steps that has a file needs its file_sha256: 64 lower-case hex, as O27.
+   - A step may carry match_field and label_plural. Each is text if present; otherwise "Fix operation.steps[i].<key>: text, or leave it out."
+   - Under kind file, a multi none of whose steps has a file is refused: "Add a file to operation.steps: a multi selected by a file of rows names, on each step, its file and file_sha256."
+   - Under kind file, every step is an insert, for now: "Fix operation.steps[i].kind: a multi selected by a file of rows inserts only, for now; an update step needs its own request."
+   - Any multi that carries operation.file or operation.file_sha256 is refused: "Leave operation.file and operation.file_sha256 out of a multi: each step names its own file and file_sha256." This was added after the cold review.
+   - A nested multi step gets only the existing "each needs an object and an operation" message.
+   - Otherwise a multi by ids or filter is unchanged.
+   - An undo or correction page of a multi still isn't matched step by step, as before s37b.
+   - On the page, `selectedByText` names each step's file: "The rows come from accounts.csv, contacts.csv and gifts.csv, files of rows on your PC, not from a query of records."
+   - Data runs' three-step request (Account, Contact and Gift__c inserts with label_plural, file, file_sha256 and match_field) passes as a pre-check and as a data operation (tests).
+2. **write_step matching** now runs only on a data operation page, or on any page whose steps list write_step. Before this, it ran on every page, so no multi pre-check could pass. A data operation is still matched step by step, and a data operation with no write_step at all is still refused.
+- The queue_switchboard_run_request description says all of this, with the example step.
+- **Database:** 17.11's three items stand. The queue doesn't check operation.steps' keys, and compares operation.steps whole under "other details", so a data operation's steps (files and hashes included) must equal its pre-check's. Item 2 there already names steps[i].file and file_sha256 for the correct function's file edit. Nothing here blocks queueing.
+- Deployed at s37b: switchboard-runner v27 and mcp v237. Each answers an unauthenticated POST with its own 401.
+

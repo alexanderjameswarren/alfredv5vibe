@@ -644,3 +644,116 @@ describe('s34 (O24): the delete sandbox test data page', () => {
     expect(requestProblems(dataop({ steps: [{ code: 'find_kept_test' }] }))).toContain("Fix steps[0]: find_kept_test doesn't belong on a dataop page.");
   });
 });
+
+describe('s37 (O29, O27): a file of rows selects, with its SHA-256', () => {
+  const SHA = 'a'.repeat(40) + '0123456789abcdef01234567';
+  const SHA_FIX = "64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased)";
+  const byFile = { kind: 'file', text: 'The 12 rows in gifts-to-create.csv, from the import log diagnosis read.' };
+  const insert = (op = {}, over = {}) => precheck({
+    operation: { kind: 'insert', object: 'Gift__c', file: 'gifts-to-create.csv', file_sha256: SHA, ...op },
+    selected_by: byFile, details: {}, counts: { expected: 12, total: 12 }, ...over,
+  });
+  // A run across several objects, on the data operation page, its write_steps matching operation.steps.
+  const multi = (steps) => dataop({
+    operation: { kind: 'multi', steps }, selected_by: byFile, details: {},
+    counts: { expected: steps.reduce((a, s) => a + s.count, 0), total: steps.reduce((a, s) => a + s.count, 0) },
+    steps: dataop().steps.flatMap((s) => (s.code === 'write' ? steps.map((x) => ({ code: 'write_step', object: x.object, kind: x.kind, count: x.count })) : [s])),
+  });
+  test('the hash fixture is 64 lower-case hex', () => expect(SHA).toMatch(/^[0-9a-f]{64}$/));
+  test('kind file is whole on an insert, upsert and multi, with no records query', () => {
+    expect(requestProblems(insert())).toEqual([]);
+    expect(requestProblems(insert({ kind: 'upsert', external_id: 'Import_Ref__c' }, { counts: { expected: 12, total: 12, update: 4, create: 8 } }))).toEqual([]);
+    expect(requestProblems(multi([{ object: 'Account', kind: 'insert', count: 12, file: 'accounts.csv', file_sha256: SHA }]))).toEqual([]);
+    expect(requestProblems(dataop({ operation: insert().operation, selected_by: byFile, details: {}, counts: { expected: 12, total: 12 } }))).toEqual([]);
+  });
+  test('on an update, delete or undelete a file is refused, with the reason', () => {
+    expect(requestProblems(precheck({ selected_by: byFile }))).toContain('Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; an update picks records that exist, so use ids or filter.');
+    expect(requestProblems(precheck({ selected_by: byFile, operation: { kind: 'delete', object: 'Gift' } }))).toContain('Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; a delete picks records that exist, so use ids or filter.');
+    expect(requestProblems(precheck({ selected_by: byFile, operation: { kind: 'undelete', object: 'Gift' } })).join(' ')).toMatch(/an undelete picks records that exist/);
+  });
+  test('"Add selected_by" names file only where a file is allowed', () => {
+    expect(requestProblems(insert({}, { selected_by: undefined }))).toContain('Add selected_by: kind ids, filter or file, and its text.');
+    expect(requestProblems(precheck({ selected_by: undefined }))).toContain('Add selected_by: kind ids or filter, and its text.');
+  });
+  test('a file selection needs its text, the file and the hash; a sandbox filter is a filter\'s', () => {
+    expect(requestProblems(insert({}, { selected_by: { kind: 'file' } }))).toContain('Add selected_by.text: the rows the file holds, in words.');
+    expect(requestProblems(insert({ file: undefined, file_sha256: undefined }))).toEqual(['Add operation.file: the file of rows on the PC.', `Add operation.file_sha256: ${SHA_FIX}.`]);
+    expect(requestProblems(insert({ kind: 'upsert', external_id: 'R__c', file: undefined }, { counts: { expected: 12, total: 12, update: 2, create: 10 } })))
+      .toEqual(['Add operation.file: the file of rows on the PC that selects the rows.']);
+    // A file selection with no operation kind is told only to add the kind.
+    expect(requestProblems(insert({ kind: undefined })).filter((p) => /selected_by|operation\.kind/.test(p))).toEqual([expect.stringMatching(/^Add operation\.kind/)]);
+    expect(requestProblems(insert({ file_sha256: undefined }))).toEqual([`Add operation.file_sha256: ${SHA_FIX}.`]);
+    expect(requestProblems(insert({}, { selected_by: { ...byFile, sandbox_text: 'x' } }))).toContain("Leave selected_by.sandbox_text out: only a filter has the sandbox's filter in words.");
+    expect(requestProblems(insert({}, { details: { queries: [{ label: 'sandbox records', soql: 'SELECT Id FROM Gift__c' }] } })))
+      .toContain('Leave out details.queries "sandbox records": only a filter has a sandbox query.');
+  });
+  test('file_sha256 in any other shape is refused, with the fix named', () => {
+    for (const bad of [SHA.toUpperCase(), SHA.slice(1), `${SHA}0`, `${SHA.slice(1)}g`, ` ${SHA.slice(1)}`, 42, null]) {
+      expect(requestProblems(insert({ file_sha256: bad }))).toEqual([`Fix operation.file_sha256: ${SHA_FIX}.`]);
+    }
+    // An Id-list insert may send the hash; its shape is checked all the same, and a hash with no file is refused.
+    expect(requestProblems(insert({ file_sha256: 'abc' }, { selected_by: { kind: 'ids', text: '12 rows' }, details: precheck().details }))).toEqual([`Fix operation.file_sha256: ${SHA_FIX}.`]);
+    expect(requestProblems(precheck({ operation: { ...precheck().operation, file_sha256: SHA } }))).toEqual(['Leave operation.file_sha256 out, or add operation.file: the hash is the file\'s.']);
+  });
+  test('each multi step with a file carries its own hash', () => {
+    expect(requestProblems(multi([{ object: 'A', kind: 'insert', count: 1, file: 'a.csv', file_sha256: SHA }, { object: 'B', kind: 'insert', count: 1 }])).filter((p) => /file/.test(p))).toEqual([]);
+    expect(requestProblems(multi([{ object: 'A', kind: 'insert', count: 1, file: 'a.csv' }, { object: 'B', kind: 'update', count: 1 }])))
+      .toContain(`Add operation.steps[0].file_sha256: ${SHA_FIX}.`);
+    expect(requestProblems(multi([{ object: 'A', kind: 'insert', count: 1 }, { object: 'B', kind: 'insert', count: 1, file: 'b.csv', file_sha256: 'B'.repeat(64) }])))
+      .toContain(`Fix operation.steps[1].file_sha256: ${SHA_FIX}.`);
+    expect(requestProblems(multi([{ object: 'A', kind: 'insert', count: 2, file_sha256: SHA }])))
+      .toContain('Leave operation.steps[0].file_sha256 out, or add operation.steps[0].file: the hash is the file\'s.');
+    expect(requestProblems(multi([{ object: 'A', kind: 'insert', count: 2, file: ' ' }]))).toContain('Fix operation.steps[0].file: the file of rows on the PC, or leave it out.');
+  });
+  test('the page says a file selection in plain words, not as a records query', () => {
+    expect(selectedByText(insert())).toBe('The 12 rows in gifts-to-create.csv, from the import log diagnosis read. The rows come from gifts-to-create.csv, a file of rows on your PC, not from a query of records.');
+    expect(selectedByText(insert({ kind: 'multi', file: undefined }))).toMatch(/The rows come from a file of rows on your PC, not from a query of records\.$/);
+    expect(selectedByText(precheck())).toBe('45 Ids listed by diagnosis');
+  });
+});
+
+describe('s37b (O30): a multi selected by files on its steps; write_steps only where the page writes', () => {
+  const SHA = 'a'.repeat(40) + '0123456789abcdef01234567';
+  const step = (object, file) => ({ object, kind: 'insert', count: 3, label_plural: `${object}s`, file, file_sha256: SHA, match_field: 'Ext_Key__c' });
+  const STEPS3 = [step('Account', 'accounts.csv'), step('Contact', 'contacts.csv'), step('Gift__c', 'gifts.csv')];
+  const sel = { kind: 'file', text: 'The 9 rows in the three files diagnosis built.' };
+  const total = (opSteps) => opSteps.reduce((a, s) => a + s.count, 0);
+  const multiOver = (opSteps = STEPS3) => ({ operation: { kind: 'multi', steps: opSteps }, selected_by: sel, details: {}, counts: { expected: total(opSteps), total: total(opSteps) } });
+  const writeSteps = (opSteps) => opSteps.map((s) => ({ code: 'write_step', object: s.object, kind: s.kind, count: s.count }));
+  const asDataop = (opSteps = STEPS3) => dataop({ ...multiOver(opSteps), steps: dataop().steps.flatMap((s) => (s.code === 'write' ? writeSteps(opSteps) : [s])) });
+  test("data runs' request passes as a pre-check and as a data operation, with no operation.file or its hash", () => {
+    expect(requestProblems(precheck(multiOver()))).toEqual([]);
+    expect(requestProblems(asDataop())).toEqual([]);
+  });
+  test('a data operation still has its write_steps matched, and is refused with none', () => {
+    const wrong = asDataop();
+    wrong.steps = wrong.steps.filter((s) => !(s.code === 'write_step' && s.object === 'Contact'));
+    expect(requestProblems(wrong)).toContain('Fix steps: each write_step must match operation.steps, in order (object, kind and count).');
+    expect(requestProblems({ ...asDataop(), steps: dataop().steps })).toContain('Fix steps: each write_step must match operation.steps, in order (object, kind and count).');
+  });
+  test('each step with a file is checked; a multi with no file on any step is refused, with the fix', () => {
+    expect(requestProblems(precheck(multiOver([{ ...STEPS3[0], file_sha256: 'ABC' }, STEPS3[1]])))).toEqual([
+      "Fix operation.steps[0].file_sha256: 64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased).",
+    ]);
+    const noFiles = STEPS3.map(({ file, file_sha256, ...s }) => s);
+    expect(requestProblems(precheck(multiOver(noFiles)))).toEqual(['Add a file to operation.steps: a multi selected by a file of rows names, on each step, its file and file_sha256.']);
+    expect(requestProblems(precheck(multiOver([{ ...STEPS3[0], match_field: ' ' }, STEPS3[1]])))).toEqual(['Fix operation.steps[0].match_field: text, or leave it out.']);
+    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], label_plural: 3 }])))).toEqual(['Fix operation.steps[1].label_plural: text, or leave it out.']);
+  });
+  test('a multi carries no file on the operation; a nested multi step gets one message', () => {
+    const leave = 'Leave operation.file and operation.file_sha256 out of a multi: each step names its own file and file_sha256.';
+    expect(requestProblems(precheck({ ...multiOver(), operation: { kind: 'multi', file_sha256: SHA, steps: STEPS3 } }))).toEqual([leave]);
+    expect(requestProblems(precheck({ ...multiOver(), operation: { kind: 'multi', file: 'rows.csv', steps: STEPS3 } }))).toEqual([leave]);
+    const nested = requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'multi' }])));
+    expect(nested).toEqual(['Fix operation.steps: each needs an object and an operation (update, insert, upsert, delete or undelete).']);
+  });
+  test('under kind file a multi step inserts only, for now', () => {
+    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'update' }]))))
+      .toEqual(['Fix operation.steps[1].kind: a multi selected by a file of rows inserts only, for now; an update step needs its own request.']);
+    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'delete' }])))).toContain('Fix operation.steps[1].kind: a multi selected by a file of rows inserts only, for now; a delete step needs its own request.');
+  });
+  test("the page names each step's file", () => {
+    expect(selectedByText(precheck(multiOver()))).toBe('The 9 rows in the three files diagnosis built. The rows come from accounts.csv, contacts.csv and gifts.csv, files of rows on your PC, not from a query of records.');
+    expect(selectedByText(precheck(multiOver([STEPS3[0], { object: 'Contact', kind: 'insert', count: 3 }])))).toMatch(/come from accounts\.csv, a file of rows on your PC/);
+  });
+});

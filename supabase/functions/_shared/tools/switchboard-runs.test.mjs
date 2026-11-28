@@ -171,6 +171,42 @@ test("correct (s36b): an echoed test_data_of.request_id in capitals is lower-cas
   assert.equal(rpcs(db)[0][1].p_request.test_data_of.request_id, PRE_ID);
 });
 
+// s37 (O29, O27): an insert whose rows come from a file of rows on the PC, with the file's SHA-256.
+const SHA = "0123456789abcdef".repeat(4);
+const BY_FILE = () => ({ ...DATAOP(), operation: { kind: "insert", object: "Gift__c", file: "gifts.csv", file_sha256: SHA },
+  selected_by: { kind: "file", text: "The 45 rows in gifts.csv." }, details: {} });
+
+test("queue (s37, O29/O27): a file selection with its hash reaches the database unchanged, with no records query", async () => {
+  const { db } = await run(m.queueSwitchboardRunRequestTool, { request: BY_FILE() });
+  assert.equal(rpcs(db).length, 1);
+  assert.deepEqual(rpcs(db)[0][1].p_request.selected_by, { kind: "file", text: "The 45 rows in gifts.csv." });
+  assert.equal(rpcs(db)[0][1].p_request.operation.file_sha256, SHA);
+});
+
+test("queue (s37): a file on an update, and a hash in any other shape, are refused before the database, naming the fix", async () => {
+  const onUpdate = { ...BY_FILE(), operation: DATAOP().operation };
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: onUpdate },
+    /Fix selected_by\.kind: a file of rows selects only for an insert, upsert or multi; an update picks records that exist, so use ids or filter\./);
+  assert.equal(db.calls.length, 0);
+  const bad = BY_FILE();
+  bad.operation.file_sha256 = SHA.toUpperCase();
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: bad }, /Fix operation\.file_sha256: 64 lower-case hex characters/);
+  assert.equal(db.calls.length, 0);
+  const none = BY_FILE();
+  delete none.operation.file_sha256;
+  await refusal(m.queueSwitchboardRunRequestTool, { request: none }, /Add operation\.file_sha256: 64 lower-case hex characters/);
+});
+
+test("correct (s37): a file edit's new hash is checked by the page's rules before the database", async () => {
+  const r = BY_FILE();
+  r.operation.file_sha256 = "abc";
+  const changed = { reason: "Diagnosis fixed two rows.", items: [{ what: "operation.file", old: "gifts.csv", new: "gifts-v2.csv" }] };
+  const db = fakeDb();
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "file", request: r, changed }, { db }),
+    /Fix operation\.file_sha256/);
+  assert.equal(rpcs(db).length, 0);
+});
+
 test("queue (s30, 16.2): a filter needs its records query (and sandbox records with sandbox_text), each WHERE clause ANDs only", async () => {
   const ok = await run(m.queueSwitchboardRunRequestTool, { request: FILTER_OP() });
   assert.equal(ok.db.calls[0][0], "switchboard_queue_run_request");

@@ -56,19 +56,23 @@ s35d: 259 applied (run 8ca554d1, all 37 statements, CONFORMANT); the seven live 
 
 s36c: switchboard-runner (v24) and mcp (v234) deployed; both answer an unauthenticated POST with their own 401.
 
-Next: Alex Checkpoints s36b's files; the data runs thread builds the helper's side (spec 17.10). Then s37: O29 and O27 (selected_by kind file; operation.file_sha256). Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+s37: O29 (selected_by kind file) and O27 (file_sha256) in runContract.js, the queue tool's tests and mcp's descriptions (spec 17.11); switchboard-runner v26 and mcp v236 deployed (redeployed after the cold review's wording fixes), both answering their own 401. No SQL: spec 17.11 names the three things a later migration must do to queue and correct; none blocks data runs queueing an insert.
 
-Run tag: sb3_pages-h6v-s37-<4>, O29 and O27: selected_by kind file (insert, upsert and multi only, no records query) and operation.file_sha256 (64 lower-case hex, on the operation and on each multi step with a file) in runContract.js, the queue tool and mcp
+s37b: two fixes from data runs (spec 17.12). A multi's files are on its steps (with match_field and label_plural; inserts only under kind file; none on the operation). write_step matching now runs only on a data operation or a page listing write_step, so a multi pre-check passes. switchboard-runner v27 and mcp v237 deployed, both answering their own 401.
+
+Next: Alex Checkpoints s37's and s37b's files. Then s38: O25 (the delete and undelete pre-check step codes, and result.reads on the page) and O26 (undo.cannot_undo). Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+
+Run tag: sb3_pages-h6v-s38-<4>, O25 and O26: the delete and undelete pre-check step codes (count_children, check_blanked_links, check_blocking_links, login_can_delete; check_in_bin, check_parents_exist, check_unique_unused), each with its own page wording; result.reads {knock_on_counts, undo_until, days_left} shown on the page; undo.cannot_undo (a list of sentences, at least one on a delete) shown on the page
 
 Scope of this step:
 - create: nothing
-- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, supabase/functions/_shared/tools/switchboard-runs.ts, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
 - deploy: mcp, switchboard-runner
 - SQL: none (read-only checks with get_sql_read only)
-Estimated run: 30m
+Estimated run: 40m
 
-(switchboard-runner is deployed too because it imports runContract.js. If the queue function in the database must also know kind file or file_sha256, that is a migration for a later step, which s37 names.)
+(core.ts because the runner keeps only the result keys it knows, so result.reads would be dropped before the page sees it. If the database's evidence or preview functions must also carry result.reads, or the queue must check undo.cannot_undo on a delete, s38 names that migration for a later step and doesn't change SQL.)
 
 ## Timing log
 
@@ -213,3 +217,5 @@ Estimated run: 30m
 | s36 | stopped: no scope block | 12:57:43 | 12:58:45 | 1m02s |
 | s36b | runner kept_test_records and the delete page, tool lowerIds, mcp descriptions, tests, suites, cold review and fixes; deploy refused by the plan guard; spec 17.10 | 13:37:14 | 13:44:33 | 7m19s |
 | s36c | deploy switchboard-runner and mcp, boot checks, spec, progress, cold review, report | 14:38:35 | 14:40:44 | 2m09s |
+| s37 | O29 and O27: contract, tests, descriptions, live check, suites, deploy both (32m of it waiting at the deploy), progress, cold review, fixes, redeploy, report | 05:51:58 | 06:37:30 | 45m32s |
+| s37b | multi files on steps, write_step only where the page writes, tests, description, suites, cold review, fixes, deploy both, report | 06:37:47 | 06:46:30 | 8m43s |
