@@ -151,7 +151,9 @@ begin
     for v_case in select * from (values
         ('wording_other_undo_key_refused', 'wording', v_del || '{"undo": {"cannot_undo": ["One."], "text": "X"}}'::jsonb, '%(it changed undo)%'),
         ('wording_delete_take_out_refused', 'wording', v_del - 'undo', '%never takes undo.cannot_undo out%'),
-        ('wording_delete_null_refused', 'wording', v_del || '{"undo": {"cannot_undo": null}}'::jsonb, '%never takes undo.cannot_undo out%'),
+        -- s38f: null is stripped, leaving undo {} on the new side, while the stored side's undo (cannot_undo only) is
+        -- taken out whole; so the diff names undo, before the take-out rule is reached. Still refused, sentences kept.
+        ('wording_delete_null_refused', 'wording', v_del || '{"undo": {"cannot_undo": null}}'::jsonb, '%a wording edit changes only the headline, side effects, problem wording or what diagnosis allows (it changed undo)%'),
         ('wording_not_list_refused', 'wording', v_del || '{"undo": {"cannot_undo": "One."}}'::jsonb, '%undo.cannot_undo must be a list%'),
         ('wording_empty_list_refused', 'wording', v_del || '{"undo": {"cannot_undo": []}}'::jsonb, '%undo.cannot_undo must be a list%'),
         ('wording_blank_refused', 'wording', v_del || '{"undo": {"cannot_undo": ["One.", " "]}}'::jsonb, '%undo.cannot_undo must be a list%'),
