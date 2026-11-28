@@ -3044,3 +3044,51 @@ The names are the data runs thread's own, as agreed with the hub. The rules live
 - **Deploy:** held at s38 (the hub held tool changes while two client fixes were mid-run, and the runner also serves the v2 runs). Done at s38b, 2026-11-28, after Alex confirmed at 08:52 that no client work was running: mcp v238 and switchboard-runner v28, from a worktree level with main. Unauthenticated POSTs got each one's own 401 (mcp "Unauthorized"; the runner's /queue `{"ok":false,"error":"unauthorized"}`), with no boot error.
 - **Migration 260 (next):** items 0, 1 and 2 above, in switchboard_queue_run_request, switchboard_run_preview and switchboard_correct_run_request. Item 3 stays optional.
 
+### 17.14 s38c and s38d: three answers for data runs, and migration 260 (2026-11-28; 260 queued at s38d, not applied)
+
+**Answers (read only, from the code and live rows):**
+1. **Reads on a correction's run: accepted, which is right.** A correction's Approve on a data operation or undo is the link's rerun (259's consume: `v_as_rerun` when page is correction and base_page dataop or undo), and on a pre-check it is the approval of a precheck base page. Either way the runner's sfRunKind gives "pre-check", so reads are checked against the request's operation and kept. 17.13 says the page shows reads "on the pre-check (or correction) page", and readsView draws them there. No fix.
+2. **The five check-less codes stay without a check name of their own.**
+   - Evidence names are per check (count, login, automation, backup, sample, rehearsal; 251), not per step, and the helper refuses a name twice.
+   - So count_children, check_blanked_links, check_blocking_links, check_parents_exist and check_unique_unused belong to the one count check. That check reports count once, after count_listed (or check_in_bin) and those steps have all passed.
+   - login_can_delete is login.
+   - This is what runContract's KIND_STEP_CHECKS already says for corrections (each reruns with count, or login), and what the page shows: the numbers in reads ("The pre-check read:"), the pass in the one count check.
+3. **w17's write was stored as the outcome, by design, and the kept set was marked.**
+   - The runner keeps a write's write object as the request's outcome (switchboard_record_run_outcome, 254), never on the run row, whose result is pruned after 30 days.
+   - Request 9dd4f15c has outcome {changed: 3, rows: [{label, before 3, after 0, goal 0}]} from run 085967ae.
+   - Pre-check 48a73212's one kept set (run f82aa7b4, count 3) has deleted_by 9dd4f15c. Nothing is wrong.
+   - **claude_reader:** it is granted columns one by one (platform.apply_reader_access, 192). The three columns 254 and 259 added (outcome, kept_test_records, test_run_ids, and outcome_run_id and outcome_recorded_at with them) came after the table was registered, so get_sql_read is refused. get_records already returns them, and they hold counts, labels and run ids, not field values.
+   - Recommended: give claude_reader those columns by calling `platform.apply_reader_access('public.switchboard_run_requests'::regclass)` in a migration of its own (as 239 does), with conformance. It is not in the three functions, so it is not in 260.
+
+**260 (built in the scratchpad, not yet written to the repo):**
+- From 259's bodies, whose md5s were checked against live (prosrc: queue e9327477, correct 8d964aea, preview 97ee0731). No migration past 259.
+- Item 0: the counts comparison also leaves out children, links_blanked and links_blocking, and the operation's other details also leave out days_left.
+- Item 1: the preview's run adds reads when result.reads is an object.
+- Item 2: a wording edit takes undo.cannot_undo out of both sides of its diff (an undo left empty counts as left out). It then refuses a changed cannot_undo off a pre-check, data operation or correction page, one taken out of a delete, and anything but one or more non-blank text sentences.
+- A smoke check covers each item. The runner's splitter gives 14 statements; every RAISE's placeholders match; no IF condition is cut short; every arrow followed by an operator is bracketed.
+- Test 11 drafted.
+- **Stopped at the plan guard:** this step's SQL line names no tables, so writing test 11 (and 260) is refused, because both change switchboard_run_requests, switchboard_actions and switchboard_runs (260 also switchboard_run_samples, switchboard_run_links and switchboard_code_reviews).
+
+**s38d: 260 written and queued.**
+- **Drift check:** no drift (queue e9327477, correct 8d964aea, preview 97ee0731). The db:fn items were claimed again.
+- **Section 4 added: claude_reader.**
+  - `platform.apply_reader_access('public.switchboard_run_requests'::regclass)` regrants the columns in the read settings, from nothing.
+  - A check then requires kept_test_records, test_run_ids and outcome to be readable, every listed column to be readable, and every column the read settings leave out to stay unreadable.
+  - No column of the table is secret today, so that last check guards only later changes.
+- **Cold review** (one round, a separate agent): no must-fix. It traced every smoke check and test 11 check as passing and none as vacuous.
+  - Taken: a wording edit takes undo out of the comparison only when undo held cannot_undo, so a stored `undo: {}` still differs from no undo, as in 259.
+  - Not taken here: runContract accepts `undo.cannot_undo: []` on a non-delete, which the database refuses. That is runContract's to tighten, at s39.
+- **Checks:**
+  - The runner's splitter gives **16 statements**.
+  - 108 RAISEs match their arguments.
+  - 152 IF conditions, none cut short.
+  - Every arrow followed by an operator is bracketed in both files; test 11's four were bracketed at s38d.
+  - The repo files equal the reviewed drafts byte for byte.
+- **Queued** as action 52142b81-7737-4ab2-97f4-09b27470bcc1, for its dry run. **Not applied.**
+- Test 11 (36 checks) is queued with --test only once 260 is applied.
+
+**s38e:**
+- 260 is applied: run 79008337-c233-43b7-9fab-cc097f4e77c8, 16 statements, CONFORMANT, reader section "covered".
+- The live prosrc md5s equal 260's bodies: queue c81e209e, correct 68ae1d04, preview 72ae369f.
+- Test 11 is queued with --test as action 7874a446-88d3-4cd4-852a-e03e1a4cedf7. Its result is not in yet.
+

@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-27 12:57, through migration 259 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-11-28 09:44, through migration 260 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -9749,6 +9749,8 @@ declare
   v_wrote   uuid;
   v_keep    jsonb;
   v_codes   text[];
+  v_cu      jsonb;
+  v_cu_o    jsonb;
   -- Words only: what every kind may change (250's wording rule), what the database sets, (252) the base steps and
   -- phases the database keeps, (s26b) pretend, which the database keeps as stored (v_keep below), and (s27b, O2) the
   -- structured allows, which changes as diagnosis_allows does.
@@ -9899,6 +9901,20 @@ begin
   elsif p_edit_kind = 'code' then
     v_n := v_n - 'code'; v_o := v_o - 'code';
   end if;
+  -- 260 (17.13 item 2): a wording edit may change undo.cannot_undo, the sentences the undo can't put back: wording,
+  -- which reruns nothing. Taken out of both sides (an undo that held only cannot_undo then counts as left out; an
+  -- undo that was already empty is compared as before); the new value is checked below. Every other key of undo
+  -- stays as it was.
+  if p_edit_kind = 'wording' then
+    if jsonb_typeof(v_n->'undo') = 'object' and (v_n->'undo') ? 'cannot_undo' then
+      v_n := v_n #- '{undo,cannot_undo}';
+      if (v_n->'undo') = '{}'::jsonb then v_n := v_n - 'undo'; end if;
+    end if;
+    if jsonb_typeof(v_o->'undo') = 'object' and (v_o->'undo') ? 'cannot_undo' then
+      v_o := v_o #- '{undo,cannot_undo}';
+      if (v_o->'undo') = '{}'::jsonb then v_o := v_o - 'undo'; end if;
+    end if;
+  end if;
   -- 252: a records or records_filter correction may change a multi-object run's step counts, never its steps' objects,
   -- kinds or number: each operation.steps entry is compared without its count (251 left operation.steps out whole).
   if p_edit_kind in ('records', 'records_filter') then
@@ -9938,6 +9954,29 @@ begin
   end if;
   if cardinality(v_reruns) = 0 and (p_request->'problem'->>'label') is distinct from (v_row.request->'problem'->>'label') then
     raise exception 'switchboard_correct_run_request: the problem label never changes in a wording edit.' using errcode = '23514';
+  end if;
+  -- 260: a wording edit that changed undo.cannot_undo: only on the pages that show it (runContract's CU_PAGES), as a
+  -- list of one or more non-blank sentences, and never taken out of a delete, which always has some.
+  if p_edit_kind = 'wording' then
+    v_cu   := case when jsonb_typeof(jsonb_strip_nulls(p_request)->'undo') = 'object' then jsonb_strip_nulls(p_request)->'undo'->'cannot_undo' end;
+    v_cu_o := case when jsonb_typeof(jsonb_strip_nulls(v_row.request)->'undo') = 'object' then jsonb_strip_nulls(v_row.request)->'undo'->'cannot_undo' end;
+    if v_cu is distinct from v_cu_o then
+      if v_row.page not in ('precheck', 'dataop', 'correction') then
+        raise exception 'switchboard_correct_run_request: undo.cannot_undo goes only on a pre-check, data operation or correction page; leave it as it was on a % page. No link was issued.', v_row.page
+          using errcode = '23514';
+      end if;
+      if v_cu is null then
+        if (v_row.request->'operation'->>'kind') = 'delete' then
+          raise exception 'switchboard_correct_run_request: a delete always has something the undo can''t put back, so a wording edit never takes undo.cannot_undo out; change its sentences instead. No link was issued.'
+            using errcode = '23514';
+        end if;
+      elsif jsonb_typeof(v_cu) <> 'array' then
+        raise exception 'switchboard_correct_run_request: undo.cannot_undo must be a list of one or more sentences, each non-blank text. No link was issued.' using errcode = '23514';
+      elsif jsonb_array_length(v_cu) = 0
+            or exists (select 1 from jsonb_array_elements(v_cu) x where jsonb_typeof(x) <> 'string' or btrim(x #>> '{}') = '') then
+        raise exception 'switchboard_correct_run_request: undo.cannot_undo must be a list of one or more sentences, each non-blank text. No link was issued.' using errcode = '23514';
+      end if;
+    end if;
   end if;
   -- s35 (O18, 17.1): the steps are the run's own (c_run), so a correction that reruns the rehearsal could swap
   -- keep_test back to delete_test; the rule is checked again on the corrected steps. keep_test_records itself never
@@ -10023,7 +10062,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}.';
+COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows; from 260, a wording edit''s undo.cannot_undo, on a pre-check, data operation or correction page, as one or more non-blank sentences and never taken out of a delete) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}.';
 
 
 
@@ -11430,11 +11469,14 @@ begin
       v_why := v_why || 'the records or filter'::text;
     end if;
     -- The count the write approves is the count the pre-check counted (its total, else its expected), and every other
-    -- count it showed (update, create, children, links) is the same.
+    -- count it showed (update, create) is the same. 260 (17.13 item 0): a delete's knock-on counts (children,
+    -- links_blanked, links_blocking) are what the pre-check reads, and its run reports them as result.reads, so they
+    -- may differ.
     if coalesce(v_cnt_p->'total', v_cnt_p->'expected') is null
        or v_total is distinct from coalesce(v_cnt_p->'total', v_cnt_p->'expected')
        or (v_cnt_p ? 'expected' and v_cnt_n->'expected' is distinct from v_cnt_p->'expected')
-       or (v_cnt_n - array['total', 'expected', 'skipped', 'undo_up_to']) is distinct from (v_cnt_p - array['total', 'expected', 'skipped', 'undo_up_to']) then
+       or (v_cnt_n - array['total', 'expected', 'skipped', 'undo_up_to', 'children', 'links_blanked', 'links_blocking'])
+       is distinct from (v_cnt_p - array['total', 'expected', 'skipped', 'undo_up_to', 'children', 'links_blanked', 'links_blocking']) then
       v_why := v_why || 'the count'::text;
     end if;
     if v_op_n->'field' is distinct from v_op_p->'field' then
@@ -11446,7 +11488,9 @@ begin
     if v_op_n->'file' is distinct from v_op_p->'file' then
       v_why := v_why || 'the file'::text;
     end if;
-    if (v_op_n - array['kind', 'object', 'field', 'value', 'file']) is distinct from (v_op_p - array['kind', 'object', 'field', 'value', 'file']) then
+    -- 260 (17.13 item 0): an undelete's days_left drops each day, so the pre-check's estimate may differ from the write's.
+    if (v_op_n - array['kind', 'object', 'field', 'value', 'file', 'days_left'])
+       is distinct from (v_op_p - array['kind', 'object', 'field', 'value', 'file', 'days_left']) then
       v_why := v_why || 'the operation''s other details (external id, steps)'::text;
     end if;
     if v_sel_n->'sandbox_text' is distinct from v_sel_p->'sandbox_text' then
@@ -11517,7 +11561,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal), field, value, file, other operation details, sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3).';
+COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal but, from 260, a delete''s knock-on counts children, links_blanked and links_blocking), field, value, file, other operation details (from 260, not an undelete''s operation.days_left), sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3).';
 
 
 
@@ -12188,7 +12232,10 @@ begin
              'summary', left(v_run.summary, 500))
              -- s35 (O18): the run's own kept_test_records, only when its result carries an object.
              || case when jsonb_typeof(v_run.result->'kept_test_records') = 'object'
-                     then jsonb_build_object('kept_test_records', v_run.result->'kept_test_records') else '{}'::jsonb end end,
+                     then jsonb_build_object('kept_test_records', v_run.result->'kept_test_records') else '{}'::jsonb end
+             -- 260 (17.13 item 1): what a delete's or an undelete's pre-check read, only when its result carries an object.
+             || case when jsonb_typeof(v_run.result->'reads') = 'object'
+                     then jsonb_build_object('reads', v_run.result->'reads') else '{}'::jsonb end end,
     'sample', case when v_sample.id is null then null else v_sample.sample end,
     'review', case when v_review.id is null then null else
                v_review.review || jsonb_build_object('id', v_review.id, 'commit', v_review.commit, 'status', v_review.status,
@@ -12200,7 +12247,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_run_preview"("p_token" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") IS 'Switchboard 3: what a run or review page shows for its token, read at page open and at a click. Returns {link_id, request (with id, page, version, corrected_at, evidence, simulation, rerun_at, and from s35 kept_test_records when the request has kept sets), fingerprint, total_count (the request''s count, which switchboard_consume_run_link checks and the page sends with Approve; null when the request has none), outcome, outcome_run_id, outcome_recorded_at (254: the write''s outcome, null until recorded and on any link but the one whose approved run recorded it), link {version, current, used_at, rerun_at, voided_at, void_reason}, valid_until, expired (never for an undo), run (the newest sf_run for this link id: status, consumed_at, picked_up_at, finished_at, failure_reason, not_started, rerun, and from s21b ok and pass (result.ok and result.pass when booleans, null once the result is pruned) and summary (its first 500 characters), and from s35 kept_test_records when the result carries one), sample, review}. Deletes the sample when it is past expires_at. Called by switchboard-run-pages with Alex''s JWT.';
+COMMENT ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") IS 'Switchboard 3: what a run or review page shows for its token, read at page open and at a click. Returns {link_id, request (with id, page, version, corrected_at, evidence, simulation, rerun_at, and from s35 kept_test_records when the request has kept sets), fingerprint, total_count (the request''s count, which switchboard_consume_run_link checks and the page sends with Approve; null when the request has none), outcome, outcome_run_id, outcome_recorded_at (254: the write''s outcome, null until recorded and on any link but the one whose approved run recorded it), link {version, current, used_at, rerun_at, voided_at, void_reason}, valid_until, expired (never for an undo), run (the newest sf_run for this link id: status, consumed_at, picked_up_at, finished_at, failure_reason, not_started, rerun, and from s21b ok and pass (result.ok and result.pass when booleans, null once the result is pruned) and summary (its first 500 characters), and from s35 kept_test_records when the result carries one, and from 260 reads when the result carries an object), sample, review}. Deletes the sample when it is past expires_at. Called by switchboard-run-pages with Alex''s JWT.';
 
 
 
@@ -36401,6 +36448,30 @@ GRANT SELECT("created_at") ON TABLE "public"."switchboard_run_requests" TO "clau
 
 
 GRANT SELECT("updated_at") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("outcome") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("outcome_run_id") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("outcome_recorded_at") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("pretend") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("kept_test_records") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
+
+
+
+GRANT SELECT("test_run_ids") ON TABLE "public"."switchboard_run_requests" TO "claude_reader";
 
 
 
