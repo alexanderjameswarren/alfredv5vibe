@@ -3092,3 +3092,16 @@ The names are the data runs thread's own, as agreed with the hub. The rules live
 - The live prosrc md5s equal 260's bodies: queue c81e209e, correct 68ae1d04, preview 72ae369f.
 - Test 11 is queued with --test as action 7874a446-88d3-4cd4-852a-e03e1a4cedf7. Its result is not in yet.
 
+**s38f: test 11's one failure was the test's expected text, not 260.**
+- **Result:** run 56366e41 passed 35 of 36. The one failure is wording_delete_null_refused, a wording edit of a delete pre-check with undo {"cannot_undo": null}.
+- **What live 260 does with it: refuses it, with a different message.**
+  - jsonb_strip_nulls leaves the new side's undo as {}. That holds no cannot_undo, so it stays.
+  - The stored undo held only cannot_undo, so it is taken out whole.
+  - The diff then names undo before the take-out rule is reached. The message is: "switchboard_correct_run_request: a wording edit changes only the headline, side effects, problem wording or what diagnosis allows (it changed undo); name the edit kind that reruns what changed."
+  - The same run's refusals_left_cannot_undo check passed, so the delete's sentences stayed stored.
+- **Why the refusal is right:** a delete's cannot_undo can't be removed this way. So there is no gap, and 261 is not needed. Nothing was numbered or claimed for it.
+  - The cold review's trace and mine both predicted the take-out message. Both missed that s38d's own fix (taking undo out only when it held cannot_undo) keeps the new side's {} in the comparison.
+- **Fix, in test 11 only:** the expected text is now that message.
+- **Requeued** with --test as action e0c89933-ddaf-4ba3-9867-da06cc0b2730.
+- **Left as it is:** on an update's pre-check, undo {"cannot_undo": null} over a stored cannot_undo is refused the same way, although leaving undo out passes. Null is not quite "left out" there. That matches how 259 compared an emptied nested object, and blocks nothing: diagnosis leaves the key out.
+
