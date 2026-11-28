@@ -52,19 +52,23 @@ s33: plan for O18 and O24, spec 17. s34: the page and contract side built (on ma
 
 s35e: 5309be01's dry run failed (a CASE at the top level of three IF conditions; spec 17.9). Fixed with parentheses and requeued as 6068885d-4db3-4b4b-807b-c6f42fd8b1d6.
 
-s35d: 259 applied (run 8ca554d1, all 37 statements, CONFORMANT); the seven live md5s match 17.9; test 10 queued with --test as 7f57eae0-85b2-49f2-83bb-0f1f42809dc4. s35f: that run (a3e0fd1e) stopped at the test's own precedence slip, `v_kept->0 - array[...]`; bracketed and requeued as 33f3e475-143b-48b9-b0fa-3f098d2d95f7.
+s35d: 259 applied (run 8ca554d1, all 37 statements, CONFORMANT); the seven live md5s match 17.9; test 10 queued with --test as 7f57eae0-85b2-49f2-83bb-0f1f42809dc4. s35f: that run (a3e0fd1e) stopped at the test's own precedence slip, `v_kept->0 - array[...]`; bracketed and requeued as 33f3e475-143b-48b9-b0fa-3f098d2d95f7; it passed 101 of 101 (run 82a13037). 259 and test 10 on main. s36b: runner, tool and mcp built and tested (spec 17.10); not deployed, because the plan guard read "switchboard-runner and mcp" as one deploy name.
 
-Next: test 10's result. If it passes, Alex runs gitpush Checkpoint for this worktree with supabase/migrations/259_slice2b.sql, supabase/tests/sb3_pages-h6v/10_slice2b_test.sql, docs/technical-spec-sb3_pages-h6v.md and docs/progress-sb3_pages-h6v.md (it releases the db: claims). Then s36: runner, tool and mcp, deployed. Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+s36c: switchboard-runner (v24) and mcp (v234) deployed; both answer an unauthenticated POST with their own 401.
 
-Run tag: sb3_pages-h6v-s36-<4>, O18 and O24 runner, tool and mcp: kept_test_records accepted, checked and recorded (switchboard_record_kept_test_records, before the evidence), the delete page as a write, lowerIds for test_data_of, the queue tool's description; deploy switchboard-runner and mcp
+Next: Alex Checkpoints s36b's files; the data runs thread builds the helper's side (spec 17.10). Then s37: O29 and O27 (selected_by kind file; operation.file_sha256). Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+
+Run tag: sb3_pages-h6v-s37-<4>, O29 and O27: selected_by kind file (insert, upsert and multi only, no records query) and operation.file_sha256 (64 lower-case hex, on the operation and on each multi step with a file) in runContract.js, the queue tool and mcp
 
 Scope of this step:
 - create: nothing
-- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/_shared/tools/switchboard-runs.ts, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, supabase/functions/_shared/tools/switchboard-runs.ts, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
-- deploy: switchboard-runner and mcp (db:deploy, with main's commits present)
+- deploy: mcp, switchboard-runner
 - SQL: none (read-only checks with get_sql_read only)
-Estimated run: 35m
+Estimated run: 30m
+
+(switchboard-runner is deployed too because it imports runContract.js. If the queue function in the database must also know kind file or file_sha256, that is a migration for a later step, which s37 names.)
 
 ## Timing log
 
@@ -206,3 +210,6 @@ Estimated run: 35m
 | s35e | run the runner's splitter over 259 and 258, find the cut IF conditions, fix three lines, recheck IFs and RAISEs, spec, requeue, report | 12:35:17 | 12:38:26 | 3m09s |
 | s35d | live md5s, columns and constraints; split and check test 10; queue it; spec, progress, report | 12:47:00 | 12:48:11 | 1m11s |
 | s35f | bracket test 10's arrow, search both files, recheck, requeue, spec, report | 12:51:04 | 12:51:37 | 0m33s |
+| s36 | stopped: no scope block | 12:57:43 | 12:58:45 | 1m02s |
+| s36b | runner kept_test_records and the delete page, tool lowerIds, mcp descriptions, tests, suites, cold review and fixes; deploy refused by the plan guard; spec 17.10 | 13:37:14 | 13:44:33 | 7m19s |
+| s36c | deploy switchboard-runner and mcp, boot checks, spec, progress, cold review, report | 14:38:35 | 14:40:44 | 2m09s |

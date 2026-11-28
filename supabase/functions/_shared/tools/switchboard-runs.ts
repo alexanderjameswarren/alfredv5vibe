@@ -23,9 +23,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const REFUSALS = new Set(["28000", "P0002", "55000", "23514", "22023", "22P02"]);
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** undo_of.request_id (O5) and interrupted.request_id (O23, s30), trimmed and lower-cased in place when text. */
+/**
+ * undo_of.request_id (O5), interrupted.request_id (O23, s30) and test_data_of.request_id (O24, s36b), trimmed and
+ * lower-cased in place when text: 259 refuses an id in capitals.
+ */
 function lowerIds(r: Record<string, unknown>) {
-  for (const k of ["undo_of", "interrupted"]) {
+  for (const k of ["undo_of", "interrupted", "test_data_of"]) {
     const o = r[k];
     if (isObject(o) && typeof o.request_id === "string") o.request_id = o.request_id.trim().toLowerCase();
   }
@@ -56,7 +59,8 @@ export const queueSwitchboardRunRequestTool = defineTool({
   // Tier 2, not 1: with pre_check_request_id it also updates an existing row (the pre-check's sample moves).
   tier: 2,
   tables: {
-    reads: ["switchboard_run_requests", "switchboard_run_links", "switchboard_run_samples"],
+    // s36b: 259's queue reads switchboard_actions too (a second delete page while one runs).
+    reads: ["switchboard_run_requests", "switchboard_run_links", "switchboard_run_samples", "switchboard_actions"],
     writes: ["switchboard_run_requests", "switchboard_run_samples"],
   },
   handler: async (args: Record<string, unknown>, ctx) => {

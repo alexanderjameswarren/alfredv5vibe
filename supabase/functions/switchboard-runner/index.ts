@@ -70,6 +70,10 @@ import {
 //                  switchboard_record_run_outcome (254) keeps it on the request, never on the run row. 254's refusals
 //                  (22023, P0002, 55000) are noted in the summary; other errors 503 {retry: true}. The 409 pickup
 //                  refusal carries project_code.
+//                  s36b (O18, O24): a keeping pre-check's body may add kept_test_records {count, sandbox} (a pass or a
+//                  FAIL at the rehearsal); it goes on the run row and switchboard_record_kept_test_records (259) records
+//                  it before the evidence (refusals noted, a missing function noted). A delete_test_data page is a
+//                  write: its succeeded run must send write, whose outcome marks the pre-check's kept sets deleted.
 //   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary, level, object, production_full_data, count,
 //                  rows, query? } or { ..., ok: false, reason } -> { stored }. An sf_read's rows, before its /result (s89e):
 //                  into switchboard_sf_results for at most 10 minutes, plus a switchboard_sf_read_log row. The run is untouched.
@@ -274,6 +278,9 @@ function deps(): Deps {
       Number(coded(await db.rpc("switchboard_drop_run_sample", { p_request_id: requestId })) ?? 0),
     recordRunOutcome: async (runId, outcome) =>
       coded(await db.rpc("switchboard_record_run_outcome", { p_run_id: runId, p_outcome: outcome })) as Record<string, unknown>,
+    // s36b (O18): 259's kept TEST records, read from the run row alone.
+    recordKeptTestRecords: async (runId) =>
+      coded(await db.rpc("switchboard_record_kept_test_records", { p_run_id: runId })) as Record<string, unknown>,
   };
 }
 
