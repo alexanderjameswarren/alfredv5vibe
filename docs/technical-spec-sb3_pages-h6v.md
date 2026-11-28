@@ -3105,3 +3105,73 @@ The names are the data runs thread's own, as agreed with the hub. The rules live
 - **Requeued** with --test as action e0c89933-ddaf-4ba3-9867-da06cc0b2730.
 - **Left as it is:** on an update's pre-check, undo {"cannot_undo": null} over a stored cannot_undo is refused the same way, although leaving undo out passes. Null is not quite "left out" there. That matches how 259 compared an emptied nested object, and blocks nothing: diagnosis leaves the key out.
 
+### 17.15 s39: the undo page by the kind it undoes, O28, the rest of O30, O6 and O7 (2026-11-28)
+
+All of it is in runContract.js, shared by the page, both tools and the runner.
+
+**1. The undo page, worded by the kind of run it undoes** (data runs' w24, which their insert and upsert undo walks wait on). whatChanges, then the Write step:
+
+| Kind undone | What changes | Write step |
+|---|---|---|
+| update | Puts back up to N records of <object> from the backup of run X. (as before) | Put back up to N records from the backup. |
+| insert | Deletes up to N records of <object> that run X created, by the Ids it saved. | Delete up to N records that the run created, by the Ids saved on your PC. |
+| upsert | Puts back up to U updated <object> records from the backup of run X, and deletes up to C it created. | Put back up to U updated records from the backup, and delete up to C the run created. |
+| delete | Restores up to N records of <object> from the recycle bin, undoing run X. (as before) | Restore up to N records from the recycle bin. |
+| undelete | Deletes again, to the recycle bin, up to N records of <object> that run X restored. | Delete again, to the recycle bin, up to N records the run restored. |
+
+- **upsert:** U is counts.update and C is counts.create.
+  - Either one missing: "Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes."
+  - Each is an upper bound beside undo_up_to, so after a stopped run they may add up to more. The cold review dropped a "must add up" rule that would have refused a stopped upsert's undo.
+- **multi:** no undo page. Refused with "Fix page: a run across several objects has no undo page. Its undo is backup only: the Ids of everything created are saved on your PC. No link was issued."
+- The login step already followed the kind (UNDO_KINDS).
+- An undelete's undo page no longer shows the "Recycle bin: N days left" row: those days were read before the restore.
+
+**2. O28.**
+- An insert (pre-check, data operation, correction) needs operation.match_field: "Add operation.match_field: the field each row is matched by; an insert needs one."
+- So does each multi insert step with a file: "Add operation.steps[i].match_field: the field each row of <file> is matched by; an insert needs one."
+- A multi step with no file (selected by ids) needs none.
+
+**3. What remained of O30 as closed at data runs' s13b, listed before building:**
+- (a) Every multi step is an insert, whatever selects it. s37b refused other kinds only under kind file. Message: "Fix operation.steps[i].kind: across several objects each step is an insert, for now; …".
+- (b) match_field on each multi insert step with a file (O28, above).
+- (c) Found in s13b, though under O25: an undelete's pre-check refuses count_listed and count_filter, since check_in_bin is its count. Message: "Fix steps[i]: an undelete's pre-check counts with check_in_bin, not count_listed: the records are in the recycle bin." "Run the pre-check and rehearsal again" lists neither for an undelete, and the simulation's undelete pre-check lost count_listed.
+
+**4. O6, reference columns.**
+- In data runs' helper, a reference column is a column of the step's file: `<Field>@<step>` (chain.mjs LINK, `/^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/`), filled from the Id map.
+- The request can now name them as operation.steps[i].refs, a list such as ["AccountId@1", "Contact__c@2"]. Each must name an earlier step by its 1-based number, one step per field.
+- Refused:
+  - "Fix operation.steps[i].refs[j]: "<Field>@<step>" with an earlier step's number, 1 to i; step i+1 can't link to itself or a later step.";
+  - a field named twice;
+  - refs that isn't a list;
+  - refs on the first step.
+- The write step says "Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC."
+- **refs is optional.** Data runs' requests carry the columns only in their files, so the page can check and show them only when the request lists them. Data runs to send refs from each file's header. The helper's own file check stays the gate.
+
+**5. O7, pause_before.**
+- On a step it is true or left out, on the operation step and its write_step together. Otherwise: "Fix steps: a write_step has pause_before exactly when its operation.steps entry does."
+- The write step reads "Pause before this: you type its count, N, before it runs." It used to read "Pause before this."
+
+**6. undo.cannot_undo: [] is refused on any operation**, as 260's correct refuses it: "Fix undo.cannot_undo: one or more sentences …, or leave it out."
+
+**7. Pretend scenarios:** pretend-undo-insert, pretend-undo-upsert, pretend-undo-undelete, and pretend-dataop-multi-refs (three file steps with match_field, refs on steps 2 and 3, and pause_before on step 3). dataop-insert gained match_field. undoPage words each kind's headline and sample.
+
+**Database.** Checked against 260, live. Nothing here blocks a walk.
+- The queue compares a data operation's operation.steps with its pre-check's whole, under "other details", so refs, pause_before and match_field must match there; a pre-check and its data operation carry the same steps.
+- The queue doesn't refuse a multi undo page. The tool refuses it first, from requestProblems. A later migration could add that refusal to the queue as a backstop. Optional.
+- No other queue or correct rule needs match_field, refs or pause_before.
+
+**Not deployed at s39** (see the report): two fixtures in supabase/functions/_shared/tools/switchboard-runs.test.mjs predate the new rules, and that file is outside s39's scope:
+- the s37 insert by file has no match_field;
+- the upsert undo correction has no counts.update or counts.create.
+
+The tool code is unchanged. The follow-up updates those two fixtures, then deploys.
+
+**s39b: deployed.**
+- Fixtures updated: BY_FILE's insert gained match_field Import_Ref__c, and the upsert undo correction gained counts.update 30 and create 15. Nothing else changed.
+- Tests:
+  - the queue tool's tests pass, 20 of 20;
+  - the full app suite: 4024 passed, 7 skipped;
+  - runner 192, mcp 55, tables 1, scripts 77.
+- Deployed from a worktree level with main: **mcp v239 and switchboard-runner v29**, holding db:deploy for the two deploys only, then released.
+- Unauthenticated POSTs got each one's own 401, with no boot error: mcp "Unauthorized"; the runner's /queue `{"ok":false,"error":"unauthorized"}`.
+

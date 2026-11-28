@@ -72,19 +72,21 @@ s38e: 260 applied (run 79008337, 16 statements, CONFORMANT, reader "covered"); l
 
 s38f: test 11 run 56366e41 passed 35 of 36. The one failure was its expected text: live 260 refuses a delete's cannot_undo set to null, with "(it changed undo)", not the take-out message, and keeps the sentences. No 261. Test 11 fixed and requeued with --test as e0c89933-ddaf-4ba3-9867-da06cc0b2730 (spec 17.14).
 
-Next: test 11's result, then Alex runs gitpush Checkpoint with 260, test 11, the spec and the progress file (it releases the db: claims). Then s39: O28, O30's remaining checks, O6 and O7. Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+s39 (spec 17.15): the undo page worded by the kind it undoes (insert, upsert, undelete; a multi undo refused), O28 match_field, the rest of O30 (every multi step an insert; match_field on file steps; an undelete counts with check_in_bin, not count_listed), O6 refs, O7 pause_before, no empty cannot_undo, four pretend scenarios, mcp descriptions. Runs 610/610, full app 4024, runner 192, mcp 55, scripts 77; one cold review, fixes in. NOT deployed: two queue-tool fixtures (switchboard-runs.test.mjs, outside the scope) predate O28 and the upsert undo counts, and fail 2 of 20.
 
-Run tag: sb3_pages-h6v-s39-<4>, the undo page's "What changes" by the kind it undoes, then O28, O30's remaining checks, O6 and O7: (1) whatChanges in runContract.js on an undo page, by the operation it undoes: update "Puts back up to N records of <object> from the backup of run X." (as now); insert "Deletes up to N records of <object> that run X created, by the Ids it saved."; upsert "Puts back up to U updated <object> records from the backup of run X, and deletes up to C it created." (U counts.update, C counts.create); delete as now; undelete "Deletes again, to the recycle bin, up to N records of <object> that run X restored."; multi has no undo page, refused at queue (requestProblems); (2) operation.match_field required on an insert; the rest of O30 as closed at data runs' s13b; a ref column "<Field>@<step>" names an earlier step of the multi; pause_before: true on a step asks for that step's count
+s39b: the two fixtures updated (queue tool 20/20, full suites green); mcp v239 and switchboard-runner v29 deployed, both answering their own 401.
+
+Next: Alex runs gitpush Checkpoint of s39 and s39b. Data runs' insert and upsert undo walks can go ahead (data runs to send operation.steps[i].refs for the page to show links). Later C2 (s24), once its gates are met (spec 14.2): Common Defense Fix D and iwh_ab_codefix-p8v finished, the end-to-end sandbox test passed, and plumbing's L3 reinstall. C2's scope: update switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs and the spec; deploy mcp; one read-only check on switchboard_actions; 20m.
+
+C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
 - create: nothing
-- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: supabase/functions/_shared/tools/switchboard.ts, supabase/functions/_shared/tools/switchboard.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
-- deploy: mcp, switchboard-runner
-- SQL: none
-Estimated run: 45m
-
-(The runner imports runContract.js, so it deploys with mcp. The multi undo refusal is in runContract's requestProblems, which the queue tool runs; if the database queue must refuse it too, s39 names that migration for a later step. s39 also tightens runContract to refuse undo.cannot_undo: [] on any operation, as 260 does (s38d cold review). s39 lists O30's remaining checks from data runs' s13b before building them. If the queue must know match_field, ref columns or pause_before, s39 names that migration for a later step.)
+- deploy: mcp
+- SQL: switchboard_actions (one read-only check with get_sql_read; no db: items)
+Estimated run: 20m
 
 ## Timing log
 
@@ -237,3 +239,5 @@ Estimated run: 45m
 | s38d | Drift check, claims, reader section, checks, cold review and its fix, write both files, queue 260, docs, report | 09:13:38 | 09:29:00 | 15m22s |
 | s38e | md5 check, queue test 11, spec, progress, report | 09:40:11 | 09:42:00 | 1m49s |
 | s38f | Read the failed run, trace 260, fix test 11, requeue, spec, progress, report | 09:45:16 | 09:47:30 | 2m14s |
+| s39 | Read data runs' O6/O7/O30, build, tests, scenarios, mcp, suites, cold review and fixes, spec, progress, report (no deploy) | 09:49:37 | 10:04:00 | 14m23s |
+| s39b | Two fixtures, queue tool and full suites, deploy both, startup, spec, progress, report | 10:04:55 | 10:07:30 | 2m35s |

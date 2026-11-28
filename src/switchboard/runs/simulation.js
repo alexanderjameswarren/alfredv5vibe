@@ -55,28 +55,42 @@ const UNDO_STEPS = ['skip_edited', 'login_can_write', 'automation_unchanged', 't
  * The undo page, 1 hour after the run. An update's undo restores from the backup on the PC and has no deadline; a
  * delete's (`base: 'dataop-delete'`) ends when the records leave the recycle bin. No undo has a 24-hour expiry.
  */
+// s39 (data runs' w24): each undo page's headline, by the kind of run it undoes.
+const UNDO_HEADLINES = {
+  delete: (up) => `UNDO ${CODE}: RESTORES UP TO ${up} LIVE GIFTS IN example-prod FROM THE RECYCLE BIN`,
+  insert: (up) => `UNDO ${CODE}: DELETES UP TO ${up} GIFTS THE RUN CREATED IN example-prod`,
+  upsert: (up, c) => `UNDO ${CODE}: PUTS BACK UP TO ${c.update} UPDATED GIFTS AND DELETES UP TO ${c.create} CREATED IN example-prod`,
+  undelete: (up) => `UNDO ${CODE}: DELETES AGAIN, TO THE RECYCLE BIN, UP TO ${up} GIFTS THE RUN RESTORED IN example-prod`,
+};
+const GONE_AGAIN = (label) => ({ role: 'record', id_label: label, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] });
 function undoPage(now, undoOf, base = 'dataop-update') {
   const s = SCENARIOS[base].build(now);
+  const kind = s.request.operation.kind;
   const up = undoOf.changed ?? s.request.counts.expected;
-  const isDelete = s.request.operation.kind === 'delete';
   const { undo, ...rest } = s.request;
+  // An upsert's undo puts back the updated and deletes the created, so it keeps both counts.
+  const split = kind === 'upsert' ? { update: s.request.counts.update, create: s.request.counts.create } : {};
+  const updated = { role: 'update', id_label: 'Gift G-000123', fields: [
+    { name: 'Campaign__c', now: 'Spring 2026 Appeal', after: '(empty)' }, { name: 'Amount__c', now: '50.00', after: '50.00' },
+  ] };
+  const sample = {
+    delete: [{ role: 'record', id_label: 'Gift G-000777', deleted_by: `run ${CODE}-s5-cd34`, deleted_at: iso(now - HOUR), fields: [{ name: 'IsDeleted', now: 'true', after: 'false' }] }],
+    insert: [GONE_AGAIN('Gift G-000901, created by the run')],
+    // Two records: the one put back from the backup and the one deleted again, each as a record the undo changes.
+    upsert: [{ ...updated, role: 'record', id_label: 'Gift G-000123, updated by the run' }, GONE_AGAIN('Gift G-000902 (Import_Ref__c IMP-0107), created by the run')],
+    undelete: [GONE_AGAIN('Gift G-000777, restored by the run')],
+  }[kind] ?? [{ ...updated, role: 'record' }];
   return {
     request: {
       ...rest,
       page: 'undo',
-      headline: isDelete
-        ? `UNDO ${CODE}: RESTORES UP TO ${up} LIVE GIFTS IN example-prod FROM THE RECYCLE BIN`
-        : `UNDO ${CODE}: PUTS BACK UP TO ${up} LIVE GIFTS IN example-prod FROM THE BACKUP`,
-      counts: { expected: s.request.counts.expected, undo_up_to: up },
+      headline: (UNDO_HEADLINES[kind] ?? ((n) => `UNDO ${CODE}: PUTS BACK UP TO ${n} LIVE GIFTS IN example-prod FROM THE BACKUP`))(up, split),
+      counts: { expected: s.request.counts.expected, undo_up_to: up, ...split },
       undo_of: { run_tag: `${CODE}-s5-cd34`, ...undoOf },
       steps: codes(UNDO_STEPS),
       phases: [{ name: 'Data operation', state: undoOf.stopped ? 'interrupted' : 'passed', at: iso(now - HOUR) }, { name: 'Undo', state: 'waiting' }],
     },
-    sample: isDelete
-      ? { records: [{ role: 'record', id_label: 'Gift G-000777', deleted_by: `run ${CODE}-s5-cd34`, deleted_at: iso(now - HOUR), fields: [{ name: 'IsDeleted', now: 'true', after: 'false' }] }] }
-      : { records: [{ role: 'record', id_label: 'Gift G-000123', fields: [
-        { name: 'Campaign__c', now: 'Spring 2026 Appeal', after: '(empty)' }, { name: 'Amount__c', now: '50.00', after: '50.00' },
-      ] }] },
+    sample: { records: sample },
   };
 }
 
@@ -152,7 +166,8 @@ const DELETE_CANNOT_UNDO = [
 ];
 const DELETE_PRECHECK = ['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
   'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
-const UNDELETE_PRECHECK = ['count_listed', 'check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change',
+// s39 (O25 as closed at data runs' s13b): check_in_bin is an undelete's count, so no count_listed.
+const UNDELETE_PRECHECK = ['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change',
   'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
 /** A delete's or an undelete's pre-check, waiting, or (`reads`) finished with a PASS and what it read. */
 function kindPrecheck(now, kind, reads) {
@@ -265,7 +280,7 @@ export const SCENARIOS = {
     title: 'Data operation, insert from a file of rows',
     build: (now) => dataop(now, {
       headline: `DATA OPERATION ${CODE}: CREATES 12 LIVE GIFTS IN example-prod`,
-      operation: { kind: 'insert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-to-create.csv' },
+      operation: { kind: 'insert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-to-create.csv', match_field: 'Import_Ref__c' },
       selected_by: { kind: 'ids', text: 'The 12 rows in gifts-to-create.csv, from the import log diagnosis read.' },
       counts: { expected: 12, total: 12 },
       undo: { level: 'standard', mechanics: 'Deletes them again.' },
@@ -341,6 +356,57 @@ export const SCENARIOS = {
   'undo-closed': {
     title: 'Undo of the delete after its deadline: no undo offered',
     build: (now) => undoPage(now, { deadline: iso(now - 2 * 24 * HOUR), deadline_reason: 'the deleted gifts left the recycle bin after 15 days' }, 'dataop-delete'),
+  },
+  // s39 (data runs' w24): the undo of an insert, an upsert and an undelete, each worded by what it undoes, as pretend
+  // runs. Still made up here: nothing leaves the browser.
+  'pretend-undo-insert': {
+    title: 'Pretend undo of the insert: deletes what the run created, by the Ids it saved',
+    kind: 'pretend',
+    build: (now) => {
+      const s = undoPage(now, {}, 'dataop-insert');
+      return { ...s, request: { ...s.request, pretend: { scenario: 'undo_insert_ok' } } };
+    },
+  },
+  'pretend-undo-upsert': {
+    title: 'Pretend undo of the upsert: puts back the updated, deletes the created',
+    kind: 'pretend',
+    build: (now) => {
+      const s = undoPage(now, {}, 'dataop-upsert');
+      return { ...s, request: { ...s.request, pretend: { scenario: 'undo_upsert_ok' } } };
+    },
+  },
+  'pretend-undo-undelete': {
+    title: 'Pretend undo of the undelete: deletes again, to the recycle bin, what the run restored',
+    kind: 'pretend',
+    build: (now) => {
+      const s = undoPage(now, {}, 'dataop-undelete');
+      return { ...s, request: { ...s.request, pretend: { scenario: 'undo_undelete_ok' } } };
+    },
+  },
+  // s39 (O6, O7, O28, O30): a run across three objects from files of rows, each step matched by a field, the later
+  // ones linking to earlier steps' new records, the last one pausing for its own count.
+  'pretend-dataop-multi-refs': {
+    title: 'Pretend run across three objects: reference columns, and a pause before the last step',
+    kind: 'pretend',
+    build: (now) => {
+      const steps = [
+        { object: 'Account', label_plural: 'Accounts', kind: 'insert', count: 3, file: 'accounts.csv', file_sha256: hash(1), match_field: 'Ext_Key__c' },
+        { object: 'Contact', label_plural: 'Contacts', kind: 'insert', count: 4, file: 'contacts.csv', file_sha256: hash(2), match_field: 'Email', refs: ['AccountId@1'] },
+        { object: 'Opportunity', label_plural: 'Opportunities', kind: 'insert', count: 2, file: 'opps.csv', file_sha256: hash(3), match_field: 'Ext_Key__c',
+          refs: ['AccountId@1', 'Contact__c@2'], pause_before: true },
+      ];
+      const s = SCENARIOS['dataop-multi'].build(now);
+      return { ...s, request: { ...s.request,
+        headline: `DATA OPERATION ${CODE}: CREATES 9 LIVE RECORDS ACROSS 3 OBJECTS IN example-prod`,
+        operation: { kind: 'multi', steps },
+        selected_by: { kind: 'file', text: 'The rows in accounts.csv, contacts.csv and opps.csv, from the donor import.' },
+        counts: { expected: 9, total: 9 },
+        details: { ...s.request.details, queries: [] },
+        steps: [...codes(['still_match_backup', 'login_can_write', 'automation_unchanged', 'type_count']),
+          ...steps.map(({ object, label_plural, kind, count, pause_before }) => ({ code: 'write_step', object, label_plural, kind, count, ...(pause_before ? { pause_before } : {}) })),
+          ...codes(['read_back', 'save_results'])],
+        pretend: { scenario: 'three_object_ok' } } };
+    },
   },
   // A5: screen d, the correction page.
   // Each edit kind: the steps and the voided evidence follow EDIT_RERUNS (rerunSteps), never typed by hand.

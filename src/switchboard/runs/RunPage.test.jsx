@@ -186,9 +186,10 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
   test("an undelete's pre-check: its own steps in a restore's words", async () => {
     await open('precheck-undelete', { desktop: ['running'] });
     const steps = screen.getAllByTestId('run-step');
-    expect(steps.map((s) => s.dataset.code).slice(0, 5)).toEqual(['count_listed', 'check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change']);
-    expect(steps[4]).toHaveTextContent('Check the login doing the restore may restore Gift records from the recycle bin.');
-    expect(steps[7]).toHaveTextContent('Create 3 TEST records like the sample, and delete them to the recycle bin.');
+    // s39: check_in_bin is an undelete's count, so no count_listed.
+    expect(steps.map((s) => s.dataset.code).slice(0, 4)).toEqual(['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change']);
+    expect(steps[3]).toHaveTextContent('Check the login doing the restore may restore Gift records from the recycle bin.');
+    expect(steps[6]).toHaveTextContent('Create 3 TEST records like the sample, and delete them to the recycle bin.');
     expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
     expect(screen.queryByTestId('run-cannot-undo')).toBeNull();
   });
@@ -215,6 +216,37 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
     expect(screen.queryByTestId('run-reads-knock-on')).toBeNull();
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-precheck-undelete:\n${pageText()}`);
+  });
+});
+
+describe("s39 (data runs' w24, O6, O7): the undo page worded by what it undoes, and a run across objects with links and a pause", () => {
+  const what = () => screen.getByTestId('run-what-changes').textContent;
+  test.each([
+    ['undo', 'Puts back up to 45 records of Gift__c from the backup of run demo_gift_campaign-x1y-s5-cd34.'],
+    ['pretend-undo-insert', 'Deletes up to 12 records of Gift__c that run demo_gift_campaign-x1y-s5-cd34 created, by the Ids it saved.'],
+    ['pretend-undo-upsert', 'Puts back up to 30 updated Gift__c records from the backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
+    ['undo-delete', 'Restores up to 8 records of Gift__c from the recycle bin, undoing run demo_gift_campaign-x1y-s5-cd34.'],
+    ['pretend-undo-undelete', 'Deletes again, to the recycle bin, up to 8 records of Gift__c that run demo_gift_campaign-x1y-s5-cd34 restored.'],
+  ])('%s: "What changes"', async (name, text) => {
+    await open(name, { desktop: ['running'] });
+    expect(what()).toContain(text);
+    // The undelete's days left were read before the restore, so its undo page doesn't show them.
+    if (name === 'pretend-undo-undelete') expect(screen.queryByTestId('run-days-left')).toBeNull();
+    if (name.startsWith('pretend-')) {
+      // For the walk: the page text, as Alex will see it.
+      // eslint-disable-next-line no-console
+      console.log(`PAGE TEXT ${name}:\n${pageText()}`);
+    }
+  });
+  test('pretend run across three objects: each step says what it links to, and the last asks for its count first', async () => {
+    await open('pretend-dataop-multi-refs', { desktop: ['running'] });
+    expect(stepText('write_step')).toEqual([
+      'Production Accounts: create 3 records. A failed row stops the run before the next step.',
+      'Production Contacts: create 4 records. Fills AccountId from step 1 (Accounts), by the Id map on your PC. A failed row stops the run before the next step.',
+      'Production Pause before this: you type its count, 2, before it runs. Opportunities: create 2 records. Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC.',
+    ]);
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-dataop-multi-refs:\n${pageText()}`);
   });
 });
 
@@ -528,7 +560,7 @@ describe('screen b: the other operations', () => {
     expect(stepText('write_step')).toEqual([
       'Production Accounts: create 20 records. A failed row stops the run before the next step.',
       'Production Contacts: create 35 records. A failed row stops the run before the next step.',
-      'Production Pause before this. Opportunities: create 35 records.',
+      'Production Pause before this: you type its count, 35, before it runs. Opportunities: create 35 records.',
     ]);
     expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Accounts, Contacts and Opportunities.');
     expect(stepText('type_count')[0]).toContain('You type the count, 90, in the terminal');
