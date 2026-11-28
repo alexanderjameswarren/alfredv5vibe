@@ -149,3 +149,19 @@ describe('simulation', () => {
     expect(DESKTOP_ANSWERS).toEqual(ANSWERS);
   });
 });
+
+describe("s38: a delete's and an undelete's pretend pre-check could back its data operation, as 259's queue compares them", () => {
+  // 259 (switchboard_queue_run_request): the operation, the selection minus its sandbox filter, and the counts minus
+  // total, expected, skipped and undo_up_to must all match; nulls count as left out.
+  const strip = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k, v]) => !keys.includes(k) && v !== null && v !== undefined));
+  test.each([['pretend-precheck-delete', 'dataop-delete'], ['pretend-precheck-undelete', 'dataop-undelete']])('%s backs %s', (pre, op) => {
+    const now = Date.now();
+    const p = SCENARIOS[pre].build(now).request;
+    const d = SCENARIOS[op].build(now).request;
+    expect(strip(p.operation, [])).toEqual(strip(d.operation, []));
+    expect(strip(p.selected_by, ['sandbox_text', 'not_rehearsed'])).toEqual(strip(d.selected_by, ['sandbox_text', 'not_rehearsed']));
+    const cnt = ['total', 'expected', 'skipped', 'undo_up_to'];
+    // A delete's knock-on counts too: until a migration lets them differ, the pre-check carries the data operation's.
+    expect(strip(p.counts, cnt)).toEqual(strip(d.counts, cnt));
+  });
+});

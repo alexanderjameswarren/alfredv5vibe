@@ -165,10 +165,69 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
   });
 });
 
+describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
+  const openUsed = async (name) => { render(<RunPage source={simSource(name)} />); await screen.findByTestId('run-used'); };
+  const UPDATE_WORDS = /may change|doing the update|confirm each one changed/i;
+  test("a delete's pre-check: its own steps, no update wording, and what the undo can't put back before Approve", async () => {
+    await open('precheck-delete', { desktop: ['running'] });
+    const steps = screen.getAllByTestId('run-step');
+    expect(steps.map((s) => s.dataset.code)).toEqual(['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
+      'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
+    expect(steps[1]).toHaveTextContent('Count the child records that would be deleted with the 8 records.');
+    expect(steps[4]).toHaveTextContent('Check the login doing the delete may delete Gift records.');
+    expect(steps[8]).toHaveTextContent('Run the same delete and confirm each one is in the recycle bin.');
+    expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
+    const cu = screen.getByTestId('run-cannot-undo');
+    expect(cu).toHaveTextContent("The undo can't put back:");
+    expect(cu).toHaveTextContent('The 3 links on other records the delete leaves blank stay blank after a restore.');
+    // eslint-disable-next-line no-bitwise
+    expect(cu.compareDocumentPosition(screen.getByTestId('run-approve')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  test("an undelete's pre-check: its own steps in a restore's words", async () => {
+    await open('precheck-undelete', { desktop: ['running'] });
+    const steps = screen.getAllByTestId('run-step');
+    expect(steps.map((s) => s.dataset.code).slice(0, 5)).toEqual(['count_listed', 'check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change']);
+    expect(steps[4]).toHaveTextContent('Check the login doing the restore may restore Gift records from the recycle bin.');
+    expect(steps[7]).toHaveTextContent('Create 3 TEST records like the sample, and delete them to the recycle bin.');
+    expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
+    expect(screen.queryByTestId('run-cannot-undo')).toBeNull();
+  });
+  test('the data operation delete page shows its cannot_undo before Approve too, with no update wording', async () => {
+    await open('dataop-delete', { desktop: ['running'] });
+    expect(screen.getByTestId('run-cannot-undo')).toHaveTextContent('Rollup totals on the donors recalculate on delete');
+    expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
+  });
+  test('the data operation undelete page has no update wording either', async () => {
+    await open('dataop-undelete', { desktop: ['running'] });
+    expect(screen.getByTestId('run-will')).not.toHaveTextContent(UPDATE_WORDS);
+  });
+  test('pretend, finished: what each pre-check read, in plain words', async () => {
+    await openUsed('pretend-precheck-delete');
+    expect(screen.getAllByTestId('run-reads-knock-on').map((e) => e.textContent)).toEqual([
+      '11 child records would be deleted with them.', '3 links on other records would be left blank.', '0 links on other records would stop the delete.']);
+    expect(screen.getByTestId('run-reads-undo-until')).toHaveTextContent(/^The recycle bin keeps them until .+, so the undo must run before then\.$/);
+    // For the walk later: the page text of each, as Alex will see it.
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-precheck-delete:\n${pageText()}`);
+    document.body.innerHTML = '';
+    await openUsed('pretend-precheck-undelete');
+    expect(screen.getByTestId('run-reads-days-left')).toHaveTextContent('9 days left before Salesforce empties the recycle bin.');
+    expect(screen.queryByTestId('run-reads-knock-on')).toBeNull();
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-precheck-undelete:\n${pageText()}`);
+  });
+});
+
+/** The page's visible text, one block per line, for the report. */
+const pageText = () => [...document.querySelectorAll('p, li, dt, dd, h1, h2, button, [data-testid="run-step"]')]
+  .filter((e) => !e.querySelector('p, li, dt, dd') && e.textContent.trim()).map((e) => e.textContent.trim()).join('\n');
+
 describe('the red bar and the Approve button always appear together', () => {
   // These offer no buttons at all (closed, used, or a rerun already asked for); their own tests are below.
   const approvable = scenarioNames().filter((n) => !['undo-closed', 'run-picked-up', 'run-finished', 'run-finished-outcome', 'run-stopped-outcome',
-    'run-stopped-detail', 'check-finished-outcome', 'dataop-update-rerun-waiting', 'precheck-keep-test', 'precheck-keep-test-two-sets'].includes(n));
+    'run-stopped-detail', 'check-finished-outcome', 'dataop-update-rerun-waiting', 'precheck-keep-test', 'precheck-keep-test-two-sets',
+    // s38: finished pretend pre-checks, like the keep-test ones.
+    'pretend-precheck-delete', 'pretend-precheck-undelete'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();

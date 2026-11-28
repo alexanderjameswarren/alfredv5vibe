@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 // s32 (item e): the check line and the check result's shape, from the pages' one copy of the contract (as mcp's
 // tools import it). Pure functions: no client, no network.
-import { checkLine, checkResultProblem } from "../../../src/switchboard/runs/runContract.js";
+import { checkLine, checkResultProblem, readsProblem } from "../../../src/switchboard/runs/runContract.js";
 
 export const MAX_SQL_CHARS = 512 * 1024;
 const MAX_DESCRIPTION = 300;
@@ -805,7 +805,7 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
   // s32 (item e): a check reports what it found, not pass; its result is `check`, required when it succeeded.
   if (kind === "check") {
     // s32 cold review: a check reports check instead of pass, and keeps no checks or sample.
-    const extra = ["pass", "checks", "failed_check", "sample", "kept_test_records"].filter((k) => body[k] !== undefined);
+    const extra = ["pass", "checks", "failed_check", "sample", "kept_test_records", "reads"].filter((k) => body[k] !== undefined);
     if (extra.length) return `a check page's run reports check, not ${extra.join(", ")}; leave ${extra.length === 1 ? "it" : "them"} out.`;
     if (body.check === undefined) return body.ok === true ? "a check that succeeded must report check: {job, at_goal, at_backup, neither}." : null;
     if (body.ok !== true) return "check comes only with ok true; a failed check run reports no check.";
@@ -860,6 +860,18 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     // As 259: any of the request's rehearsal sandboxes (cold review: not only the first).
     const rehearsals = orgs.filter((o) => isPlain(o) && o.role === "rehearsal" && o.org_type === "sandbox");
     if (rehearsals.length && !rehearsals.some((o) => o.alias === k.sandbox)) return "kept_test_records.sandbox must be the request's rehearsal sandbox.";
+  }
+  // s38 (O25, 17.13): what a delete's or an undelete's pre-check read, its shape as runContract's readsProblem (the one
+  // copy the page draws from): {knock_on_counts, undo_until} on a delete, {days_left} on an undelete.
+  if (body.reads !== undefined) {
+    if (kind !== "pre-check") return "reads is reported only by a pre-check's run.";
+    if (body.ok !== true) return "reads comes only with ok true; a run that failed reports no reads.";
+    // Without its link's request the run is refused for that anyway; with it, the operation decides the shape.
+    if (request) {
+      const op = isPlain(request.request) && isPlain(request.request.operation) ? request.request.operation.kind : undefined;
+      const p = readsProblem(body.reads, op) as string | null;
+      if (p) return p;
+    }
   }
   // s36b (O24, 17.2): a delete page's run that succeeded reports what it deleted, as write; the outcome marks its kept
   // sets deleted only from a recorded outcome, so without write they would stay kept.
@@ -1069,6 +1081,9 @@ async function sfRunRecord(
     ...(kind === "check" && isPlain(body.check) ? { check: body.check } : {}),
     // s36b (O18): the kept TEST records go on the run row, which is all 259's switchboard_record_kept_test_records reads.
     ...(kind === "pre-check" && isPlain(body.kept_test_records) ? { kept_test_records: body.kept_test_records } : {}),
+    // s38 (O25): what the pre-check read; a later migration (17.13) lets the preview show it.
+    // Only when the request was there to check its shape against (cold review).
+    ...(kind === "pre-check" && request && isPlain(body.reads) ? { reads: body.reads } : {}),
   };
   if (!link || !request) {
     return final(`sf_run ${a.id}: ${!link ? `no run link ${linkId}` : `run link ${linkId} has no request`} — queue the request again and approve its new link.`, result);

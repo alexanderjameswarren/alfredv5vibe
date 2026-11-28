@@ -2849,3 +2849,59 @@ test("s36b O24: a delete page's run that succeeded must send write; kept_test_re
   const d = srFakes({ request: WRITE_REQ });
   assert.equal((await handle(srResult({ checks: undefined }), d.deps)).status, 200);
 });
+
+// ---------------------------------------------------------------------------
+// s38 (O25; spec 17.13): a delete's or an undelete's pre-check reports what it read, result.reads
+// ---------------------------------------------------------------------------
+
+const DEL_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: { kind: "delete", object: "Gift__c" } } };
+const UNDEL_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: { kind: "undelete", object: "Gift__c" } } };
+const DEL_READS = { knock_on_counts: { children: 11, links_blanked: 3, links_blocking: 0 }, undo_until: "2026-12-12T09:30:00Z" };
+
+test("s38 O25: a delete's and an undelete's reads are kept on the run row, beside the checks", async () => {
+  const { deps, calls } = srFakes({ request: DEL_PRE });
+  const res = await handle(srResult({ reads: DEL_READS }), deps);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).line, `run ${LINK_ID} done: PASS`);
+  assert.deepEqual(calls.finished[0].result, { ok: true, pass: true, checks: CHECKS, reads: DEL_READS });
+  const u = srFakes({ request: UNDEL_PRE });
+  assert.equal((await handle(srResult({ reads: { days_left: 9 } }), u.deps)).status, 200);
+  assert.deepEqual(u.calls.finished[0].result.reads, { days_left: 9 });
+  // A FAIL keeps them too: the reads were made before the run stopped.
+  const f = srFakes({ request: DEL_PRE });
+  assert.equal((await handle(srResult({ ...FAILED_AT_REHEARSAL, reads: DEL_READS }), f.deps)).status, 200);
+  assert.deepEqual(f.calls.finished[0].result.reads, DEL_READS);
+  // Without reads the row has no reads key.
+  const n = srFakes({ request: DEL_PRE });
+  await handle(srResult(), n.deps);
+  assert.ok(!("reads" in n.calls.finished[0].result));
+});
+
+test("s38 O25: reads in any other place or shape is refused before anything is stored", async () => {
+  for (const [request, over, why] of [
+    [REQ_ROW, { reads: { days_left: 9 } }, /reads come only from a delete's or an undelete's pre-check/],
+    [DEL_PRE, { reads: { days_left: 9 } }, /reads on a delete has knock_on_counts and undo_until only; leave out days_left/],
+    [UNDEL_PRE, { reads: DEL_READS }, /reads on an undelete has days_left only/],
+    [DEL_PRE, { reads: { knock_on_counts: DEL_READS.knock_on_counts } }, /reads on a delete needs undo_until/],
+    [DEL_PRE, { reads: { ...DEL_READS, undo_until: "12 December" } }, /reads\.undo_until must be an ISO date and time/],
+    [DEL_PRE, { reads: { ...DEL_READS, knock_on_counts: { children: -1, links_blanked: 0, links_blocking: 0 } } }, /reads\.knock_on_counts must be exactly/],
+    [UNDEL_PRE, { reads: { days_left: 16 } }, /reads\.days_left must be a whole number from 0 to 15/],
+    [UNDEL_PRE, { reads: [9] }, /reads must be an object/],
+    [UNDEL_PRE, { ok: false, pass: undefined, checks: undefined, reads: { days_left: 9 } }, /reads comes only with ok true/],
+    [WRITE_REQ, { reads: { days_left: 9 } }, /reads is reported only by a pre-check's run/],
+  ]) {
+    const { deps, calls, order } = srFakes({ request });
+    const res = await handle(srResult(over), deps);
+    assert.equal(res.status, 400, String(why));
+    const body = await res.json();
+    assert.match(body.error, why);
+    assert.equal(body.line, `run ${LINK_ID} failed`);
+    assert.ok(!order.some((o) => o.startsWith("evidence") || o.startsWith("sample")), String(why));
+    assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+  }
+  // On a check page, reads is one of the keys it never reports.
+  const c = srFakes({ request: CHECK_REQ });
+  const res = await handle(checkResult({ reads: { days_left: 9 } }), c.deps);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /reports check, not reads/);
+});

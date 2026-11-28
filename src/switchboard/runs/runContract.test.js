@@ -7,6 +7,7 @@ import {
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, undoClosedReason, undoLine, validUntil, whatChanges,
   WRITE_CHECKS, outcomeView, filterQueryProblem, CHECK_JOBS, checkOutcomeView, checkResultProblem,
   DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
+  DELETE_PRECHECK_STEPS, UNDELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
 } from './runContract';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
 
@@ -755,5 +756,101 @@ describe('s37b (O30): a multi selected by files on its steps; write_steps only w
   test("the page names each step's file", () => {
     expect(selectedByText(precheck(multiOver()))).toBe('The 9 rows in the three files diagnosis built. The rows come from accounts.csv, contacts.csv and gifts.csv, files of rows on your PC, not from a query of records.');
     expect(selectedByText(precheck(multiOver([STEPS3[0], { object: 'Contact', kind: 'insert', count: 3 }])))).toMatch(/come from accounts\.csv, a file of rows on your PC/);
+  });
+});
+
+describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads and undo.cannot_undo", () => {
+  const CU = ['The 3 blanked links stay blank after a restore.'];
+  const TAIL = ['list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
+  const del = (over = {}) => precheck({ operation: { kind: 'delete', object: 'Gift', object_label: 'Gift' }, undo: { cannot_undo: CU },
+    steps: ['count_listed', ...DELETE_PRECHECK_STEPS, ...TAIL].map((code) => ({ code })), ...over });
+  const undel = (over = {}) => precheck({ operation: { kind: 'undelete', object: 'Gift', object_label: 'Gift' },
+    steps: ['count_listed', ...UNDELETE_PRECHECK_STEPS, 'login_can_change', ...TAIL].map((code) => ({ code })), ...over });
+  const text = (code, r) => STEPS[code].text({ code }, r);
+  test('whole delete and undelete pre-checks have no problems', () => {
+    expect(requestProblems(del())).toEqual([]);
+    expect(requestProblems(undel())).toEqual([]);
+  });
+  test('each list its own codes; a delete checks login_can_delete, not login_can_change', () => {
+    expect(requestProblems(del({ steps: ['count_listed', 'login_can_change', ...TAIL].map((code) => ({ code })) }))).toEqual([
+      "Add the delete's pre-check steps: count_children, check_blanked_links, check_blocking_links and login_can_delete.",
+      "Fix steps: a delete's pre-check checks login_can_delete, not login_can_change.",
+    ]);
+    expect(requestProblems(undel({ steps: ['count_listed', 'check_in_bin', 'login_can_change', ...TAIL].map((code) => ({ code })) })))
+      .toEqual(["Add the undelete's pre-check steps: check_parents_exist and check_unique_unused."]);
+  });
+  test("a delete's codes only on a delete, an undelete's only on an undelete, and none of them off the pre-check", () => {
+    expect(requestProblems(precheck({ steps: [...precheck().steps, { code: 'count_children' }] }))).toContain("Fix steps[8]: count_children is for a delete's pre-check only.");
+    expect(requestProblems(del({ steps: [...del().steps, { code: 'check_in_bin' }] }))).toContain("Fix steps[11]: check_in_bin is for an undelete's pre-check only.");
+    expect(requestProblems(dataop({ steps: [{ code: 'login_can_delete' }] }))).toContain("Fix steps[0]: login_can_delete doesn't belong on a dataop page.");
+  });
+  test('a correction reruns them with the count or the login check', () => {
+    const changed = { edit_kind: 'records', reason: 'Diagnosis found two more.', items: [{ what: 'counts', old: '8', new: '10' }] };
+    const corr = del({ page: 'correction', changed, steps: ['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'save_backup'].map((code) => ({ code })) });
+    expect(requestProblems(corr)).toEqual([]);
+    expect(requestProblems({ ...corr, steps: [{ code: 'login_can_delete' }] })).toContain("Fix steps[0]: a records edit doesn't run login_can_delete again.");
+  });
+  test('"Run the pre-check and rehearsal again" lists the operation\'s own codes', () => {
+    expect(rerunRequest(del()).steps.map((s) => s.code)).toEqual(del().steps.map((s) => s.code));
+    expect(rerunRequest(undel()).steps.map((s) => s.code)).toEqual(undel().steps.map((s) => s.code));
+    expect(rerunRequest(precheck()).steps.map((s) => s.code)).toEqual(precheck().steps.map((s) => s.code));
+  });
+  test('each step is in plain words, and no delete or undelete step uses the update wording', () => {
+    expect(text('count_children', del())).toBe('Count the child records that would be deleted with the 45 records.');
+    expect(text('check_blanked_links', del())).toBe('Count the links on other records that the delete would leave blank.');
+    expect(text('check_blocking_links', del())).toBe('Count the links on other records that would stop the delete.');
+    expect(text('login_can_delete', del())).toBe('Check the login doing the delete may delete Gift records.');
+    expect(text('check_in_bin', undel())).toBe('Confirm the 45 records are still in the recycle bin, and read the days left before Salesforce empties it.');
+    expect(text('check_parents_exist', undel())).toBe('Confirm the parent record each one points at still exists, so it can come back.');
+    expect(text('check_unique_unused', undel())).toBe('Confirm no live record now holds a unique value one of them had, which would stop the restore.');
+    for (const r of [del(), undel(), del({ selected_by: { kind: 'filter', text: 'f' } }), undel({ selected_by: { kind: 'filter', text: 'f' } })]) {
+      const all = groupedSteps(r).flatMap((g) => g.steps.map((s) => s.text)).join(' ');
+      expect(all).not.toMatch(/may change|doing the update|changed/);
+    }
+    // The update keeps its own words.
+    expect(text('login_can_change', precheck())).toBe('Check the login doing the update may change Campaign__c.');
+  });
+  test('undo.cannot_undo: sentences, at least one on a delete, only where an undo is described', () => {
+    const need = "Add undo.cannot_undo: at least one sentence in diagnosis's words saying what the undo can't put back; a delete always has some.";
+    expect(requestProblems(del({ undo: undefined }))).toEqual([need]);
+    expect(requestProblems(del({ undo: { cannot_undo: [] } }))).toEqual([need]);
+    expect(requestProblems(dataop({ operation: { kind: 'delete', object: 'Gift' }, undo: { level: 'standard', deadline: '12 December 2026' } }))).toContain(need);
+    const fix = "Fix undo.cannot_undo: a list of sentences in diagnosis's words, each what the undo can't put back.";
+    for (const bad of ['one sentence', [' '], [1], null]) expect(requestProblems(del({ undo: { cannot_undo: bad } }))).toEqual([fix]);
+    expect(requestProblems(precheck({ undo: { cannot_undo: ['The old values of a formula field are not kept.'] } }))).toEqual([]);
+    expect(requestProblems(dataop({ page: 'undo', undo_of: { run_tag: 'x-s1-ab12' }, undo: { level: 'standard', cannot_undo: CU } }))).toContain(
+      "Leave undo.cannot_undo out: only a pre-check, a data operation or a correction says what its undo can't put back.");
+    expect(cannotUndoLines(del())).toEqual(CU);
+    expect(cannotUndoLines(del({ undo: { cannot_undo: [' '] } }))).toEqual([]);
+    expect(cannotUndoLines({ ...del(), page: 'check' })).toEqual([]);
+  });
+  test('result.reads: its shape by the operation, and what is refused', () => {
+    const T = '2026-12-12T09:30:00Z';
+    const k = { children: 11, links_blanked: 3, links_blocking: 0 };
+    expect(readsProblem({ knock_on_counts: k, undo_until: T }, 'delete')).toBeNull();
+    expect(readsProblem({ days_left: 9 }, 'undelete')).toBeNull();
+    expect(readsProblem({ days_left: 0 }, 'undelete')).toBeNull();
+    expect(readsProblem({ days_left: 9 }, 'update')).toMatch(/^reads come only from a delete's or an undelete's pre-check/);
+    expect(readsProblem([], 'delete')).toMatch(/^reads must be an object/);
+    expect(readsProblem({ knock_on_counts: k, undo_until: T, days_left: 3 }, 'delete')).toBe('reads on a delete has knock_on_counts and undo_until only; leave out days_left.');
+    expect(readsProblem({ knock_on_counts: k }, 'delete')).toBe('reads on a delete needs undo_until.');
+    expect(readsProblem({}, 'undelete')).toBe('reads on an undelete needs days_left.');
+    for (const bad of [{ ...k, links_blocking: -1 }, { children: 1, links_blanked: 1 }, { ...k, extra: 1 }, { ...k, children: 1.5 }, [1, 2, 3]]) {
+      expect(readsProblem({ knock_on_counts: bad, undo_until: T }, 'delete')).toMatch(/^reads\.knock_on_counts must be exactly/);
+    }
+    for (const bad of ['2026-12-12', '12 December 2026', '2026-12-12T09:30:00', '2026-13-45T99:99:00Z', '2026-02-30T09:30:00Z', 5]) {
+      expect(readsProblem({ knock_on_counts: k, undo_until: bad }, 'delete')).toMatch(/^reads\.undo_until must be an ISO date and time/);
+    }
+    for (const bad of [16, -1, 2.5, '9']) expect(readsProblem({ days_left: bad }, 'undelete')).toBe('reads.days_left must be a whole number from 0 to 15.');
+  });
+  test('the page shows the reads in plain words, only when whole, only on a pre-check', () => {
+    const T = '2026-12-12T09:30:00Z';
+    const run = { reads: { knock_on_counts: { children: 1, links_blanked: 0, links_blocking: 2 }, undo_until: T } };
+    expect(readsView(del(), run)).toEqual({ knock_on: ['1 child record would be deleted with them.', '0 links on other records would be left blank.',
+      '2 links on other records would stop the delete.'], undo_until: T, days_left: null });
+    expect(readsView(undel(), { reads: { days_left: 1 } })).toEqual({ knock_on: [], undo_until: null, days_left: '1 day left before Salesforce empties the recycle bin.' });
+    expect(readsView(undel(), { reads: { days_left: 99 } })).toBeNull();
+    expect(readsView({ ...del(), page: 'dataop' }, run)).toBeNull();
+    expect(readsView(del(), {})).toBeNull();
   });
 });
