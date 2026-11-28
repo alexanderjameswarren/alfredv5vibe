@@ -88,6 +88,20 @@ const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join('
 const objectWords = (r) => `${r?.operation?.object_label ?? r?.operation?.object ?? 'these'} records`;
 /** A step's or operation's object as people say it, plural ("Accounts"); the API name when there is none. */
 const pluralLabel = (o) => o?.label_plural ?? o?.object ?? '?';
+/**
+ * s39 (O6, data runs' chain.mjs LINK): a reference column "<Field>@<step>", the field a later step's rows fill from an
+ * earlier step's new Ids, that step by its number (1-based).
+ */
+export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;
+/** "Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC.", or ''. */
+function refLinks(refs, steps) {
+  if (!Array.isArray(refs) || !refs.length || !refs.every((x) => typeof x === 'string' && REF_COLUMN.test(x))) return '';
+  const parts = refs.map((x) => {
+    const [, field, k] = REF_COLUMN.exec(x);
+    return `${field} from step ${k} (${pluralLabel(Array.isArray(steps) ? steps[Number(k) - 1] : undefined)})`;
+  });
+  return `Fills ${andList(parts)}, by the Id map on your PC.`;
+}
 // upsert_undo: an upsert's undo deletes what it created and puts the updated records back.
 const LOGIN_VERBS = { update: 'update', insert: 'create', upsert: 'create and update', delete: 'delete', undelete: 'restore', upsert_undo: 'delete and update' };
 /** "Before the write", the first step: what must still be true depends on the operation, with the request's counts. */
@@ -186,8 +200,14 @@ export const STEPS = {
   write: { group: 'Write', org: 'production', text: (s, r) => writeStatement(r) },
   write_step: { group: 'Write', org: 'production', text: (s, r) => {
     // The last write step has no next step to stop before.
-    const last = (r?.steps ?? []).filter((x) => x?.code === 'write_step').at(-1) === s;
-    return `${s.pause_before ? 'Pause before this. ' : ''}${pluralLabel(s)}: ${LOGIN_VERBS[s.kind] ?? s.kind ?? '?'} ${recs(s.count)}.${last ? '' : ' A failed row stops the run before the next step.'}`;
+    const ws = (r?.steps ?? []).filter((x) => x?.code === 'write_step');
+    const last = ws.at(-1) === s;
+    // s39 (O6): the operation step this write_step matches names the earlier steps its rows link to.
+    const os = Array.isArray(r?.operation?.steps) ? r.operation.steps[ws.indexOf(s)] : undefined;
+    const links = refLinks(os?.refs, r?.operation?.steps);
+    // s39 (O7): a pause asks for this step's own count before it runs.
+    const pause = s.pause_before === true ? `Pause before this: you type its count, ${n(s.count)}, before it runs. ` : '';
+    return `${pause}${pluralLabel(s)}: ${LOGIN_VERBS[s.kind] ?? s.kind ?? '?'} ${recs(s.count)}.${links ? ` ${links}` : ''}${last ? '' : ' A failed row stops the run before the next step.'}`;
   } },
   read_back: { group: 'After the write', org: 'production', text: () => 'Read each record back and confirm the goal, and that nothing else changed.' },
   save_results: { group: 'After the write', org: 'production', text: () => "Save the run's results to your PC and to Alfred." },
@@ -217,9 +237,15 @@ function writeStatement(r) {
   const o = r.operation ?? {};
   const c = r.counts ?? {};
   if (r.page === 'undo') {
-    return o.kind === 'delete'
-      ? `Restore up to ${recs(c.undo_up_to ?? c.expected)} from the recycle bin.`
-      : `Put back up to ${recs(c.undo_up_to ?? c.expected)} from the backup.`;
+    const up = c.undo_up_to ?? c.expected;
+    // s39: the undo does the opposite of what the run did (data runs' w24).
+    switch (o.kind) {
+      case 'delete': return `Restore up to ${recs(up)} from the recycle bin.`;
+      case 'insert': return `Delete up to ${recs(up)} that the run created, by the Ids saved on your PC.`;
+      case 'upsert': return `Put back up to ${n(c.update)} updated ${plural(c.update, 'record')} from the backup, and delete up to ${n(c.create)} the run created.`;
+      case 'undelete': return `Delete again, to the recycle bin, up to ${recs(up)} the run restored.`;
+      default: return `Put back up to ${recs(up)} from the backup.`;
+    }
   }
   switch (o.kind) {
     case 'update': return `Update the ${recs(c.expected)}.`;
@@ -238,9 +264,17 @@ export function whatChanges(r) {
   const obj = o.object ?? '?';
   // The undo page changes the records back, whatever the original operation did.
   if (r?.page === 'undo') {
-    return o.kind === 'delete'
-      ? `Restores up to ${recs(c.undo_up_to ?? c.expected)} of ${obj} from the recycle bin, undoing run ${r.undo_of?.run_tag ?? '?'}.`
-      : `Puts back up to ${recs(c.undo_up_to ?? c.expected)} of ${obj} from the backup of run ${r.undo_of?.run_tag ?? '?'}.`;
+    const up = c.undo_up_to ?? c.expected;
+    const run = r.undo_of?.run_tag ?? '?';
+    // s39 (data runs' w24): worded by the kind of run it undoes. A multi has no undo page (requestProblems).
+    switch (o.kind) {
+      case 'delete': return `Restores up to ${recs(up)} of ${obj} from the recycle bin, undoing run ${run}.`;
+      case 'insert': return `Deletes up to ${recs(up)} of ${obj} that run ${run} created, by the Ids it saved.`;
+      case 'upsert': return `Puts back up to ${n(c.update)} updated ${obj} ${plural(c.update, 'record')} from the backup of run ${run}, and deletes up to ${n(c.create)} it created.`;
+      case 'undelete': return `Deletes again, to the recycle bin, up to ${recs(up)} of ${obj} that run ${run} restored.`;
+      case 'multi': return `Nothing: a run across several objects has no undo page. ${MULTI_UNDO}`;
+      default: return `Puts back up to ${recs(up)} of ${obj} from the backup of run ${run}.`;
+    }
   }
   if (r?.page === 'check') return 'Nothing: this page only reads.';
   if (r?.page === DELETE_TEST_PAGE) {
@@ -412,7 +446,8 @@ export function knockOnLines(r) {
 /** An undelete: the days left before Salesforce empties the recycle bin. */
 export function daysLeftLine(r) {
   const d = r?.operation?.days_left;
-  if (r?.operation?.kind !== 'undelete' || typeof d !== 'number') return null;
+  // s39: an undelete's undo deletes the restored records again; the days left were read before the restore.
+  if (r?.operation?.kind !== 'undelete' || typeof d !== 'number' || r?.page === 'undo') return null;
   return `${n(d)} ${plural(d, 'day')} left before Salesforce empties the recycle bin.`;
 }
 
@@ -507,7 +542,8 @@ export function rerunRequest(r) {
   const kind = r?.operation?.kind;
   const reads = kind === 'delete' ? [...DELETE_PRECHECK_STEPS.slice(0, 3), 'login_can_delete']
     : kind === 'undelete' ? [...UNDELETE_PRECHECK_STEPS, 'login_can_change'] : ['login_can_change'];
-  const codes = [count, ...reads, 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo',
+  // s39: an undelete counts with check_in_bin (in reads), never count_listed or count_filter.
+  const codes = [...(kind === 'undelete' ? [] : [count]), ...reads, 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo',
     keepsTestRecords(r) ? 'keep_test' : 'delete_test'];
   return { ...r, page: 'precheck', steps: codes.map((code) => ({ code })) };
 }
@@ -894,11 +930,32 @@ export function requestProblems(r, opts = {}) {
       for (const k of ['match_field', 'label_plural']) {
         if (isPlain(s) && s[k] !== undefined && !text(s[k])) out.push(`Fix ${where}.${k}: text, or leave it out.`);
       }
-      // s37b (O30): a multi selected by a file of rows inserts only, for now.
+      // s37b, s39 (O30 as closed at data runs' s13b): across several objects every step is an insert, for now.
       // (A nested multi is refused below, by "each needs an object and an operation".)
-      if (fileMulti && isPlain(s) && OPERATIONS.includes(s.kind) && !['insert', 'multi'].includes(s.kind)) {
-        out.push(`Fix ${where}.kind: a multi selected by a file of rows inserts only, for now; ${s.kind === 'delete' ? 'a' : 'an'} ${s.kind} step needs its own request.`);
+      if (isPlain(s) && OPERATIONS.includes(s.kind) && !['insert', 'multi'].includes(s.kind)) {
+        out.push(`Fix ${where}.kind: across several objects each step is an insert, for now; ${s.kind === 'delete' ? 'a' : 'an'} ${s.kind} step needs its own request.`);
       }
+      // s39 (O28): an insert step from a file of rows names the field its rows are matched by.
+      if (isPlain(s) && s.kind === 'insert' && text(s.file) && s.match_field === undefined) {
+        out.push(`Add ${where}.match_field: the field each row of ${s.file} is matched by; an insert needs one.`);
+      }
+      // s39 (O6): a reference column "<Field>@<step>" names an earlier step, by its number.
+      if (isPlain(s) && s.refs !== undefined) {
+        if (!Array.isArray(s.refs)) out.push(`Fix ${where}.refs: a list of reference columns "<Field>@<step>", or leave it out.`);
+        else if (i === 0 && s.refs.length) out.push(`Leave ${where}.refs out: the first step has no earlier step to link to.`);
+        else {
+          s.refs.forEach((x, j) => {
+            const m = typeof x === 'string' ? REF_COLUMN.exec(x) : null;
+            if (!m || Number(m[2]) > i) {
+              out.push(`Fix ${where}.refs[${j}]: "<Field>@<step>" with an earlier step's number, ${i === 1 ? 'step 1' : `1 to ${i}`}; step ${i + 1} can't link to itself or a later step.`);
+            }
+          });
+          const fields = s.refs.map((x) => (typeof x === 'string' ? REF_COLUMN.exec(x)?.[1] : undefined)).filter(Boolean);
+          if (new Set(fields).size !== fields.length) out.push(`Fix ${where}.refs: each field links to one step only; a field is named twice.`);
+        }
+      }
+      // s39 (O7): a pause asks for the step's own count before it runs.
+      if (isPlain(s) && s.pause_before !== undefined && s.pause_before !== true) out.push(`Fix ${where}.pause_before: true, or leave it out.`);
     });
     if (fileMulti && r.operation.steps.length && !r.operation.steps.some((s) => isPlain(s) && text(s.file))) {
       out.push('Add a file to operation.steps: a multi selected by a file of rows names, on each step, its file and file_sha256.');
@@ -996,6 +1053,21 @@ export function requestProblems(r, opts = {}) {
   if (r.page === 'correction' && typeof r.version === 'number' && typeof r.changed?.from_version === 'number' && r.version !== r.changed.from_version + 1) {
     out.push('Fix version: a correction is one version up from changed.from_version.');
   }
+  // s39 (O28): an insert names the field its rows are matched by.
+  if (['precheck', 'dataop', 'correction'].includes(r.page) && r.operation?.kind === 'insert' && !text(r.operation.match_field)) {
+    out.push('Add operation.match_field: the field each row is matched by; an insert needs one.');
+  }
+  // s39 (data runs' w24): an undo is worded by the kind it undoes; across several objects there is none.
+  if (r.page === 'undo' && r.operation?.kind === 'multi') {
+    out.push(`Fix page: a run across several objects has no undo page. Its undo is backup only: the Ids of everything created are saved on your PC. ${NO_LINK}`);
+  }
+  if (r.page === 'undo' && r.operation?.kind === 'upsert') {
+    const cc = r.counts ?? {};
+    // Each is an upper bound ("up to"), so after a stopped run they may add up to more than undo_up_to.
+    if (!Number.isInteger(cc.update) || !Number.isInteger(cc.create)) {
+      out.push("Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes.");
+    }
+  }
   if (r.page === 'undo' && !undoHasDeadline(r) && (r.undo_of?.deadline !== undefined || r.undo_of?.deadline_reason !== undefined)) {
     out.push("Leave undo_of.deadline out: only a delete's undo has a deadline; this one restores from the backup on the PC.");
   }
@@ -1025,6 +1097,10 @@ export function requestProblems(r, opts = {}) {
   steps.forEach((s, i) => {
     if (DELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'delete') out.push(`Fix steps[${i}]: ${s.code} is for a delete's pre-check only.`);
     if (UNDELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'undelete') out.push(`Fix steps[${i}]: ${s.code} is for an undelete's pre-check only.`);
+    // s39 (O25 as closed at data runs' s13b): the records are in the recycle bin, so check_in_bin is the count.
+    if (opKind === 'undelete' && ['precheck', 'correction'].includes(r.page) && ['count_listed', 'count_filter'].includes(s?.code)) {
+      out.push(`Fix steps[${i}]: an undelete's pre-check counts with check_in_bin, not ${s.code}: the records are in the recycle bin.`);
+    }
   });
   if (r.page === 'precheck' && opKind === 'delete') {
     const missing = DELETE_PRECHECK_STEPS.filter((c) => !codesHere.includes(c));
@@ -1042,8 +1118,9 @@ export function requestProblems(r, opts = {}) {
   const CU_PAGES = ['precheck', 'dataop', 'correction'];
   if (cu !== undefined && !CU_PAGES.includes(r.page)) {
     out.push("Leave undo.cannot_undo out: only a pre-check, a data operation or a correction says what its undo can't put back.");
-  } else if (cu !== undefined && !(Array.isArray(cu) && cu.every(text))) {
-    out.push("Fix undo.cannot_undo: a list of sentences in diagnosis's words, each what the undo can't put back.");
+  } else if (cu !== undefined && !(Array.isArray(cu) && cu.length && cu.every(text))) {
+    // s39: one sentence or more, as 260's correct requires; an empty list is left out instead.
+    out.push("Fix undo.cannot_undo: one or more sentences in diagnosis's words, each what the undo can't put back, or leave it out.");
   } else if (CU_PAGES.includes(r.page) && opKind === 'delete' && !(Array.isArray(cu) && cu.length)) {
     out.push("Add undo.cannot_undo: at least one sentence in diagnosis's words saying what the undo can't put back; a delete always has some.");
   }
@@ -1061,8 +1138,14 @@ export function requestProblems(r, opts = {}) {
     const os = r.operation.steps;
     if (ws.length !== os.length || ws.some((s, i) => s.object !== os[i]?.object || s.kind !== os[i]?.kind || s.count !== os[i]?.count)) {
       out.push('Fix steps: each write_step must match operation.steps, in order (object, kind and count).');
+    } else if (ws.some((s, i) => (s.pause_before === true) !== (os[i]?.pause_before === true))) {
+      // s39 (O7): the page says the pause where the helper takes it, so both carry it or neither does.
+      out.push('Fix steps: a write_step has pause_before exactly when its operation.steps entry does.');
     }
   }
+  ws.forEach((s) => {
+    if (s.pause_before !== undefined && s.pause_before !== true) out.push(`Fix steps[${steps.indexOf(s)}].pause_before: true, or leave it out.`);
+  });
   // A correction lists only the checks its edit runs again; a wording or allowance edit has no page of its own.
   if (r.page === 'correction' && Array.isArray(EDIT_RERUNS[r.changed?.edit_kind])) {
     const reruns = EDIT_RERUNS[r.changed.edit_kind];

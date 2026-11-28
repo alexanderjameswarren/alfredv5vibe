@@ -173,7 +173,7 @@ test("correct (s36b): an echoed test_data_of.request_id in capitals is lower-cas
 
 // s37 (O29, O27): an insert whose rows come from a file of rows on the PC, with the file's SHA-256.
 const SHA = "0123456789abcdef".repeat(4);
-const BY_FILE = () => ({ ...DATAOP(), operation: { kind: "insert", object: "Gift__c", file: "gifts.csv", file_sha256: SHA },
+const BY_FILE = () => ({ ...DATAOP(), operation: { kind: "insert", object: "Gift__c", file: "gifts.csv", file_sha256: SHA, match_field: "Import_Ref__c" },
   selected_by: { kind: "file", text: "The 45 rows in gifts.csv." }, details: {} });
 
 test("queue (s37, O29/O27): a file selection with its hash reaches the database unchanged, with no records query", async () => {
@@ -271,7 +271,7 @@ test("correct: the base page's own rules apply: a wording edit while on the corr
   assert.equal(rpcs(onCorrection).length, 1);
   // An undo of an upsert: its counts are the undo's (up to N), never the upsert's update + create sum.
   const undo = { ...DATAOP(), page: "undo", operation: { kind: "upsert", object: "Gift__c", external_id: "Ext__c" },
-    undo_of: { run_tag: "demo-x1y-s5-ab12" }, counts: { expected: 45, undo_up_to: 45 },
+    undo_of: { run_tag: "demo-x1y-s5-ab12" }, counts: { expected: 45, undo_up_to: 45, update: 30, create: 15 },
     steps: [{ code: "create_test" }, { code: "rehearse_operation" }, { code: "rehearse_undo" }, { code: "delete_test" }] };
   const asUndo = fakeDb(undefined, { page: "undo", base_page: "undo" });
   await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: undo, changed }, { db: asUndo });

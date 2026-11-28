@@ -317,6 +317,20 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /on an undelete \{days_left, 0 to 15\}/);
   assert.match(q.cfg.description, /undo\.cannot_undo is a list of sentences in diagnosis's words/);
   assert.match(q.cfg.description, /a delete needs at least one/);
+  // s39: O28, O30's rest, O6, O7, the undo page by kind, no count_listed on an undelete, and no empty cannot_undo.
+  assert.match(q.cfg.description, /An insert's pre-check, data operation and correction name operation\.match_field/);
+  assert.match(q.cfg.description, /so does each multi insert step with a file/);
+  assert.match(q.cfg.description, /every step is an insert, for now, whether selected by ids or by file/);
+  assert.match(q.cfg.description, /refs, its reference columns "<Field>@<step>" \(e\.g\. AccountId@1\), each naming an earlier step by its number/);
+  assert.match(q.cfg.description, /pause_before: true, and its write_step then carries it too/);
+  assert.match(q.cfg.description, /an insert's deletes what the run created, by the Ids it saved/);
+  assert.match(q.cfg.description, /counts\.update and counts\.create, each an upper bound beside counts\.undo_up_to/);
+  assert.match(q.cfg.description, /an undelete's deletes again, to the recycle bin/);
+  assert.match(q.cfg.description, /A run across several objects has no undo page/);
+  assert.match(q.cfg.description, /no count_listed or count_filter on it or its correction \(check_in_bin is its count/);
+  assert.match(q.cfg.description, /never an empty list/);
+  // The reference column's shape is runContract's, which is data runs' chain.mjs LINK.
+  assert.ok(rc.includes("export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;"));
   const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
   const cr = registered.find((r) => r.name === "correct_switchboard_run_request").cfg.description;
   assert.match(cr, /A file edit changes operation\.file only, for now: the database refuses a changed operation\.file_sha256/);

@@ -140,13 +140,17 @@ describe('requestProblems', () => {
       .toEqual(['Fix steps[0]: create_test always runs on sandbox; leave org out.']);
   });
   test('a multi-object run: each write_step matches operation.steps', () => {
-    const op = { kind: 'multi', steps: [{ object: 'Allocation', kind: 'delete', count: 12 }, { object: 'Gift', kind: 'delete', count: 45 }] };
+    // s39 (O30): across several objects every step is an insert, for now.
+    const op = { kind: 'multi', steps: [{ object: 'Allocation', kind: 'insert', count: 12 }, { object: 'Gift', kind: 'insert', count: 45 }] };
     const ws = op.steps.map((s) => ({ code: 'write_step', ...s }));
     expect(requestProblems(dataop({ operation: op, steps: ws, counts: { total: 57 } }))).toEqual([]);
     expect(requestProblems(dataop({ operation: op, steps: [ws[0]], counts: { total: 57 } }))).toEqual([expect.stringMatching(/must match operation.steps/)]);
   });
   test('each operation names what it needs', () => {
-    expect(requestProblems(dataop({ operation: { kind: 'insert', object: 'Gift' } }))).toEqual(['Add operation.file: the file of rows on the PC.']);
+    // s39 (O28): an insert also names its match_field.
+    expect(requestProblems(dataop({ operation: { kind: 'insert', object: 'Gift' } })))
+      .toEqual(['Add operation.file: the file of rows on the PC.', 'Add operation.match_field: the field each row is matched by; an insert needs one.']);
+    expect(requestProblems(dataop({ operation: { kind: 'insert', object: 'Gift', file: 'g.csv', match_field: 'Ref__c' } }))).toEqual([]);
     expect(requestProblems(dataop({ operation: { kind: 'upsert', object: 'Gift' }, counts: { total: 45, update: 30, create: 15 } }))).toEqual(['Add operation.external_id.']);
   });
 });
@@ -300,7 +304,8 @@ describe('built text', () => {
   });
   test('a write step can pause before it', () => {
     const r = dataop({ operation: { kind: 'multi', steps: [] }, steps: [{ code: 'write_step', object: 'Allocation', kind: 'delete', count: 12, pause_before: true }] });
-    expect(groupedSteps(r)[0].steps[0].text).toBe('Pause before this. Allocation: delete 12 records.');
+    // s39 (O7): the pause asks for the step's own count.
+    expect(groupedSteps(r)[0].steps[0].text).toBe('Pause before this: you type its count, 12, before it runs. Allocation: delete 12 records.');
     // A write step with another after it says a failed row stops before the next.
     const two = dataop({ operation: { kind: 'multi', steps: [] }, steps: [{ code: 'write_step', object: 'Allocation', kind: 'delete', count: 12 }, { code: 'write_step', object: 'Gift', kind: 'delete', count: 1 }] });
     expect(groupedSteps(two)[0].steps.map((s) => s.text)).toEqual(['Allocation: delete 12 records. A failed row stops the run before the next step.', 'Gift: delete 1 record.']);
@@ -651,15 +656,18 @@ describe('s37 (O29, O27): a file of rows selects, with its SHA-256', () => {
   const SHA_FIX = "64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased)";
   const byFile = { kind: 'file', text: 'The 12 rows in gifts-to-create.csv, from the import log diagnosis read.' };
   const insert = (op = {}, over = {}) => precheck({
-    operation: { kind: 'insert', object: 'Gift__c', file: 'gifts-to-create.csv', file_sha256: SHA, ...op },
+    // s39 (O28): an insert names its match_field.
+    operation: { kind: 'insert', object: 'Gift__c', file: 'gifts-to-create.csv', file_sha256: SHA, match_field: 'Import_Ref__c', ...op },
     selected_by: byFile, details: {}, counts: { expected: 12, total: 12 }, ...over,
   });
-  // A run across several objects, on the data operation page, its write_steps matching operation.steps.
-  const multi = (steps) => dataop({
+  // A run across several objects, on the data operation page, its write_steps matching operation.steps. s39 (O28):
+  // a step from a file names its match_field, given here where a test leaves the key out entirely.
+  const withMatch = (s) => (s && typeof s === 'object' && s.file !== undefined && s.kind === 'insert' && !('match_field' in s) ? { ...s, match_field: 'Ext__c' } : s);
+  const multi = (raw) => { const steps = raw.map(withMatch); return dataop({
     operation: { kind: 'multi', steps }, selected_by: byFile, details: {},
     counts: { expected: steps.reduce((a, s) => a + s.count, 0), total: steps.reduce((a, s) => a + s.count, 0) },
     steps: dataop().steps.flatMap((s) => (s.code === 'write' ? steps.map((x) => ({ code: 'write_step', object: x.object, kind: x.kind, count: x.count })) : [s])),
-  });
+  }); };
   test('the hash fixture is 64 lower-case hex', () => expect(SHA).toMatch(/^[0-9a-f]{64}$/));
   test('kind file is whole on an insert, upsert and multi, with no records query', () => {
     expect(requestProblems(insert())).toEqual([]);
@@ -750,8 +758,53 @@ describe('s37b (O30): a multi selected by files on its steps; write_steps only w
   });
   test('under kind file a multi step inserts only, for now', () => {
     expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'update' }]))))
-      .toEqual(['Fix operation.steps[1].kind: a multi selected by a file of rows inserts only, for now; an update step needs its own request.']);
-    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'delete' }])))).toContain('Fix operation.steps[1].kind: a multi selected by a file of rows inserts only, for now; a delete step needs its own request.');
+      .toEqual(['Fix operation.steps[1].kind: across several objects each step is an insert, for now; an update step needs its own request.']);
+    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], kind: 'delete' }])))).toContain('Fix operation.steps[1].kind: across several objects each step is an insert, for now; a delete step needs its own request.');
+  });
+  test('s39 (O30 as closed at s13b): on any multi, by ids or by file, every step is an insert', () => {
+    const byIds = { kind: 'multi', steps: [{ object: 'Account', kind: 'insert', count: 3 }, { object: 'Gift__c', kind: 'upsert', count: 2 }] };
+    expect(requestProblems(precheck({ operation: byIds, counts: { expected: 5, total: 5 } })))
+      .toEqual(['Fix operation.steps[1].kind: across several objects each step is an insert, for now; an upsert step needs its own request.']);
+  });
+  test('s39 (O28): a multi insert step from a file names its match_field', () => {
+    const { match_field: _m, ...noMatch } = STEPS3[1];
+    expect(requestProblems(precheck(multiOver([STEPS3[0], noMatch, STEPS3[2]]))))
+      .toEqual(['Add operation.steps[1].match_field: the field each row of contacts.csv is matched by; an insert needs one.']);
+    // A step with no file (selected by ids) needs none.
+    const ids = { kind: 'multi', steps: [{ object: 'Account', kind: 'insert', count: 3 }, { object: 'Contact', kind: 'insert', count: 2 }] };
+    expect(requestProblems(precheck({ operation: ids, counts: { expected: 5, total: 5 } }))).toEqual([]);
+  });
+  test('s39 (O6): a reference column names an earlier step, by its number', () => {
+    const refs = (r1, r2) => [STEPS3[0], { ...STEPS3[1], refs: r1 }, { ...STEPS3[2], refs: r2 }];
+    expect(requestProblems(precheck(multiOver(refs(['AccountId@1'], ['AccountId@1', 'Contact__c@2']))))).toEqual([]);
+    expect(requestProblems(precheck(multiOver(refs(['AccountId@2'], undefined))))).toEqual([
+      'Fix operation.steps[1].refs[0]: "<Field>@<step>" with an earlier step\'s number, step 1; step 2 can\'t link to itself or a later step.',
+    ]);
+    expect(requestProblems(precheck(multiOver(refs(undefined, ['Contact__c@3', 'AccountId', '@1', 'Account Id@1', 5]))))).toEqual(
+      [0, 1, 2, 3, 4].map((j) => `Fix operation.steps[2].refs[${j}]: "<Field>@<step>" with an earlier step's number, 1 to 2; step 3 can't link to itself or a later step.`));
+    expect(requestProblems(precheck(multiOver(refs(undefined, ['AccountId@1', 'AccountId@2'])))))
+      .toEqual(['Fix operation.steps[2].refs: each field links to one step only; a field is named twice.']);
+    expect(requestProblems(precheck(multiOver(refs('AccountId@1', undefined)))))
+      .toEqual(['Fix operation.steps[1].refs: a list of reference columns "<Field>@<step>", or leave it out.']);
+    expect(requestProblems(precheck(multiOver([{ ...STEPS3[0], refs: ['X@1'] }, STEPS3[1]]))))
+      .toEqual(['Leave operation.steps[0].refs out: the first step has no earlier step to link to.']);
+  });
+  test('s39 (O6, O7): the page says what each step links to, and asks for its count before a paused step', () => {
+    const opSteps = [STEPS3[0], { ...STEPS3[1], refs: ['AccountId@1'] }, { ...STEPS3[2], refs: ['AccountId@1', 'Contact__c@2'], pause_before: true }];
+    const r = dataop({ ...multiOver(opSteps), steps: dataop().steps.flatMap((s) => (s.code === 'write'
+      ? opSteps.map((x) => ({ code: 'write_step', object: x.object, kind: x.kind, count: x.count, label_plural: x.label_plural, ...(x.pause_before ? { pause_before: true } : {}) }))
+      : [s])) });
+    expect(requestProblems(r)).toEqual([]);
+    const texts = groupedSteps(r).flatMap((g) => g.steps).filter((s) => s.code === 'write_step').map((s) => s.text);
+    expect(texts).toEqual([
+      'Accounts: create 3 records. A failed row stops the run before the next step.',
+      'Contacts: create 3 records. Fills AccountId from step 1 (Accounts), by the Id map on your PC. A failed row stops the run before the next step.',
+      'Pause before this: you type its count, 3, before it runs. Gift__cs: create 3 records. Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC.',
+    ]);
+    // The write_step and its operation step carry the pause together, and only as true.
+    const noPause = { ...r, steps: r.steps.map((s) => (s.code === 'write_step' ? (({ pause_before: _p, ...x }) => x)(s) : s)) };
+    expect(requestProblems(noPause)).toEqual(['Fix steps: a write_step has pause_before exactly when its operation.steps entry does.']);
+    expect(requestProblems(precheck(multiOver([STEPS3[0], { ...STEPS3[1], pause_before: 'yes' }])))).toEqual(['Fix operation.steps[1].pause_before: true, or leave it out.']);
   });
   test("the page names each step's file", () => {
     expect(selectedByText(precheck(multiOver()))).toBe('The 9 rows in the three files diagnosis built. The rows come from accounts.csv, contacts.csv and gifts.csv, files of rows on your PC, not from a query of records.');
@@ -764,8 +817,9 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
   const TAIL = ['list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
   const del = (over = {}) => precheck({ operation: { kind: 'delete', object: 'Gift', object_label: 'Gift' }, undo: { cannot_undo: CU },
     steps: ['count_listed', ...DELETE_PRECHECK_STEPS, ...TAIL].map((code) => ({ code })), ...over });
+  // s39 (O25 as closed at data runs' s13b): check_in_bin is an undelete's count, so no count_listed.
   const undel = (over = {}) => precheck({ operation: { kind: 'undelete', object: 'Gift', object_label: 'Gift' },
-    steps: ['count_listed', ...UNDELETE_PRECHECK_STEPS, 'login_can_change', ...TAIL].map((code) => ({ code })), ...over });
+    steps: [...UNDELETE_PRECHECK_STEPS, 'login_can_change', ...TAIL].map((code) => ({ code })), ...over });
   const text = (code, r) => STEPS[code].text({ code }, r);
   test('whole delete and undelete pre-checks have no problems', () => {
     expect(requestProblems(del())).toEqual([]);
@@ -776,8 +830,16 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
       "Add the delete's pre-check steps: count_children, check_blanked_links, check_blocking_links and login_can_delete.",
       "Fix steps: a delete's pre-check checks login_can_delete, not login_can_change.",
     ]);
-    expect(requestProblems(undel({ steps: ['count_listed', 'check_in_bin', 'login_can_change', ...TAIL].map((code) => ({ code })) })))
+    expect(requestProblems(undel({ steps: ['check_in_bin', 'login_can_change', ...TAIL].map((code) => ({ code })) })))
       .toEqual(["Add the undelete's pre-check steps: check_parents_exist and check_unique_unused."]);
+  });
+  test("s39: an undelete's pre-check refuses count_listed and count_filter; check_in_bin is its count", () => {
+    expect(requestProblems(undel({ steps: ['count_listed', ...undel().steps.map((s) => s.code)].map((code) => ({ code })) })))
+      .toEqual(["Fix steps[0]: an undelete's pre-check counts with check_in_bin, not count_listed: the records are in the recycle bin."]);
+    expect(requestProblems(undel({ steps: [...undel().steps.map((s) => s.code), 'count_filter'].map((code) => ({ code })) })))
+      .toEqual([`Fix steps[${undel().steps.length}]: an undelete's pre-check counts with check_in_bin, not count_filter: the records are in the recycle bin.`]);
+    // A delete still counts with count_listed.
+    expect(requestProblems(del())).toEqual([]);
   });
   test("a delete's codes only on a delete, an undelete's only on an undelete, and none of them off the pre-check", () => {
     expect(requestProblems(precheck({ steps: [...precheck().steps, { code: 'count_children' }] }))).toContain("Fix steps[8]: count_children is for a delete's pre-check only.");
@@ -813,10 +875,12 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
   test('undo.cannot_undo: sentences, at least one on a delete, only where an undo is described', () => {
     const need = "Add undo.cannot_undo: at least one sentence in diagnosis's words saying what the undo can't put back; a delete always has some.";
     expect(requestProblems(del({ undo: undefined }))).toEqual([need]);
-    expect(requestProblems(del({ undo: { cannot_undo: [] } }))).toEqual([need]);
     expect(requestProblems(dataop({ operation: { kind: 'delete', object: 'Gift' }, undo: { level: 'standard', deadline: '12 December 2026' } }))).toContain(need);
-    const fix = "Fix undo.cannot_undo: a list of sentences in diagnosis's words, each what the undo can't put back.";
+    const fix = "Fix undo.cannot_undo: one or more sentences in diagnosis's words, each what the undo can't put back, or leave it out.";
     for (const bad of ['one sentence', [' '], [1], null]) expect(requestProblems(del({ undo: { cannot_undo: bad } }))).toEqual([fix]);
+    // s39: an empty list is refused on any operation, as 260's correct refuses it.
+    expect(requestProblems(del({ undo: { cannot_undo: [] } }))).toEqual([fix]);
+    expect(requestProblems(precheck({ undo: { cannot_undo: [] } }))).toEqual([fix]);
     expect(requestProblems(precheck({ undo: { cannot_undo: ['The old values of a formula field are not kept.'] } }))).toEqual([]);
     expect(requestProblems(dataop({ page: 'undo', undo_of: { run_tag: 'x-s1-ab12' }, undo: { level: 'standard', cannot_undo: CU } }))).toContain(
       "Leave undo.cannot_undo out: only a pre-check, a data operation or a correction says what its undo can't put back.");
@@ -852,5 +916,49 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
     expect(readsView(undel(), { reads: { days_left: 99 } })).toBeNull();
     expect(readsView({ ...del(), page: 'dataop' }, run)).toBeNull();
     expect(readsView(del(), {})).toBeNull();
+  });
+});
+
+describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of run it undoes", () => {
+  const undo = (op, counts = { expected: 12, undo_up_to: 12 }) => dataop({
+    page: 'undo', operation: op, counts, undo: undefined, undo_of: { run_tag: 'demo_gifts-x1y-s5-cd34' },
+    steps: ['skip_edited', 'login_can_write', 'automation_unchanged', 'type_count', 'write', 'read_back', 'save_results'].map((code) => ({ code })),
+  });
+  const write = (r) => groupedSteps(r).flatMap((g) => g.steps).find((s) => s.code === 'write').text;
+  test('an update: puts back from the backup, as before', () => {
+    expect(whatChanges(undo(dataop().operation))).toBe('Puts back up to 12 records of Gift from the backup of run demo_gifts-x1y-s5-cd34.');
+    expect(write(undo(dataop().operation))).toBe('Put back up to 12 records from the backup.');
+  });
+  test('an insert: deletes what the run created, by the Ids it saved', () => {
+    const r = undo({ kind: 'insert', object: 'Gift', file: 'g.csv', match_field: 'Ref__c' });
+    expect(requestProblems(r)).toEqual([]);
+    expect(whatChanges(r)).toBe('Deletes up to 12 records of Gift that run demo_gifts-x1y-s5-cd34 created, by the Ids it saved.');
+    expect(write(r)).toBe('Delete up to 12 records that the run created, by the Ids saved on your PC.');
+  });
+  test('an upsert: puts back the updated and deletes the created, and needs both counts', () => {
+    const op = { kind: 'upsert', object: 'Gift', file: 'g.csv', external_id: 'Ref__c' };
+    const r = undo(op, { expected: 45, undo_up_to: 45, update: 30, create: 15 });
+    expect(requestProblems(r)).toEqual([]);
+    expect(whatChanges(r)).toBe('Puts back up to 30 updated Gift records from the backup of run demo_gifts-x1y-s5-cd34, and deletes up to 15 it created.');
+    expect(write(r)).toBe('Put back up to 30 updated records from the backup, and delete up to 15 the run created.');
+    const need = "Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes.";
+    expect(requestProblems(undo(op, { expected: 45, undo_up_to: 45, update: 30 }))).toEqual([need]);
+    expect(requestProblems(undo(op, { expected: 45, undo_up_to: 45, create: 15 }))).toEqual([need]);
+    // After a stopped run each is still an upper bound, so they may add up to more than undo_up_to (cold review).
+    expect(requestProblems(undo(op, { expected: 45, undo_up_to: 20, update: 30, create: 15 }))).toEqual([]);
+  });
+  test('a delete: restores from the recycle bin, as before', () => {
+    const r = undo({ kind: 'delete', object: 'Gift' });
+    expect(whatChanges(r)).toBe('Restores up to 12 records of Gift from the recycle bin, undoing run demo_gifts-x1y-s5-cd34.');
+  });
+  test('an undelete: deletes again, to the recycle bin, what the run restored', () => {
+    const r = undo({ kind: 'undelete', object: 'Gift' });
+    expect(requestProblems(r)).toEqual([]);
+    expect(whatChanges(r)).toBe('Deletes again, to the recycle bin, up to 12 records of Gift that run demo_gifts-x1y-s5-cd34 restored.');
+    expect(write(r)).toBe('Delete again, to the recycle bin, up to 12 records the run restored.');
+  });
+  test('a multi has no undo page: refused, with the reason', () => {
+    const r = undo({ kind: 'multi', steps: [{ object: 'Account', kind: 'insert', count: 5 }, { object: 'Contact', kind: 'insert', count: 7 }] }, { expected: 12, total: 12, undo_up_to: 12 });
+    expect(requestProblems(r)).toContain('Fix page: a run across several objects has no undo page. Its undo is backup only: the Ids of everything created are saved on your PC. No link was issued.');
   });
 });
