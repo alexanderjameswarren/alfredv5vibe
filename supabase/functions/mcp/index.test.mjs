@@ -298,8 +298,19 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /request\.kept_test_records/);
   assert.match(q.cfg.description, /test_data_of \{request_id, run_tag\}/);
   assert.match(q.cfg.description, /steps find_kept_test, type_count, delete_kept_test, confirm_gone/);
+  // s37 (O29, O27): kind file, where it's allowed, no records query, and file_sha256 on the operation and each step.
+  assert.match(q.cfg.description, /selected_by\.kind file\) selects only on an insert, upsert or multi/);
+  assert.match(q.cfg.description, /needs no records query/);
+  assert.match(q.cfg.description, /operation\.file_sha256 is that file's SHA-256, 64 lower-case hex characters/);
+  assert.match(q.cfg.description, /Each multi step that has its own file carries its own file_sha256/);
+  // s37b (O30): a multi's files are on its steps, with match_field and label_plural; inserts only, for now.
+  assert.match(q.cfg.description, /A multi has no file on the operation: each entry of operation.steps that has a file names its own file and file_sha256, and may carry match_field and label_plural/);
+  assert.match(q.cfg.description, /at least one step has a file, and every step is an insert, for now/);
   const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
   const cr = registered.find((r) => r.name === "correct_switchboard_run_request").cfg.description;
+  assert.match(cr, /A file edit changes operation\.file only, for now: the database refuses a changed operation\.file_sha256/);
+  // 259's file edit sets aside operation.file and nothing else, so the sentence above is true until a migration says otherwise.
+  assert.ok(m259.includes("v_n := v_n #- '{operation,file}'; v_o := v_o #- '{operation,file}';") && !m259.includes("file_sha256"));
   for (const [desc, quoted] of [[q.cfg.description, "a pre-check that keeps its TEST records lists keep_test, not delete_test."],
     [q.cfg.description, "a delete page runs on one sandbox only: one org, org_type sandbox, role target."],
     [q.cfg.description, "the pre-check has no kept TEST records left to delete."], [cr, "queue a new delete page instead"]]) {

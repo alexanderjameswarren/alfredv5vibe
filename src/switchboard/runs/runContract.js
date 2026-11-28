@@ -380,6 +380,18 @@ export function daysLeftLine(r) {
 export function selectedByText(r) {
   if (r?.page === 'undo' && r.undo_of?.stopped) return `The ${recs(r.undo_of.changed ?? r.counts?.undo_up_to)} the stopped run changed.`;
   if (r?.page === DELETE_TEST_PAGE) return `The TEST records pre-check run ${r.test_data_of?.run_tag ?? '?'} kept, by the Ids saved on your PC.`;
+  // s37 (O29): a file selection in plain words, never as a records query.
+  if (r?.selected_by?.kind === 'file') {
+    const t = r.selected_by.text ?? '';
+    // s37b (O30): a multi names each step's file.
+    if (r.operation?.kind === 'multi') {
+      const fs = (Array.isArray(r.operation.steps) ? r.operation.steps : []).map((s) => s?.file).filter(text);
+      if (fs.length > 1) return `${t} The rows come from ${fs.slice(0, -1).join(', ')} and ${fs.at(-1)}, files of rows on your PC, not from a query of records.`.trim();
+      if (fs.length === 1) return `${t} The rows come from ${fs[0]}, a file of rows on your PC, not from a query of records.`.trim();
+    }
+    const f = r.operation?.kind === 'multi' ? null : r.operation?.file;
+    return `${t} The rows come from ${f ? `${f}, ` : ''}a file of rows on your PC, not from a query of records.`.trim();
+  }
   return r?.selected_by?.text ?? '';
 }
 
@@ -588,6 +600,24 @@ export const RECORDS_QUERY = 'records';
 /** s30 (16.2): the label of a filter's sandbox query, there exactly when selected_by.sandbox_text is. */
 export const SANDBOX_RECORDS_QUERY = 'sandbox records';
 
+/** s37 (O29): the operations a file of rows may select for; update, delete and undelete pick existing records. */
+export const FILE_SELECT_KINDS = ['insert', 'upsert', 'multi'];
+/** s37 (O27): a file's SHA-256, 64 lower-case hex characters. */
+export const FILE_SHA256 = /^[0-9a-f]{64}$/;
+const SHA_FIX = "64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased)";
+
+/**
+ * s37 (O27): the problem with a file's hash on the operation or on one multi step (where 'operation.steps[i]'), or
+ * null. `needed`: the hash must be there (the operation's, when a file selects; a step's, whenever it has a file).
+ */
+function fileHashProblem(o, where, needed) {
+  if (!isPlain(o)) return null;
+  if (o.file_sha256 === undefined) return needed ? `Add ${where}.file_sha256: ${SHA_FIX}.` : null;
+  // Where the hash is needed, the missing file is the problem, and its own line says to add it.
+  if (!text(o.file)) return needed ? null : `Leave ${where}.file_sha256 out, or add ${where}.file: the hash is the file's.`;
+  return typeof o.file_sha256 === 'string' && FILE_SHA256.test(o.file_sha256) ? null : `Fix ${where}.file_sha256: ${SHA_FIX}.`;
+}
+
 // s30 (16.2): a filter's WHERE clause is comparisons joined by AND, nothing else, so the count can't move between the
 // pre-check and the write. Tokens: a quoted string, an operator, a bracket, a word (fields, values, keywords), or any
 // other one character (a comma in the SELECT list; inside the WHERE clause it breaks a comparison).
@@ -709,7 +739,51 @@ export function requestProblems(r, opts = {}) {
   if (r.operation?.kind === 'upsert' && !text(r.operation?.external_id)) out.push('Add operation.external_id.');
   if (r.operation?.kind === 'multi' && !(Array.isArray(r.operation?.steps) && r.operation.steps.length)) out.push('Add operation.steps: each object, its operation and count.');
   const del = r.page === DELETE_TEST_PAGE;
-  if (r.page !== 'check' && !del && !['ids', 'filter'].includes(r.selected_by?.kind)) out.push('Add selected_by: kind ids or filter, and its text.');
+  // s37 (O29): a file of rows selects only for an insert, upsert or multi; it needs the file and its hash (O27).
+  const sk = r.selected_by?.kind;
+  const fileOk = FILE_SELECT_KINDS.includes(r.operation?.kind);
+  if (r.page !== 'check' && !del) {
+    if (sk === 'file' && !fileOk && OPERATIONS.includes(r.operation?.kind)) {
+      const k = r.operation.kind;
+      out.push(`Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; ${k === 'delete' ? 'a' : 'an'} ${k} picks records that exist, so use ids or filter.`);
+    } else if (!(sk === 'file' && !OPERATIONS.includes(r.operation?.kind)) && !['ids', 'filter', ...(fileOk ? ['file'] : [])].includes(sk)) {
+      // (A file with no known operation kind: "Add operation.kind" above is the whole fix.)
+      out.push(fileOk ? 'Add selected_by: kind ids, filter or file, and its text.' : 'Add selected_by: kind ids or filter, and its text.');
+    }
+  }
+  if (sk === 'file' && fileOk) {
+    if (!text(r.selected_by.text)) out.push('Add selected_by.text: the rows the file holds, in words.');
+    // s37b (O30): a multi has no file on the operation; its files are on its steps.
+    if (r.operation.kind === 'upsert' && !text(r.operation.file)) out.push('Add operation.file: the file of rows on the PC that selects the rows.');
+    if (r.selected_by.sandbox_text !== undefined) out.push("Leave selected_by.sandbox_text out: only a filter has the sandbox's filter in words.");
+  }
+  const fileMulti = sk === 'file' && r.operation?.kind === 'multi';
+  if (r.operation?.kind === 'multi' && (r.operation.file !== undefined || r.operation.file_sha256 !== undefined)) {
+    out.push("Leave operation.file and operation.file_sha256 out of a multi: each step names its own file and file_sha256.");
+  } else {
+    const opHash = fileHashProblem(r.operation, 'operation', sk === 'file' && fileOk && !fileMulti);
+    if (opHash) out.push(opHash);
+  }
+  if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps)) {
+    r.operation.steps.forEach((s, i) => {
+      const where = `operation.steps[${i}]`;
+      if (isPlain(s) && s.file !== undefined && !text(s.file)) out.push(`Fix ${where}.file: the file of rows on the PC, or leave it out.`);
+      const p = fileHashProblem(s, where, isPlain(s) && text(s.file));
+      if (p) out.push(p);
+      // s37b (O30): a step may name the field its rows are matched by, and its records' plural label.
+      for (const k of ['match_field', 'label_plural']) {
+        if (isPlain(s) && s[k] !== undefined && !text(s[k])) out.push(`Fix ${where}.${k}: text, or leave it out.`);
+      }
+      // s37b (O30): a multi selected by a file of rows inserts only, for now.
+      // (A nested multi is refused below, by "each needs an object and an operation".)
+      if (fileMulti && isPlain(s) && OPERATIONS.includes(s.kind) && !['insert', 'multi'].includes(s.kind)) {
+        out.push(`Fix ${where}.kind: a multi selected by a file of rows inserts only, for now; ${s.kind === 'delete' ? 'a' : 'an'} ${s.kind} step needs its own request.`);
+      }
+    });
+    if (fileMulti && r.operation.steps.length && !r.operation.steps.some((s) => isPlain(s) && text(s.file))) {
+      out.push('Add a file to operation.steps: a multi selected by a file of rows names, on each step, its file and file_sha256.');
+    }
+  }
   // s34 (O18, spec 17.1): keep_test_records, true only, on a pre-check (or its correction); keep_test goes with it.
   if (r.keep_test_records !== undefined) {
     if (!['precheck', 'correction'].includes(r.page)) out.push('Leave keep_test_records out: only a pre-check keeps its TEST records.');
@@ -760,6 +834,8 @@ export function requestProblems(r, opts = {}) {
     if (n !== 1) out.push(`Add details.queries: exactly one entry labelled "${RECORDS_QUERY}", the query that lists the Ids (it has ${n}).`);
     if (labelled(SANDBOX_RECORDS_QUERY).length) out.push(`Leave out details.queries "${SANDBOX_RECORDS_QUERY}": only a filter has a sandbox query.`);
   }
+  // s37 (O29): a file selects its rows itself, so it needs no "records" query, and a sandbox query is a filter's.
+  if (sk === 'file' && labelled(SANDBOX_RECORDS_QUERY).length) out.push(`Leave out details.queries "${SANDBOX_RECORDS_QUERY}": only a filter has a sandbox query.`);
   // s30 (16.2): a filter's production query is "records"; its sandbox query is "sandbox records", there exactly when
   // selected_by.sandbox_text is. Each one's WHERE clause is comparisons joined by AND.
   if (r.selected_by?.kind === 'filter') {
@@ -831,9 +907,10 @@ export function requestProblems(r, opts = {}) {
     else if (s.code === 'skip_edited' && r.page !== 'undo') out.push(`Fix steps[${i}]: skip_edited is for the undo page only.`);
     if (def && s?.org !== undefined && s.org !== def.org) out.push(`Fix steps[${i}]: ${s.code} always runs on ${def.org}; leave org out.`);
   });
-  // A run across several objects: each write_step matches operation.steps, in order.
-  if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps)) {
-    const ws = steps.filter((s) => s?.code === 'write_step');
+  // A run across several objects: each write_step matches operation.steps, in order. s37b: only where the page
+  // writes (a data operation, or any page listing write_step); a pre-check has no write_step to match.
+  const ws = steps.filter((s) => s?.code === 'write_step');
+  if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps) && (r.page === 'dataop' || ws.length)) {
     const os = r.operation.steps;
     if (ws.length !== os.length || ws.some((s, i) => s.object !== os[i]?.object || s.kind !== os[i]?.kind || s.count !== os[i]?.count)) {
       out.push('Fix steps: each write_step must match operation.steps, in order (object, kind and count).');
