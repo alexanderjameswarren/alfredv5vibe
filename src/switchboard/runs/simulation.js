@@ -3,7 +3,9 @@
 // RunShell draws the strip unless the source's kind is exactly 'real'.
 
 import { ANSWERS, simulatedState } from './desktopCheck';
-import { DELETE_TEST_STEPS, EDIT_RERUNS, RECORDS_QUERY, SANDBOX_RECORDS_QUERY, rerunSteps } from './runContract';
+import {
+  DELETE_TEST_STEPS, EDIT_RERUNS, LOGIC_PRECHECK_STEPS, RECORDS_QUERY, REMOVE_CLASS_STEPS, SANDBOX_RECORDS_QUERY, logicDataopSteps, rerunSteps,
+} from './runContract';
 
 const HOUR = 60 * 60 * 1000;
 const iso = (t) => new Date(t).toISOString();
@@ -201,6 +203,82 @@ function kindPrecheck(now, kind, reads) {
 }
 const DELETE_READS = (now) => ({ knock_on_counts: { children: 11, links_blanked: 3, links_blocking: 0 }, undo_until: new Date(now + 15 * 24 * HOUR).toISOString() });
 const UNDELETE_READS = { days_left: 9 };
+
+// s40 (O31 to O40): a logic run, a re-run of logic by a temporary batch class, on gifts a filter matches.
+const LOGIC_COMMIT = '4f9c2ab71d03e5c8';
+const LOGIC_REVIEW_ID = '5c3d9e2a-6b7f-4a81-9c0d-2e3f4a5b6c7d';
+const LOGIC_REQUEST_ID = '6d4e0f3b-7c80-4b92-8d1e-3f4a5b6c7d8e';
+const LOGIC_CLASS = (input) => ({
+  name: 'GiftStageFixBatch', test_class: 'GiftStageFixBatchTest', commit: LOGIC_COMMIT, input,
+  files: ['force-app/main/default/classes/GiftStageFixBatch.cls', 'force-app/main/default/classes/GiftStageFixBatchTest.cls'],
+});
+const LOGIC_OPERATION = (input) => ({ kind: 'logic', object: 'Gift__c', object_label: 'Gift', fields: ['Stage__c', 'Closed_Reason__c'], class: LOGIC_CLASS(input) });
+const LOGIC_SOQL = "SELECT Id, Stage__c, Closed_Reason__c FROM Gift__c\nWHERE Stage__c = 'Pledged'\n  AND Last_Payment_Date__c < 2026-11-01";
+const LOGIC_TEMP_CODE = { delete_after: true, from: 'client', removal_test: 'GiftTriggerHandlerTest' };
+const LOGIC_PREDICTED = {
+  test_records: [
+    { label: 'TEST gift 1, paid in full', before: { Stage__c: 'Pledged', Closed_Reason__c: null }, after: { Stage__c: 'Received', Closed_Reason__c: 'Paid in full' } },
+    { label: 'TEST gift 4, not matching the filter', before: { Stage__c: 'Pledged' }, after: { Stage__c: 'Pledged' } },
+  ],
+  counts: { before: 1240, goal: 1240, knock_on: 310 },
+};
+/** A logic run's request: ids input up to 50,000 records (1,240 here), search above (62,000). */
+function logicRequest(now, page, input) {
+  const e = input === 'ids' ? 1240 : 62000;
+  const words = input === 'ids' ? '1,240' : '62,000';
+  return base({
+    page, version: 1,
+    operation: LOGIC_OPERATION(input),
+    problem: { label: 'P4', sentence: 'Pledged gifts paid in full before November were never moved to Received, so the pledge report counts them as still owed.' },
+    side_effects: "Saving a gift recalculates its donor's rollups (310 donors); the Gift After Save flow sends no email for a stage change.",
+    selected_by: { kind: 'filter', text: 'Gifts at Stage Pledged whose last payment was before 1 November 2026.' },
+    counts: { expected: e, total: e },
+    temp_code: LOGIC_TEMP_CODE,
+    predicted: { ...LOGIC_PREDICTED, counts: { ...LOGIC_PREDICTED.counts, before: e, goal: e } },
+    undo: { level: 'backup_only', mechanics: 'Puts Stage__c and Closed_Reason__c back from the backup on your PC, as a new request.',
+      cannot_undo: ["The donors' rollups recalculate on the write, and again on any put-back, so their history shows both."] },
+    headline: page === 'precheck'
+      ? `PRE-CHECK AND REHEARSAL ${CODE}: READS ${words} GIFTS IN example-prod, REHEARSES GiftStageFixBatch ON example-dev1`
+      : `DATA OPERATION ${CODE}: SETS 2 FIELDS ON UP TO ${words} LIVE GIFTS IN example-prod BY GiftStageFixBatch`,
+    details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'request.json', sha256: hash(4) }], queries: [{ label: RECORDS_QUERY, soql: LOGIC_SOQL }] },
+  });
+}
+function logicPrecheck(now) {
+  return { request: { ...logicRequest(now, 'precheck', 'ids'), orgs: [PROD, SANDBOX], steps: codes(LOGIC_PRECHECK_STEPS), evidence: [],
+    phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
+    pretend: { scenario: 'logic_precheck_ok' } } };
+}
+function logicDataop(now, input) {
+  const evidence = [...passedEvidence(now, 2),
+    { check: 'tests', org: 'sandbox', count: 14, passed_at: iso(now - 2 * HOUR + 7 * MIN) },
+    { check: 'code_review', passed_at: iso(now - 3 * HOUR), commit: LOGIC_COMMIT }];
+  return {
+    request: { ...logicRequest(now, 'dataop', input), orgs: [PROD], steps: codes(logicDataopSteps(input)), evidence,
+      code_review: { review_id: LOGIC_REVIEW_ID, commit: LOGIC_COMMIT },
+      phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 2 * HOUR + 7 * MIN) }, { name: 'Data operation', state: 'waiting' }],
+      pretend: { scenario: input === 'ids' ? 'logic_ids_ok' : 'logic_search_ok' } },
+    sample: { records: [{ role: 'record', id_label: 'Gift G-004410', fields: [
+      { name: 'Stage__c', now: 'Pledged', after: 'Received' }, { name: 'Closed_Reason__c', now: '(empty)', after: 'Paid in full' },
+    ] }] },
+  };
+}
+const LOGIC_KEPT = { name: 'GiftStageFixBatch', why: 'the batch job stopped at batch 3 of 7 on a row error' };
+function removeTempClass(now) {
+  const { selected_by: _s, counts: _c, undo: _u, predicted: _p, ...frame } = logicRequest(now, 'dataop', 'ids');
+  return {
+    request: {
+      ...frame,
+      page: 'remove_temp_class', orgs: [PROD],
+      headline: `REMOVE TEMPORARY CLASS ${CODE}: REMOVES GiftStageFixBatch FROM example-prod, CHANGES NO RECORD`,
+      side_effects: 'None on records: the class, its test class and the Id file go, and nothing else calls them.',
+      class_of: { request_id: LOGIC_REQUEST_ID, run_tag: `${CODE}-s5-cd34`, name: LOGIC_KEPT.name },
+      steps: codes(REMOVE_CLASS_STEPS), evidence: [],
+      phases: [{ name: 'Data operation', state: 'interrupted', at: iso(now - HOUR) }, { name: 'Remove the temporary class', state: 'waiting' }],
+      details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'removal-manifest.xml', sha256: hash(6) }] },
+      pretend: { scenario: 'remove_class_ok' },
+    },
+  };
+}
 
 /** Every scenario: its request, the sample the page holds (not on a pre-check) and the desktop answers, in order. */
 export const SCENARIOS = {
@@ -407,6 +485,47 @@ export const SCENARIOS = {
           ...codes(['read_back', 'save_results'])],
         pretend: { scenario: 'three_object_ok' } } };
     },
+  },
+  // s40 (O31 to O40): a logic run's pre-check, its data operation by Ids and by its own search, one that stopped
+  // and kept its class, and the page that removes that class. Pretend runs, still made up here.
+  'pretend-precheck-logic': {
+    title: 'Pretend pre-check before a logic run: sandbox tests, the rehearsal of the class and of its removal',
+    kind: 'pretend',
+    build: (now) => logicPrecheck(now),
+  },
+  'pretend-dataop-logic-ids': {
+    title: "Pretend logic run, ids input: the class is given the pre-check's 1,240 Ids",
+    kind: 'pretend',
+    build: (now) => logicDataop(now, 'ids'),
+  },
+  'pretend-dataop-logic-search': {
+    title: 'Pretend logic run, search input: the class finds its own 62,000 records, counted first',
+    kind: 'pretend',
+    build: (now) => logicDataop(now, 'search'),
+  },
+  'pretend-logic-stopped': {
+    title: 'Pretend logic run that stopped and kept its temporary class',
+    kind: 'pretend',
+    build: (now) => ({
+      ...logicDataop(now, 'ids'),
+      request: { ...logicDataop(now, 'ids').request, pretend: { scenario: 'logic_stopped_class_kept' } },
+      run: { consumed_at: iso(now - 70 * MIN), picked_up_at: iso(now - 69 * MIN), finished_at: iso(now - HOUR), status: 'failed', ok: false, failure_reason: 'stopped',
+        summary: 'The batch job stopped at batch 3 of 7 on a row error.' },
+      outcome: {
+        changed: 400,
+        rows: [{ label: 'Gifts at Pledged, paid in full', before: 1240, goal: 0, after: 840 }],
+        job: { batches_done: 2, batches: 7, errors: 1 },
+        input: 'ids',
+        stopped: { already_changed: 400, saved_on_pc: [`data-ops/${CODE}/2026-11-28/backup.csv`, `data-ops/${CODE}/2026-11-28/results.csv`],
+          next: 'Queue the removal of GiftStageFixBatch before anything else.' },
+        class_kept: LOGIC_KEPT,
+      },
+    }),
+  },
+  'pretend-remove-temp-class': {
+    title: 'Pretend removal of the temporary class the stopped logic run kept',
+    kind: 'pretend',
+    build: (now) => removeTempClass(now),
   },
   // A5: screen d, the correction page.
   // Each edit kind: the steps and the voided evidence follow EDIT_RERUNS (rerunSteps), never typed by hand.

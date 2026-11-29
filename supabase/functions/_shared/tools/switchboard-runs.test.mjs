@@ -73,6 +73,54 @@ const REVIEW = () => ({
   notes: [{ file: "classes/A.cls", start_line: 2, end_line: 2, problem_label: "P1", text: "Changed b to c." }],
 });
 
+// s40 (O31 to O40): a logic run's data operation, ids input, and the page that removes the class it kept.
+const LOGIC_CLASS = { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", files: ["force-app/main/default/classes/GiftStageFixBatch.cls"],
+  commit: "4f9c2ab71d03e5c8", input: "ids" };
+const LOGIC_OP = { kind: "logic", object: "Gift__c", object_label: "Gift", fields: ["Stage__c"], class: LOGIC_CLASS };
+const TEMP_CODE = { delete_after: true, from: "client", removal_test: "GiftTriggerHandlerTest" };
+const LOGIC = () => ({
+  ...DATAOP(), orgs: [DATAOP().orgs[0]], operation: LOGIC_OP,
+  selected_by: { kind: "filter", text: "Pledged gifts paid before November." },
+  details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE Stage__c = 'Pledged'" }] },
+  code_review: { review_id: REVIEW_ID, commit: LOGIC_CLASS.commit }, temp_code: TEMP_CODE,
+  predicted: { test_records: [{ label: "TEST 1", before: { Stage__c: "Pledged" }, after: { Stage__c: "Received" } }], counts: { before: 45, goal: 45, knock_on: 0 } },
+  undo: { level: "backup_only", cannot_undo: ["Rollups recalculate twice."] },
+  steps: ["still_match_backup", "login_can_write", "automation_unchanged", "validate_class", "deploy_class", "confirm_reviewed_code", "type_count",
+    "upload_ids", "write", "read_back", "remove_class", "save_results"].map((code) => ({ code })),
+});
+const REMOVE = () => ({
+  page: "remove_temp_class", project_code: "demo-x1y", headline: "REMOVES GiftStageFixBatch", client: "demo", orgs: [DATAOP().orgs[0]],
+  problem: { label: "P4", sentence: "A stopped logic run left its class in production." }, side_effects: "None on records.",
+  operation: LOGIC_OP, temp_code: TEMP_CODE, class_of: { request_id: REQ_ID, run_tag: "demo-x1y-s5-cd34", name: LOGIC_CLASS.name },
+  steps: [{ code: "validate_removal" }, { code: "quick_deploy_removal" }],
+});
+
+test("queue (s40): a logic data operation and a removal page reach the database unchanged", async () => {
+  for (const r of [LOGIC(), REMOVE()]) {
+    const { out, db } = await run(m.queueSwitchboardRunRequestTool, { request: r });
+    assert.deepEqual(out, { ok: true });
+    assert.equal(db.calls[0][0], "switchboard_queue_run_request");
+    assert.deepEqual(db.calls[0][1].p_request.operation, LOGIC_OP);
+  }
+});
+
+test("queue (s40): runContract refuses a logic run by Ids, a code review of another commit, and a removal page for an update, before the database", async () => {
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), selected_by: { kind: "ids", text: "x" } } },
+    /a logic run selects by a filter only, never by ids/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), code_review: { review_id: REVIEW_ID, commit: "8b1e07d4c2a95f36" } } },
+    /Fix code_review\.commit: it is 8b1e07d, but operation\.class\.commit is 4f9c2ab/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), page: "undo", undo_of: { run_tag: "x" } } }, /a logic run has no undo page/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...REMOVE(), operation: DATAOP().operation } },
+    /only a logic run that kept its class has one/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), temp_code: { ...TEMP_CODE, removal_test: "GiftStageFixBatchTest" } } },
+    /not the class's own test_class/);
+  assert.equal(db.calls.length, 0);
+});
+
 test("tiers and declared tables", () => {
   assert.equal(m.queueSwitchboardRunRequestTool.tier, 2);
   assert.equal(m.correctSwitchboardRunRequestTool.tier, 2);

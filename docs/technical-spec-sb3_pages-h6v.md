@@ -3175,3 +3175,64 @@ The tool code is unchanged. The follow-up updates those two fixtures, then deplo
 - Deployed from a worktree level with main: **mcp v239 and switchboard-runner v29**, holding db:deploy for the two deploys only, then released.
 - Unauthenticated POSTs got each one's own 401, with no boot error: mcp "Unauthorized"; the runner's /queue `{"ok":false,"error":"unauthorized"}`.
 
+### 17.16 s40: data runs' slice 4, the logic kind (O31 to O40), and the remove_temp_class page (2026-11-28)
+
+A logic run re-runs logic by a temporary Apex batch class. The page, contract, tool and runner side are here. The database side is s41's migration 261 (below). The names are the agreed ones.
+
+**Contract (runContract.js).**
+- OPERATIONS gains `logic`; PAGES gains `remove_temp_class` (REMOVE_CLASS_PAGE, REMOVE_CLASS_STEPS: the only places the name lives, so data runs can rename it).
+- **O31.** operation {kind logic, object, object_label, fields, class {name, test_class, files, commit, input}}. No field, value, file, file_sha256, external_id, steps or match_field. Selected by a filter only: "Fix selected_by.kind: a logic run selects by a filter only, never by ids; …". What changes: "Sets <fields> on up to N records of <object> by the reviewed class <name>."
+- **O32.** code_review {review_id, commit}: required on the data operation, optional on a pre-check or correction, refused on any other run. A different commit than class.commit: "Fix code_review.commit: it is X, but operation.class.commit is Y; the run deploys only the reviewed commit."
+- **O33.** LOGIC_PRECHECK_STEPS and logicDataopSteps(input) in the agreed order, checked whole (keep_test in place of delete_test when the request keeps its TEST records). rehearse_undo, count_listed, write_step and skip_edited are refused on a logic run; the logic-only codes are refused on any other run. The four agreed texts word for word; the others in plain words (17.16 page text in the s40 report).
+- **O34.** predicted: required on a logic pre-check and data operation, and on a correction listing check_predicted. Each TEST record's before and after name only operation.fields; counts each a whole number. Shown as a "Predicted" block on the page listing check_predicted or read_back.
+- **O35, O40.** temp_code required on a logic pre-check, data operation, correction and removal page. reason needed when from is request. removal_test an Apex name, never the class or its test_class. The problem box's "Temporary class" row: "removed after the run" or "kept after the run (<reason>)", the client's setting when there is no reason.
+- **O36.** outcomeView adds job, input and class_kept. The status line of a used logic data operation: "temporary class <name> kept: <why>; it still needs removing, as its own run, validated first with <removal test>, then quick-deployed."
+- **O37.** undo.level backup_only and at least one cannot_undo sentence; no undo page ("Fix page: a logic run has no undo page. …"). A code correction runs again confirm_sandbox_code and run_sandbox_tests (they ran on the old commit), the six rehearsal steps and the code review; value, file and records edits are refused.
+- **O38.** class.input ids up to 50,000 (LOGIC_IDS_MAX), else search, checked against counts.expected. The "Class input" row says which, and on search that a record changed since the pre-check stops the run.
+- **O39.** writeChecks(r): a logic data operation's phase passes only with tests and code_review in use too.
+- **Removal page.** One production org, role target. operation is the logic run's (kind logic). class_of {request_id, run_tag, name}, name the class's. temp_code with its removal_test. Steps validate_removal, quick_deploy_removal. No selected_by, counts, undo, sample, predicted or code_review. Its own count sentence, banner, Approve label, undo line and "After you approve". A page naming any other org isn't drawn.
+
+**Runner (core.ts).**
+- The tests check: {check: tests, org: sandbox, count (1 or more), commit?}, only from a logic run's pre-check; count on any other check is refused. It goes on the run row with the others.
+- A logic data operation's write may carry job {batches_done, batches, errors} and input (the request's class.input); any other run's may not.
+- class_kept {name, why} comes beside write (never inside it), on a logic data operation only, named for the request's class, and only on a stop or failure. The runner records it on the outcome with the write: {...write, class_kept}.
+- sfRunKind: remove_temp_class is a write, and one that succeeded must report write.
+
+**Pretend scenarios:** pretend-precheck-logic, pretend-dataop-logic-ids, pretend-dataop-logic-search (62,000 records), pretend-logic-stopped (class_kept), pretend-remove-temp-class.
+
+**What 261 must do (s41), against 260 as live.** Tables: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews. Functions: switchboard_queue_run_request, switchboard_correct_run_request, switchboard_record_run_evidence, switchboard_consume_run_link, switchboard_record_run_outcome, switchboard_run_preview.
+1. **queue:** take page remove_temp_class and operation.kind logic.
+   - A logic request selects by filter only.
+   - Its code_review.review_id names the caller's switchboard_code_reviews row, status reviewed, at operation.class.commit, in the same project.
+   - A logic data operation copies the pre-check's tests evidence, as the other checks, and compares operation (fields and class whole), predicted and temp_code with its pre-check under "other details".
+   - At queue it writes the code_review evidence {check: code_review, passed_at: the review's reviewed time, commit}.
+2. **queue, the removal page:**
+   - class_of.request_id names the caller's logic data operation (base_page dataop), same project and target org, agreeing on simulation and pretend.
+   - Its recorded outcome's class_kept.name is class_of.name, and class_of.run_tag is that run's tag.
+   - No other removal page for it is open or has passed. Refuse it for anything else, as test_data_of does.
+3. **queue:** refuse undo_of.request_id naming a logic data operation ("a logic run has no undo page").
+4. **record_run_evidence:** take check tests (org sandbox, count, commit?) from a logic pre-check's run, and keep count on the evidence (O39).
+5. **consume:** a logic data operation needs, in use, the five write checks plus tests and code_review, each commit-bearing one at operation.class.commit. Its request.code rule is superseded by code_review for a logic run.
+6. **correct:** a code edit on a logic request voids the tests, rehearsal and code_review evidence and needs a code_review at the new class.commit. Refuse value, file and records edits on a logic request. A removal page takes wording and allows edits only, as a delete page.
+7. **record_run_outcome:** take base_page remove_temp_class; a logic data operation's outcome stays shape-free, with class_kept kept as sent.
+8. **preview:** nothing new beyond the request (class_of, temp_code, predicted, code_review are in the request JSON); confirm the removal page's outcome returns on its own link.
+9. **claude_reader:** no new columns expected; run apply_reader_access only if 261 adds one.
+
+Numbering first: `claims.cmd number-migration` before writing, then a test 12 under supabase/tests/sb3_pages-h6v/.
+
+**Cold review (one round, a separate agent), fixed:**
+- a logic correction never lists count_listed;
+- counts.total must equal counts.expected;
+- temp_code.reason is at most 200 characters;
+- code is left out of a removal page;
+- the page's kept-class line needs the request's class name;
+- the runner's tests check comes only from a pre-check's run, and a logic pre-check that passed must report it.
+
+**Left open:**
+- a code correction also reruns the sandbox tests (beyond O37's words, for data runs to agree);
+- the removal page's link to its kept class is the database's (261 item 2);
+- a field edit on a logic run doesn't rerun the code review;
+- the prediction is one block after "This run will:", not beside each step.
+
+**Deployed (s40):** mcp v240 and switchboard-runner v30, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+

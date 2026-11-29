@@ -2905,3 +2905,94 @@ test("s38 O25: reads in any other place or shape is refused before anything is s
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /reports check, not reads/);
 });
+
+// ---------------------------------------------------------------------------
+// s40 (O36, O39): a logic run's sandbox tests, its write's job and input, the class it kept; the removal page
+// ---------------------------------------------------------------------------
+
+const LOGIC_OP = { kind: "logic", object: "Gift__c", fields: ["Stage__c"], class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", input: "ids" } };
+const LOGIC_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: LOGIC_OP } };
+const LOGIC_REQ = { ...WRITE_REQ, request: { ...WRITE_REQ.request, operation: LOGIC_OP } };
+const REMOVE_REQ = { ...REQ_ROW, page: "remove_temp_class", base_page: "remove_temp_class", request: { headline: "REMOVE", operation: LOGIC_OP } };
+const TESTS = { check: "tests", org: "sandbox", count: 14, commit: "4f9c2ab" };
+const KEPT_CLASS = { name: "GiftStageFixBatch", why: "the batch job stopped at batch 3 of 7 on a row error" };
+const LOGIC_WRITE = { changed: 400, job: { batches_done: 2, batches: 7, errors: 1 }, input: "ids" };
+
+test("s40 O39: a logic pre-check's tests check is kept on the run row with its count, for 261's evidence", async () => {
+  const { deps, calls, order } = srFakes({ request: LOGIC_PRE });
+  const res = await handle(srResult({ checks: [...CHECKS, TESTS] }), deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls.finished[0].result.checks, [...CHECKS, TESTS]);
+  assert.ok(order.includes("evidence run-s"));
+});
+
+test("s40 O39: the tests check in any other place or shape is refused before anything is stored", async () => {
+  for (const [request, checks, why] of [
+    [REQ_ROW, [...CHECKS, TESTS], /the tests check comes only from a logic run's pre-check/],
+    [LOGIC_PRE, [...CHECKS, { ...TESTS, org: "production" }], /the tests check must be \{check: tests, org: sandbox, count, commit\?\}/],
+    [LOGIC_PRE, [...CHECKS, { check: "tests", org: "sandbox" }], /the tests check must be/],
+    [LOGIC_PRE, [...CHECKS, { ...TESTS, count: 0 }], /the tests check must be/],
+    [LOGIC_PRE, [{ check: "count", org: "production", count: 3 }], /count goes only on the tests check/],
+    // Cold review: a logic pre-check that passed reports its tests; a write never does.
+    [LOGIC_PRE, CHECKS, /a logic run's pre-check that passed must report the tests check/],
+    [LOGIC_REQ, [TESTS], /the tests check comes only from a logic run's pre-check/],
+  ]) {
+    const { deps, calls, order } = srFakes({ request });
+    const res = await handle(srResult({ checks }), deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+    assert.ok(!order.some((o) => o.startsWith("evidence")), String(why));
+    assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+  }
+});
+
+test("s40 O36: a logic write keeps write.job and write.input, and a stop's class_kept goes on the outcome beside them", async () => {
+  const ok = srFakes({ request: LOGIC_REQ });
+  assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids" } }), ok.deps)).status, 200);
+  assert.deepEqual(ok.calls.outcomes, [["run-s", { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids" }]]);
+  const f = srFakes({ request: LOGIC_REQ });
+  const fb = await (await handle(srResult({ ok: false, pass: undefined, checks: undefined, write: LOGIC_WRITE, class_kept: KEPT_CLASS }), f.deps)).json();
+  assert.equal(fb.line, `run ${LINK_ID} failed`);
+  assert.deepEqual(f.calls.outcomes, [["run-s", { ...LOGIC_WRITE, class_kept: KEPT_CLASS }]]);
+  // A stop with no write keeps the class_kept alone.
+  const s = srFakes({ request: LOGIC_REQ });
+  await handle(srResult({ ok: false, pass: undefined, checks: undefined, class_kept: KEPT_CLASS }), s.deps);
+  assert.deepEqual(s.calls.outcomes, [["run-s", { class_kept: KEPT_CLASS }]]);
+});
+
+test("s40 O36: job, input and class_kept in any other place or shape are refused", async () => {
+  const failed = { ok: false, pass: undefined, checks: undefined };
+  for (const [request, over, why] of [
+    [WRITE_REQ, { checks: undefined, write: LOGIC_WRITE }, /write\.job and write\.input are reported only by a logic run's data operation/],
+    [WRITE_REQ, { ...failed, class_kept: KEPT_CLASS }, /class_kept is reported only by a logic run's data operation/],
+    [LOGIC_PRE, { checks: [...CHECKS, TESTS], class_kept: KEPT_CLASS }, /class_kept is reported only by a logic run's data operation/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, class_kept: KEPT_CLASS } }, /class_kept goes beside write, not inside it/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, input: "search" } }, /write\.input must be the request's class input, ids/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { batches_done: 8, batches: 7, errors: 0 } } }, /write\.job must be exactly/],
+    [LOGIC_REQ, { ...failed, class_kept: { ...KEPT_CLASS, name: "OtherBatch" } }, /class_kept\.name must be the request's class/],
+    [LOGIC_REQ, { ...failed, class_kept: { name: "GiftStageFixBatch" } }, /class_kept must be \{name, why\}/],
+    [LOGIC_REQ, { checks: undefined, write: LOGIC_WRITE, class_kept: KEPT_CLASS }, /class_kept comes only on a stop or failure/],
+  ]) {
+    const { deps, calls } = srFakes({ request });
+    const res = await handle(srResult(over), deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+    assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }], String(why));
+  }
+  // A check page never reports class_kept.
+  const c = srFakes({ request: CHECK_REQ });
+  assert.match((await (await handle(checkResult({ class_kept: KEPT_CLASS }), c.deps)).json()).error, /reports check, not class_kept/);
+});
+
+test("s40: the removal page runs as a write, and one that succeeded must report what it removed", async () => {
+  const { sfRunKind } = await import("./core.ts");
+  assert.equal(sfRunKind("a1", { action_id: "a1", rerun_action_id: null }, { base_page: "remove_temp_class" }), "write");
+  const { deps, calls } = srFakes({ request: REMOVE_REQ });
+  const body = await (await handle(srResult({ checks: undefined, write: { changed: 0 } }), deps)).json();
+  assert.equal(body.run_kind, "write");
+  assert.deepEqual(calls.outcomes, [["run-s", { changed: 0 }]]);
+  const n = srFakes({ request: REMOVE_REQ });
+  const res = await handle(srResult({ checks: undefined }), n.deps);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /a removal page's run that succeeded must report write/);
+});

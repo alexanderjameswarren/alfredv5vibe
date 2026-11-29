@@ -10,6 +10,11 @@ import {
   DELETE_PRECHECK_STEPS, UNDELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
 } from './runContract';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
+import {
+  LOGIC_PRECHECK_STEPS, LOGIC_IDS_MAX, REMOVE_CLASS_STEPS, classInputLine, classKeptLine, logicDataopSteps, predictedView, removePageOrgProblem,
+  tempCodeLine, writeChecks,
+} from './runContract';
+import { SCENARIOS } from './simulation';
 
 describe('outcomeView (s17): only the named parts, a missing or malformed part left out', () => {
   test('nothing to show: null', () => {
@@ -30,6 +35,7 @@ describe('outcomeView (s17): only the named parts, a missing or malformed part l
         { label: 'K', before: 0, goal: 1, after: 1, knock_on: true }],
       stopped: { already_changed: 2, saved_on_pc: ['backup.csv'], next: null, by_step: null },
       skipped: [],
+      job: null, input: null, class_kept: null,
     });
   });
   test('a stop with only saved files, or only a count', () => {
@@ -43,7 +49,8 @@ describe('outcomeView (s17): only the named parts, a missing or malformed part l
     expect(v.skipped).toEqual([{ kind: 'locked', count: 2 }]);
     // A stop with only next (it used to need already_changed or saved_on_pc), and skipped alone.
     expect(outcomeView({ stopped: { next: 'Run the undo.' } }).stopped.next).toBe('Run the undo.');
-    expect(outcomeView({ skipped: [{ kind: 'locked', count: 0 }] })).toEqual({ changed: null, rows: [], stopped: null, skipped: [{ kind: 'locked', count: 0 }] });
+    expect(outcomeView({ skipped: [{ kind: 'locked', count: 0 }] })).toEqual({ changed: null, rows: [], stopped: null, skipped: [{ kind: 'locked', count: 0 }],
+      job: null, input: null, class_kept: null });
     // Refused: a next over 200 characters or on two lines, a by_step missing a part or too long.
     for (const s of [{ next: 'x'.repeat(201) }, { next: 'a\nb' }, { next: 5 }, { by_step: { step: 'Write' } }, { by_step: { step: 'Write', object: 'y'.repeat(81) } }, { by_step: 'Write' }]) {
       expect(outcomeView({ stopped: s })).toBeNull();
@@ -960,5 +967,185 @@ describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of
   test('a multi has no undo page: refused, with the reason', () => {
     const r = undo({ kind: 'multi', steps: [{ object: 'Account', kind: 'insert', count: 5 }, { object: 'Contact', kind: 'insert', count: 7 }] }, { expected: 12, total: 12, undo_up_to: 12 });
     expect(requestProblems(r)).toContain('Fix page: a run across several objects has no undo page. Its undo is backup only: the Ids of everything created are saved on your PC. No link was issued.');
+  });
+});
+
+describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
+  const NOW = Date.parse('2026-11-28T12:00:00Z');
+  const built = (name) => SCENARIOS[name].build(NOW);
+  const pre = () => built('pretend-precheck-logic').request;
+  const op = (input = 'ids') => built(input === 'ids' ? 'pretend-dataop-logic-ids' : 'pretend-dataop-logic-search').request;
+  const rem = () => built('pretend-remove-temp-class').request;
+  const texts = (r) => Object.fromEntries(groupedSteps(r).flatMap((g) => g.steps).map((s) => [s.code, s.text]));
+
+  test('the scenarios are whole requests', () => {
+    for (const r of [pre(), op('ids'), op('search'), rem()]) expect(requestProblems(r)).toEqual([]);
+  });
+  test('O31: what changes, in the agreed words', () => {
+    expect(whatChanges(op())).toBe('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift__c by the reviewed class GiftStageFixBatch.');
+  });
+  test('O31: a filter only; ids or file refused', () => {
+    expect(requestProblems({ ...pre(), selected_by: { kind: 'ids', text: 'x' } }))
+      .toContain('Fix selected_by.kind: a logic run selects by a filter only, never by ids; the class runs on what the filter matches.');
+    expect(requestProblems({ ...pre(), selected_by: { kind: 'file', text: 'x' } }))
+      .toContain('Fix selected_by.kind: a logic run selects by a filter only, never by file; the class runs on what the filter matches.');
+  });
+  test('O31: fields and class are checked, and an update\'s field is left out', () => {
+    const r = pre();
+    expect(requestProblems({ ...r, operation: { ...r.operation, fields: [] } })).toContain('Add operation.fields: the fields the class writes, one or more API names.');
+    expect(requestProblems({ ...r, operation: { ...r.operation, field: 'Stage__c' } })).toContain('Leave operation.field out of a logic run: the class does the write, on operation.fields.');
+    expect(requestProblems({ ...r, operation: { ...r.operation, class: { ...r.operation.class, commit: 'XYZ' } } }))
+      .toContain('Fix operation.class.commit: the reviewed commit hash, 7 to 40 lower-case hex characters.');
+    expect(requestProblems({ ...r, operation: { ...r.operation, class: { ...r.operation.class, files: ['/abs/x.cls'] } } }).join(' ')).toMatch(/operation\.class\.files/);
+    expect(requestProblems({ ...r, operation: { ...r.operation, class: undefined } })[0]).toMatch(/^Add operation\.class/);
+  });
+  test('O32: code_review names the class\'s commit; a mismatch, or none on the data operation, is refused', () => {
+    const r = op();
+    expect(requestProblems({ ...r, code_review: { ...r.code_review, commit: '8b1e07d4c2a95f36' } }))
+      .toContain('Fix code_review.commit: it is 8b1e07d, but operation.class.commit is 4f9c2ab; the run deploys only the reviewed commit. No link was issued.');
+    const { code_review: _c, ...none } = r;
+    expect(requestProblems(none).join(' ')).toMatch(/Add code_review/);
+    // On a pre-check it may be left out.
+    expect(pre().code_review).toBeUndefined();
+    expect(requestProblems({ ...op(), page: 'precheck', code_review: { review_id: 'x', commit: 'abc1234' } }).join(' ')).toMatch(/Add code_review/);
+    // Never on any other run.
+    expect(requestProblems({ ...SCENARIOS['dataop-update'].build(NOW).request, code_review: r.code_review })).toContain('Leave code_review out: only a logic run has it.');
+  });
+  test('O33: the pre-check codes, in order; no rehearse_undo', () => {
+    expect(pre().steps.map((s) => s.code)).toEqual(LOGIC_PRECHECK_STEPS);
+    const swapped = [...LOGIC_PRECHECK_STEPS]; [swapped[4], swapped[5]] = [swapped[5], swapped[4]];
+    expect(requestProblems({ ...pre(), steps: swapped.map((code) => ({ code })) }).join(' ')).toMatch(/a logic run's pre-check is count_filter/);
+    const withUndo = [...LOGIC_PRECHECK_STEPS.slice(0, -1), 'rehearse_undo', 'delete_test'];
+    expect(requestProblems({ ...pre(), steps: withUndo.map((code) => ({ code })) })).toContain('Fix steps[11]: a logic run has no rehearse_undo; its rehearsal ends with rehearse_remove.');
+    // Logic codes on any other run are refused.
+    const upd = SCENARIOS['precheck-ids'].build(NOW).request;
+    expect(requestProblems({ ...upd, steps: [...upd.steps, { code: 'rehearse_remove' }] })).toContain('Fix steps[8]: rehearse_remove is for a logic run only.');
+  });
+  test('O33, O38: the data operation codes; upload_ids straight after type_count, count_search only on search', () => {
+    expect(logicDataopSteps('ids')).toEqual(['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code',
+      'type_count', 'upload_ids', 'write', 'read_back', 'remove_class', 'save_results']);
+    expect(logicDataopSteps('search')).toEqual(['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code',
+      'type_count', 'count_search', 'write', 'read_back', 'remove_class', 'save_results']);
+    expect(requestProblems({ ...op('ids'), steps: logicDataopSteps('search').map((code) => ({ code })) }).join(' ')).toMatch(/with ids input is .*upload_ids/);
+  });
+  test('O33: the agreed step texts', () => {
+    const t = texts(op('ids'));
+    expect(t.validate_class).toBe("Validate the class and its test in production, check-only: the test count must match the sandbox's.");
+    expect(t.deploy_class).toBe('Quick-deploy exactly what was validated.');
+    expect(t.upload_ids).toBe("Upload the pre-check's 1,240 Ids to production as the file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12; the class checks it holds exactly 1,240 before writing anything.");
+    expect(t.remove_class).toBe('Remove the class, its test class and the Id file, validated first with GiftTriggerHandlerTest, unless the setting keeps the class.');
+    expect(texts(op('search')).count_search).toBe('The class counts what its own search finds; anything but 62,000 stops the run before any record changes.');
+    const p = texts(pre());
+    expect(p.run_sandbox_tests).toBe("Run GiftStageFixBatchTest in the sandbox and record how many tests passed, for production's validation to match.");
+    expect(p.rehearse_remove).toBe('Rehearse removing the class, its test class and the Id file from the sandbox, validated first with GiftTriggerHandlerTest.');
+    // Every step on a logic page is in its group, with a pill.
+    expect(groupedSteps(pre()).map((g) => g.group)).toEqual(['Production pre-check', 'Sandbox rehearsal']);
+    expect(groupedSteps(op()).map((g) => g.steps.length)).toEqual([6, 3, 3]);
+  });
+  test('O34: the prediction, at the rehearsal and at the read-back; a malformed one refused', () => {
+    expect(predictedView(pre()).records[0]).toEqual({ label: 'TEST gift 1, paid in full', fields: [
+      { name: 'Stage__c', before: 'Pledged', after: 'Received' }, { name: 'Closed_Reason__c', before: '(empty)', after: 'Paid in full' }] });
+    expect(predictedView(op()).counts).toBe('Predicted counts: 1,240 before the run, 1,240 at the goal after it, 310 knock-on changes.');
+    expect(predictedView({ ...op(), steps: op().steps.filter((s) => s.code !== 'read_back') })).toBeNull();
+    const r = pre();
+    expect(requestProblems({ ...r, predicted: { ...r.predicted, test_records: [{ label: 'x', before: { Name: 'a' }, after: { Name: 'b' } }] } }).join(' ')).toMatch(/naming only operation\.fields/);
+    expect(requestProblems({ ...r, predicted: { ...r.predicted, counts: { before: 1, goal: -1, knock_on: 0 } } })).toContain('Fix predicted.counts: {before, goal, knock_on}, each a whole number, 0 or more.');
+    const { predicted: _p, ...none } = r;
+    expect(requestProblems(none)).toContain('Add predicted: {test_records, counts}, what the rehearsal and the read-back compare with.');
+  });
+  test('O35, O40: temp_code; its line; a reason from the request; the removal test', () => {
+    expect(tempCodeLine(op())).toBe('Temporary class GiftStageFixBatch: removed after the run.');
+    expect(tempCodeLine({ ...op(), temp_code: { delete_after: false, from: 'request', reason: 'the client reruns it next month', removal_test: 'GiftTriggerHandlerTest' } }))
+      .toBe('Temporary class GiftStageFixBatch: kept after the run (the client reruns it next month).');
+    expect(tempCodeLine({ ...op(), temp_code: { delete_after: false, from: 'client', removal_test: 'GiftTriggerHandlerTest' } }))
+      .toBe("Temporary class GiftStageFixBatch: kept after the run (the client's setting).");
+    expect(requestProblems({ ...op(), temp_code: { delete_after: false, from: 'request', removal_test: 'GiftTriggerHandlerTest' } }))
+      .toContain('Add temp_code.reason: why this request sets its own, in words.');
+    expect(requestProblems({ ...op(), temp_code: { ...op().temp_code, removal_test: 'GiftStageFixBatchTest' } }))
+      .toContain("Fix temp_code.removal_test: another production test class, not the class's own test_class, which the removal deletes.");
+    expect(requestProblems({ ...op(), temp_code: { delete_after: true, from: 'client' } }))
+      .toContain('Add temp_code.removal_test: an existing production test class that the removal is validated with.');
+  });
+  test('O36: the kept class, in the status line, and the outcome\'s job and input', () => {
+    const s = built('pretend-logic-stopped');
+    expect(classKeptLine(s.request, s.outcome)).toBe('temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, as its own run, validated first with GiftTriggerHandlerTest, then quick-deployed.');
+    expect(classKeptLine(s.request, { ...s.outcome, class_kept: { name: 'X' } })).toBeNull();
+    expect(classKeptLine(SCENARIOS['dataop-update'].build(NOW).request, s.outcome)).toBeNull();
+    const v = outcomeView(s.outcome);
+    expect(v.job).toEqual({ batches_done: 2, batches: 7, errors: 1 });
+    expect(v.input).toBe('ids');
+    expect(outcomeView({ job: { batches_done: 8, batches: 7, errors: 0 } })).toBeNull();
+  });
+  test('O37: backup only, at least one cannot_undo, and no undo page', () => {
+    expect(requestProblems({ ...op(), undo: { ...op().undo, level: 'standard' } })).toContain('Fix undo.level: backup_only; a logic run is undone from the backup on your PC.');
+    expect(requestProblems({ ...op(), undo: { level: 'backup_only' } }).join(' ')).toMatch(/a logic run always has some/);
+    const { undo: _u, ...u } = op();
+    expect(requestProblems({ ...u, page: 'undo', undo_of: { run_tag: 'x' }, steps: [{ code: 'write' }] }))
+      .toContain('Fix page: a logic run has no undo page. Its undo is backup only: the backup on your PC, put back as a new request. No link was issued.');
+  });
+  test('O37: a code correction reruns the sandbox tests, the six rehearsal steps and the code review; a value edit is refused', () => {
+    expect(rerunSteps('code', pre())).toEqual(['confirm_sandbox_code', 'run_sandbox_tests', ...LOGIC_PRECHECK_STEPS.slice(-6)]);
+    const fix = { ...pre(), page: 'correction', version: 2, steps: rerunSteps('code', pre()).map((code) => ({ code })),
+      changed: { edit_kind: 'code', from_version: 1, reason: 'The batch skipped gifts with a trailing space.', items: [{ what: 'Code', old: 'a', new: 'b' }] } };
+    expect(requestProblems(fix)).toEqual([]);
+    expect(requestProblems({ ...fix, steps: [...fix.steps, { code: 'save_backup' }] })).toContain("Fix steps[8]: a code edit doesn't run save_backup again.");
+    expect(requestProblems({ ...fix, changed: { ...fix.changed, edit_kind: 'value' }, steps: [{ code: 'create_test' }] }))
+      .toContain('Fix changed.edit_kind: a logic run has no value edit; the class sets the fields, on what the filter matches.');
+  });
+  test('cold review: a filter correction never lists count_listed; one count; reason capped; no code on a removal page', () => {
+    expect(rerunSteps('records_filter', pre())).toEqual(['count_filter', 'save_backup', ...LOGIC_PRECHECK_STEPS.slice(-6)]);
+    const fix = { ...pre(), page: 'correction', version: 2, steps: rerunSteps('records_filter', pre()).map((code) => ({ code })),
+      changed: { edit_kind: 'records_filter', from_version: 1, reason: 'The cutoff moved.', items: [{ what: 'Filter', old: 'a', new: 'b' }] } };
+    expect(requestProblems(fix)).toEqual([]);
+    expect(requestProblems({ ...op(), counts: { expected: 10, total: 20 } })).toContain('Fix counts.total: a logic run has one count, counts.expected; leave total out or make it the same.');
+    expect(requestProblems({ ...op(), temp_code: { delete_after: false, from: 'request', reason: 'x'.repeat(201), removal_test: 'GiftTriggerHandlerTest' } }))
+      .toContain('Fix temp_code.reason: text of at most 200 characters, or leave it out.');
+    expect(requestProblems({ ...rem(), code: { commit: 'abc1234' } })).toContain('Leave code out of a removal page: it changes no record.');
+    const s = built('pretend-logic-stopped');
+    expect(classKeptLine(s.request, { ...s.outcome, class_kept: { ...s.outcome.class_kept, name: 'OtherBatch' } })).toBeNull();
+  });
+  test('O38: ids up to 50,000, else search; the page says which', () => {
+    expect(LOGIC_IDS_MAX).toBe(50000);
+    expect(classInputLine(op('ids'))).toBe("The class is given the pre-check's 1,240 Ids.");
+    expect(classInputLine(op('search'))).toBe('The class finds its own records; the run counts them first and stops unless the count is 62,000. A record changed since the pre-check stops the run.');
+    const big = { ...op('ids'), counts: { expected: 50001, total: 50001 } };
+    expect(requestProblems(big).join(' ')).toMatch(/Fix operation\.class\.input: search, since the run has 50,001 records/);
+    const small = { ...op('search'), counts: { expected: 50000, total: 50000 } };
+    expect(requestProblems(small).join(' ')).toMatch(/Fix operation\.class\.input: ids, since the run has 50,000 records/);
+  });
+  test('O39: the write needs the sandbox tests and the code review in use', () => {
+    expect(writeChecks(op())).toEqual([...WRITE_CHECKS, 'tests', 'code_review']);
+    expect(writeChecks(SCENARIOS['dataop-update'].build(NOW).request)).toEqual(WRITE_CHECKS);
+    expect(statusFromEvidence(op()).phases[0].state).toBe('passed');
+    expect(statusFromEvidence({ ...op(), evidence: op().evidence.filter((e) => e.check !== 'tests') }).phases[0].state).toBe('waiting');
+  });
+  test('the rerun of a logic run\'s pre-check is its own pre-check', () => {
+    expect(rerunRequest(op()).steps.map((s) => s.code)).toEqual(LOGIC_PRECHECK_STEPS);
+  });
+  test('remove_temp_class: its words, and the rules', () => {
+    const r = rem();
+    expect(r.steps.map((s) => s.code)).toEqual(REMOVE_CLASS_STEPS);
+    expect(PHASE_HEADERS.remove_temp_class).toBe('Remove a temporary class from production');
+    expect(whatChanges(r)).toBe('Removes the temporary class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file from example-prod, which logic run demo_gift_campaign-x1y-s5-cd34 kept. No record changes.');
+    expect(texts(r)).toEqual({
+      validate_removal: 'Validate removing the class, its test class and the Id file, check-only, with GiftTriggerHandlerTest.',
+      quick_deploy_removal: 'Quick-deploy exactly the validated removal.',
+    });
+    expect(countSentence(r)).toBe('This removes temporary code from example-prod. No record changes.');
+    expect(bannerLines(r)).toEqual({ production: 'This removes a temporary class. No record changes.', sandbox: null });
+    expect(approveLabel(r)).toBe('Remove the temporary class from PRODUCTION');
+    expect(undoLine(r)).toBe('Undo: none. The class was temporary; putting it back is a new request with its own code review.');
+    expect(selectedByText(r)).toBe('The temporary class logic run demo_gift_campaign-x1y-s5-cd34 kept: GiftStageFixBatch, its test class and the Id file.');
+    // Refused for anything but a logic run that kept its class.
+    expect(requestProblems({ ...r, operation: { kind: 'update', object: 'Gift__c', field: 'X' } }).join(' ')).toMatch(/kind logic; only a logic run that kept its class has one/);
+    expect(requestProblems({ ...r, class_of: { ...r.class_of, name: 'OtherClass' } })).toContain('Fix class_of.name: the class the run kept is its operation.class.name, GiftStageFixBatch.');
+    expect(requestProblems({ ...r, class_of: undefined }).join(' ')).toMatch(/Add class_of/);
+    expect(requestProblems({ ...r, orgs: [{ alias: 'example-dev1', org_type: 'sandbox', role: 'target' }] }).join(' ')).toMatch(/one production org only/);
+    expect(requestProblems({ ...r, steps: [{ code: 'quick_deploy_removal' }] })).toContain('Fix steps: a removal page\'s steps are validate_removal, quick_deploy_removal, in that order.');
+    expect(requestProblems({ ...r, counts: { expected: 1 } })).toContain('Leave counts out of a removal page: it changes no record.');
+    expect(requestProblems({ ...SCENARIOS['dataop-update'].build(NOW).request, class_of: r.class_of }))
+      .toContain('Leave class_of out: only a removal page names the logic run whose kept class it removes.');
+    expect(removePageOrgProblem(r)).toBeNull();
+    expect(removePageOrgProblem({ ...r, orgs: [...r.orgs, { alias: 'x', org_type: 'sandbox', role: 'rehearsal' }] })).toMatch(/not its one production org/);
   });
 });
