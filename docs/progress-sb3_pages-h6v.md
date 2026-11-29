@@ -78,9 +78,11 @@ s39b: the two fixtures updated (queue tool 20/20, full suites green); mcp v239 a
 
 s40 (spec 17.16): data runs' slice 4, the logic kind (O31 to O40) and the remove_temp_class page, in runContract.js, RunPage, the simulation (five pretend scenarios), the runner (the tests check, write.job, write.input, class_kept, the removal page as a write) and mcp's description. Full app 4072 (7 skipped), runner 197, mcp, tables and queue tool 78, scripts 77. One cold review, six fixes in. mcp v240 and switchboard-runner v30 deployed, both answering their own 401. No SQL: 261's nine items are in 17.16.
 
-Next: Alex runs gitpush Checkpoint of s40. Then s41, migration 261 (spec 17.16), numbered first. Later C2 (s24), once its gates are met (spec 14.2).
+s40b (spec 17.17): the removal page to data runs' shape (remove_temp_code, operation remove_class, removal_of, temp_code {removal_test}, seven steps or the Id file's five), delete_id_file and id_file, the prediction beside its step, the field edit refused. Full app 4086 (7 skipped), runner 198, mcp, tables and queue tool 78, scripts 77. One cold review, six fixes in. mcp v241 and switchboard-runner v31 deployed, both answering their own 401. 261's items updated in 17.16.
 
-s41, migration 261 (the logic kind's database side):
+Next: Alex runs gitpush Checkpoint of s40b. Then s41, migration 261 (spec 17.16, as updated at s40b), numbered first. Later C2 (s24), once its gates are met (spec 14.2).
+
+s41, migration 261 (the logic kind's and remove_temp_code's database side, spec 17.16 as updated at s40b):
 
 Scope of this step:
 - create: supabase/migrations/_pending_sb3_pages-h6v_logic_runs.sql (numbered first with claims.cmd number-migration, so it becomes supabase/migrations/261_logic_runs.sql or the number it prints), supabase/tests/sb3_pages-h6v/12_logic_runs_test.sql
@@ -254,3 +256,4 @@ Estimated run: 20m
 | s39 | Read data runs' O6/O7/O30, build, tests, scenarios, mcp, suites, cold review and fixes, spec, progress, report (no deploy) | 09:49:37 | 10:04:00 | 14m23s |
 | s39b | Two fixtures, queue tool and full suites, deploy both, startup, spec, progress, report | 10:04:55 | 10:07:30 | 2m35s |
 | s40 | Read, build contract, page, scenarios, runner, mcp, tests; cold review and fixes; full suites; deploy both (the session paused overnight before the claim); spec, progress, report | 11:20:13 (28 Nov) | 06:01:30 (29 Nov) | 19m active, 18h40m on the clock |
+| s40b | Removal page to data runs' shape, delete_id_file and id_file, prediction on its step, field edit; tests; cold review and fixes; full suites; deploy both; spec, progress, report | 06:26:52 | 06:44:00 | 17m08s |

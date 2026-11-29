@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 // s32 (item e): the check line and the check result's shape, from the pages' one copy of the contract (as mcp's
 // tools import it). Pure functions: no client, no network.
-import { checkLine, checkResultProblem, classKeptProblem, readsProblem } from "../../../src/switchboard/runs/runContract.js";
+import { checkLine, checkResultProblem, classKeptProblem, readsProblem, removeResultProblem } from "../../../src/switchboard/runs/runContract.js";
 
 export const MAX_SQL_CHARS = 512 * 1024;
 const MAX_DESCRIPTION = 300;
@@ -806,6 +806,7 @@ function logicWriteProblem(body: Record<string, unknown>, kind: SfRunKind, reque
   const w = isPlain(body.write) ? body.write : null;
   const logicWrite = kind === "write" && request?.base_page === "dataop" && isLogicRequest(request);
   if (w && (w.job !== undefined || w.input !== undefined) && !logicWrite) return "write.job and write.input are reported only by a logic run's data operation.";
+  if (w && w.id_file !== undefined && !logicWrite) return "write.id_file is reported only by a logic run's data operation; a removal page reports it in write.remove.";
   if (w && w.class_kept !== undefined) return "class_kept goes beside write, not inside it.";
   if (body.class_kept !== undefined && !logicWrite) return "class_kept is reported only by a logic run's data operation.";
   if (!logicWrite) return null;
@@ -818,6 +819,15 @@ function logicWriteProblem(body: Record<string, unknown>, kind: SfRunKind, reque
   }
   const input = logicClassOf(request).input;
   if (w?.input !== undefined && w.input !== input) return `write.input must be the request's class input, ${String(input)}.`;
+  // s40b: the Id file (ids input only) is deleted or left; a search run has none.
+  if (w?.id_file !== undefined) {
+    const allowed = input === "ids" ? ["deleted", "left"] : ["none"];
+    if (!allowed.includes(w.id_file as string)) return `write.id_file must be ${allowed.join(" or ")} on ${String(input)} input.`;
+  }
+  // Cold review: an ids-input run that succeeded says what became of its Id file, so a file left never reads clean.
+  if (input === "ids" && body.ok === true && w?.id_file === undefined) {
+    return "a logic run on ids input that succeeded must report write.id_file: deleted or left.";
+  }
   if (body.class_kept !== undefined) {
     const p = classKeptProblem(body.class_kept) as string | null;
     if (p) return p;
@@ -932,9 +942,27 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
   if (kind === "write" && request?.base_page === "delete_test_data" && body.ok === true && !isPlain(body.write)) {
     return "a delete page's run that succeeded must report write: what it found and deleted, as a data operation's.";
   }
-  // s40: a removal page's run reports what it removed, as a write, the same way.
-  if (kind === "write" && request?.base_page === "remove_temp_class" && body.ok === true && !isPlain(body.write)) {
-    return "a removal page's run that succeeded must report write: what it removed, as a data operation's.";
+  // s40b: a removal page's run reports write.remove {removed, test_count, id_file}; one that succeeded must.
+  const removal = kind === "write" && request?.base_page === "remove_temp_code";
+  const rm = isPlain(body.write) ? body.write.remove : undefined;
+  if (rm !== undefined && !removal) return "write.remove is reported only by a removal page's run.";
+  if (removal && body.ok === true && rm === undefined) {
+    return "a removal page's run that succeeded must report write.remove: {removed, test_count, id_file}.";
+  }
+  if (removal && rm !== undefined) {
+    const p = removeResultProblem(rm) as string | null;
+    if (p) return p;
+    // Cold review: the Id file's state follows the page's steps.
+    const steps = isPlain(request?.request) && Array.isArray(request!.request.steps)
+      ? (request!.request.steps as unknown[]).map((s) => (isPlain(s) ? s.code : undefined)) : null;
+    if (steps) {
+      const idFile = (rm as Record<string, unknown>).id_file;
+      if (!steps.includes("delete_id_file") && idFile !== "none") return "write.remove.id_file must be none: this removal page has no Id file to delete.";
+      if (steps.includes("delete_id_file") && idFile === "none") return "write.remove.id_file must be deleted or left: this removal page deletes the Id file.";
+      if (!steps.includes("remove_class") && (rm as Record<string, unknown[]>).removed.some((x) => !String(x).startsWith("dataop-ids:"))) {
+        return "write.remove.removed may name only the Id file: with only the Id file left, this page removes no class.";
+      }
+    }
   }
   return logicWriteProblem(body, kind, request);
 }
@@ -954,7 +982,7 @@ export function sfRunKind(actionId: string, link: Record<string, unknown>, reque
   if (request.base_page === "precheck") return "pre-check";
   // s36b (O24, 17.2): the delete sandbox test data page writes, as a data operation does (259 keeps its outcome).
   // s40: so does the page that removes a logic run's kept class (its outcome is 261's).
-  if (["dataop", "undo", "delete_test_data", "remove_temp_class"].includes(request.base_page as string)) return "write";
+  if (["dataop", "undo", "delete_test_data", "remove_temp_code"].includes(request.base_page as string)) return "write";
   if (request.base_page === "check") return "check";
   return "other";
 }

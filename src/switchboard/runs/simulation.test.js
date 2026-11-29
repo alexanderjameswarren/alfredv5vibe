@@ -88,7 +88,7 @@ describe('simulation', () => {
   });
 
   test('s40: the logic scenarios are pretend runs, each on its own scenario name, and touch nothing', async () => {
-    const names = ['pretend-precheck-logic', 'pretend-dataop-logic-ids', 'pretend-dataop-logic-search', 'pretend-logic-stopped', 'pretend-remove-temp-class'];
+    const names = ['pretend-precheck-logic', 'pretend-dataop-logic-ids', 'pretend-dataop-logic-search', 'pretend-logic-stopped', 'pretend-logic-id-file-left'];
     const seen = new Set();
     for (const name of names) {
       const s = simSource(name, { now: Date.parse('2026-11-28T12:00:00Z') });
@@ -100,7 +100,14 @@ describe('simulation', () => {
       expect(request.operation.class.input).toBe(name === 'pretend-dataop-logic-search' ? 'search' : 'ids');
     }
     expect(seen.size).toBe(5);
-    expect((await simSource('pretend-remove-temp-class').load()).request.page).toBe('remove_temp_class');
+    // s40b: the removal page, data runs' shape, whole and with only the Id file left, each its own pretend scenario.
+    for (const name of ['pretend-remove-temp-code', 'pretend-remove-temp-code-file-only']) {
+      const { request } = await simSource(name).load();
+      expect(request.page).toBe('remove_temp_code');
+      expect(request.operation.kind).toBe('remove_class');
+      seen.add(request.pretend.scenario);
+    }
+    expect(seen.size).toBe(7);
   });
 
   test('s30 (16.2): every filter scenario carries its labelled queries with a fixed cutoff, never a relative date', async () => {

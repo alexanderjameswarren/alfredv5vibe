@@ -3200,22 +3200,23 @@ A logic run re-runs logic by a temporary Apex batch class. The page, contract, t
 
 **Pretend scenarios:** pretend-precheck-logic, pretend-dataop-logic-ids, pretend-dataop-logic-search (62,000 records), pretend-logic-stopped (class_kept), pretend-remove-temp-class.
 
-**What 261 must do (s41), against 260 as live.** Tables: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews. Functions: switchboard_queue_run_request, switchboard_correct_run_request, switchboard_record_run_evidence, switchboard_consume_run_link, switchboard_record_run_outcome, switchboard_run_preview.
-1. **queue:** take page remove_temp_class and operation.kind logic.
+**What 261 must do (s41), against 260 as live** (updated at s40b for remove_temp_code, removal_of, delete_id_file and id_file). Tables: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews. Functions: switchboard_queue_run_request, switchboard_correct_run_request, switchboard_record_run_evidence, switchboard_consume_run_link, switchboard_record_run_outcome, switchboard_run_preview.
+1. **queue:** take page remove_temp_code, and operation.kind logic and remove_class (remove_class on the removal page only).
    - A logic request selects by filter only.
    - Its code_review.review_id names the caller's switchboard_code_reviews row, status reviewed, at operation.class.commit, in the same project.
    - A logic data operation copies the pre-check's tests evidence, as the other checks, and compares operation (fields and class whole), predicted and temp_code with its pre-check under "other details".
    - At queue it writes the code_review evidence {check: code_review, passed_at: the review's reviewed time, commit}.
-2. **queue, the removal page:**
-   - class_of.request_id names the caller's logic data operation (base_page dataop), same project and target org, agreeing on simulation and pretend.
-   - Its recorded outcome's class_kept.name is class_of.name, and class_of.run_tag is that run's tag.
-   - No other removal page for it is open or has passed. Refuse it for anything else, as test_data_of does.
+2. **queue, the removal page (remove_temp_code):**
+   - removal_of.request_id names the caller's logic data operation (base_page dataop), same project and target org, agreeing on simulation and pretend; removal_of.run_tag is that run's tag.
+   - The database takes the class (name, test_class, files), its commit and temp_code.removal_test from that request, and refuses a page whose operation.class or removal_test differ.
+   - What is left comes from that run's recorded outcome: class_kept (the class and its test class) and id_file "left". The page's steps must match: the whole removal (with delete_id_file only when the file was left), or the Id file only (find_kept_class, type_count, delete_id_file, confirm_gone, save_results, no temp_code).
+   - Refuse it when that run left nothing (no class_kept and id_file not "left"), when an earlier removal page for it removed everything, or while another removal page for it is running. As test_data_of does.
 3. **queue:** refuse undo_of.request_id naming a logic data operation ("a logic run has no undo page").
 4. **record_run_evidence:** take check tests (org sandbox, count, commit?) from a logic pre-check's run, and keep count on the evidence (O39).
-5. **consume:** a logic data operation needs, in use, the five write checks plus tests and code_review, each commit-bearing one at operation.class.commit. Its request.code rule is superseded by code_review for a logic run.
-6. **correct:** a code edit on a logic request voids the tests, rehearsal and code_review evidence and needs a code_review at the new class.commit. Refuse value, file and records edits on a logic request. A removal page takes wording and allows edits only, as a delete page.
-7. **record_run_outcome:** take base_page remove_temp_class; a logic data operation's outcome stays shape-free, with class_kept kept as sent.
-8. **preview:** nothing new beyond the request (class_of, temp_code, predicted, code_review are in the request JSON); confirm the removal page's outcome returns on its own link.
+5. **consume:** a logic data operation needs, in use, the five write checks plus tests and code_review, each commit-bearing one at operation.class.commit. Its request.code rule is superseded by code_review for a logic run. A removal page needs no evidence; its total_count is null (type_count counts what find_kept_class finds).
+6. **correct:** a code edit on a logic request voids the tests, rehearsal and code_review evidence and needs a code_review at the new class.commit. Refuse value, file, records and field edits on a logic request (a field edit is a code correction). A removal page takes wording and allows edits only, as a delete page.
+7. **record_run_outcome:** take base_page remove_temp_code. A logic data operation's outcome stays shape-free, with class_kept and id_file kept as sent; a removal page's keeps remove {removed, test_count, id_file}. A later removal page is refused once an outcome shows nothing left.
+8. **preview:** nothing new beyond the request (removal_of, temp_code, predicted, code_review are in the request JSON); confirm the removal page's outcome returns on its own link.
 9. **claude_reader:** no new columns expected; run apply_reader_access only if 261 adds one.
 
 Numbering first: `claims.cmd number-migration` before writing, then a test 12 under supabase/tests/sb3_pages-h6v/.
@@ -3235,4 +3236,50 @@ Numbering first: `claims.cmd number-migration` before writing, then a test 12 un
 - the prediction is one block after "This run will:", not beside each step.
 
 **Deployed (s40):** mcp v240 and switchboard-runner v30, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+
+### 17.17 s40b: the removal page to data runs' shape, the Id file, the prediction beside its step, the field edit (2026-11-29)
+
+**1. remove_temp_code** replaces remove_temp_class, and removal_of replaces class_of.
+- One production org, role target.
+- operation {kind remove_class, object, object_label, class {name, test_class, files, commit}}. remove_class is refused on any other page, and logic is refused on this one.
+- removal_of {request_id (lower-case uuid), run_tag}. temp_code {removal_test} only, never the class or its test_class.
+- Steps, one of three lists (REMOVE_CLASS_STEPS and REMOVE_FILE_ONLY_STEPS):
+  - the whole removal: find_kept_class, validate_removal, type_count, remove_class, delete_id_file, confirm_gone, save_results;
+  - the same without delete_id_file, for a search-input run, which has no Id file;
+  - only the Id file left: find_kept_class, type_count, delete_id_file, confirm_gone, save_results, with no temp_code.
+- The page's step words are its own (PAGE_STEPS): find_kept_class, validate_removal and remove_class in data runs' words; type_count counts what find_kept_class finds; confirm_gone names the class and the file separately.
+- What changes, Selected by, After you approve and the find_kept_class line all follow what is left.
+
+**2. delete_id_file.**
+- It comes directly after remove_class on a logic data operation, on ids input only: "Delete the Id file dataop-ids:<Class>:<run key> from production."
+- The run key is the run tag: the request's own on a data operation, removal_of.run_tag on the removal page.
+- The data operation's remove_class now reads "Remove the class and its test class, validated first with <removal test>, unless the setting keeps the class." The Id file is no longer in it.
+- **Outcomes.**
+  - A logic write's id_file: deleted or left on ids input, none on search. The runner refuses any other value, and write.id_file on any other run.
+  - A removal page's write.remove {removed, test_count, id_file}. The runner requires it when the run succeeded and refuses it elsewhere.
+- **The status line.**
+  - "the Id file dataop-ids:<Class>:<run key> was left in production; it still needs deleting, by its own run." It sits beside the kept-class line, which now reads "…; it still needs removing, by its own run (validated with <removal test>, then quick-deployed)."
+  - A PASS that left the file reads "finished: PASS, Id file left".
+
+**3. The prediction sits on its step:** inside check_predicted on a pre-check or correction, inside read_back on a data operation.
+
+**4. A field edit on a logic run is refused:** "Fix changed.edit_kind: a logic run has no field edit; changing the fields changes the class, so it is a code correction (edit_kind code), with a new code review." code_review.review_id was already a lower-case uuid; a test now pins it.
+
+**Pretend scenarios:**
+- pretend-remove-temp-code, the renamed whole removal;
+- pretend-remove-temp-code-file-only;
+- pretend-logic-id-file-left, a PASS that left its file.
+- pretend-logic-stopped now also left its file, so both status lines show.
+
+**Cold review (one round, a separate agent).** No crash, and no wrong refusal for a non-logic request. Fixed:
+- An ids-input logic run that succeeded must report write.id_file.
+- write.remove follows the page's steps: no delete_id_file means id_file none; delete_id_file means deleted or left; with only the file left, removed names only the file.
+- The Id file's run key is the logic run's tag on both pages. The simulation's removal_of.run_tag is now the data operation's run tag.
+- The class-only find_kept_class reads "The class and its test class are…".
+- The rerun list doesn't draw the prediction twice.
+- The removal page needs operation.object_label.
+
+Kept as departures: the third step list (no delete_id_file, for a search run), and the phase word "finished: PASS, Id file left".
+
+**Deployed (s40b):** mcp v241 and switchboard-runner v31, holding db:deploy for the two deploys only. Each answered its own 401.
 

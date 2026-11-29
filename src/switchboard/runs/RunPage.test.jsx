@@ -263,6 +263,9 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
       'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test']);
     expect(screen.getByTestId('run-temp-code')).toHaveTextContent('Temporary class GiftStageFixBatch: removed after the run.');
     expect(screen.getAllByTestId('run-predicted-record')).toHaveLength(2);
+    // s40b (O34): beside the rehearsal's check_predicted step, inside it.
+    expect(document.querySelector('[data-code="check_predicted"] [data-testid="run-predicted"]')).toBeInTheDocument();
+    expect(screen.getAllByTestId('run-predicted')).toHaveLength(1);
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on PRODUCTION and SANDBOX');
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-precheck-logic:\n${pageText()}`);
@@ -286,28 +289,46 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     expect(codes()).not.toContain('upload_ids');
     expect(screen.getByTestId('run-class-input')).toHaveTextContent('A record changed since the pre-check stops the run.');
   });
-  test('a stopped run that kept its class: the status line says it still needs removing', async () => {
+  test('a stopped run that kept its class and its Id file: both status lines', async () => {
     await settle('pretend-logic-stopped');
     expect(screen.getByTestId('run-class-kept')).toHaveTextContent(
-      'temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, as its own run, validated first with GiftTriggerHandlerTest, then quick-deployed.');
+      'temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, by its own run (validated with GiftTriggerHandlerTest, then quick-deployed).');
+    expect(screen.getByTestId('run-id-file-left')).toHaveTextContent(
+      'the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
     expect(screen.getByTestId('run-outcome-job')).toHaveTextContent('Batch job: 2 of 7 batches done, 1 error.');
     expect(screen.getByTestId('run-outcome-input')).toHaveTextContent("The class was given the pre-check's Ids.");
     expect(document.querySelector('[data-action]')).toBeNull();
     // eslint-disable-next-line no-console
     console.log(`STATUS LINE pretend-logic-stopped:\n${screen.getByTestId('run-status').textContent}`);
   });
-  test('the removal page: one production org, its two steps, no record changes', async () => {
-    await open('pretend-remove-temp-class', { desktop: ['running'] });
-    expect(codes()).toEqual(['validate_removal', 'quick_deploy_removal']);
+  test('s40b: a logic run that passed but left its Id file never reads clean', async () => {
+    await settle('pretend-logic-id-file-left');
+    expect(screen.getByTestId('run-id-file-left')).toHaveTextContent('was left in production; it still needs deleting, by its own run.');
+    expect(screen.queryByTestId('run-class-kept')).toBeNull();
+    expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Data operation: finished: PASS, Id file left');
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: left');
+    // eslint-disable-next-line no-console
+    console.log(`STATUS LINE pretend-logic-id-file-left:\n${screen.getByTestId('run-status').textContent}`);
+  });
+  test('the removal page: one production org, its seven steps, no record changes', async () => {
+    await open('pretend-remove-temp-code', { desktop: ['running'] });
+    expect(codes()).toEqual(['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'delete_id_file', 'confirm_gone', 'save_results']);
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This removes temporary code from example-prod. No record changes.');
     expect(screen.queryByTestId('run-valid-until')).toBeNull();
     expect(screen.queryByTestId('run-banner-sandbox')).toBeNull();
-    expect(screen.getByTestId('run-approve')).toHaveTextContent('Remove the temporary class from PRODUCTION');
+    expect(screen.getByTestId('run-approve')).toHaveTextContent('Remove the temporary code from PRODUCTION');
     // eslint-disable-next-line no-console
-    console.log(`PAGE TEXT pretend-remove-temp-class:\n${pageText()}`);
+    console.log(`PAGE TEXT pretend-remove-temp-code:\n${pageText()}`);
+  });
+  test('the removal page with only the Id file left', async () => {
+    await open('pretend-remove-temp-code-file-only', { desktop: ['running'] });
+    expect(codes()).toEqual(['find_kept_class', 'type_count', 'delete_id_file', 'confirm_gone', 'save_results']);
+    expect(document.body.textContent).not.toMatch(/GiftTriggerHandlerTest/);
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-remove-temp-code-file-only:\n${pageText()}`);
   });
   test('a removal page naming a sandbox is not drawn', async () => {
-    const source = simSource('pretend-remove-temp-class');
+    const source = simSource('pretend-remove-temp-code');
     const page = await source.load();
     render(<RunPage source={{ ...source, load: async () => ({ ...page, request: { ...page.request, orgs: [{ alias: 'x', org_type: 'sandbox', role: 'target' }] } }) }} />);
     expect(await screen.findByTestId('run-error')).toHaveTextContent('This removal page names an org that is not its one production org, so it is not shown. Nothing was approved.');
@@ -325,7 +346,7 @@ describe('the red bar and the Approve button always appear together', () => {
     // s38: finished pretend pre-checks, like the keep-test ones.
     'pretend-precheck-delete', 'pretend-precheck-undelete',
     // s40: a finished logic run that kept its class.
-    'pretend-logic-stopped'].includes(n));
+    'pretend-logic-stopped', 'pretend-logic-id-file-left'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();

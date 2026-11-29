@@ -9,7 +9,7 @@ import {
   rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, undoClosedReason,
   checkOutcomeView, outcomeView, undoHasDeadline, undoLine, undoScopeLine, validUntil, whatChanges,
   DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
-  REMOVE_CLASS_PAGE, classInputLine, classKeptLine, predictedView, removePageOrgProblem, tempCodeLine,
+  REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -138,6 +138,8 @@ function StatusLine({ r, run, closed, outcome }) {
   const kept = keptTestLine(r, run);
   // s40 (O36): a stopped or failed logic run that kept its temporary class.
   const classKept = run ? classKeptLine(r, outcome) : null;
+  // s40b: a file left behind never reads clean; both lines show when both apply.
+  const fileLeft = run ? idFileLeftLine(r, outcome) : null;
   const reads = readsView(r, run);
   // A used link (A7): the phase being run reads running or how it ended (runEnd), from the stored run, not "waiting".
   // s21b: a failed run reads failed, never finished.
@@ -152,7 +154,8 @@ function StatusLine({ r, run, closed, outcome }) {
         if (closed && p.name === 'Undo') {
           return <p key={p.name} data-testid="run-undo-not-offered" className="m-0 font-medium">Undo: not offered, the deadline has passed.</p>;
         }
-        const shown = live && p.state === 'waiting' ? live : null;
+        // s40b: a PASS that left the Id file behind never reads clean.
+        const shown = live && p.state === 'waiting' ? (fileLeft && live.word === 'finished: PASS' ? { ...live, word: 'finished: PASS, Id file left' } : live) : null;
         return (
           <p key={p.name} data-testid="run-phase" data-state={p.state} data-live={shown ? shown.word : undefined} className="m-0">
             {p.name}: <span className="font-medium">{shown ? shown.word : phaseWord(p.state)}</span>{p.rerun ? ' (run again)' : ''}
@@ -164,6 +167,7 @@ function StatusLine({ r, run, closed, outcome }) {
       {/* s34 (O18): what the pre-check's runs kept, right after how the run ended. */}
       {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
       {classKept && <p data-testid="run-class-kept" className="m-0 font-bold">{classKept}</p>}
+      {fileLeft && <p data-testid="run-id-file-left" className="m-0 font-bold">{fileLeft}</p>}
       {/* s38 (O25): what a delete's or an undelete's pre-check read, in plain words. */}
       {reads && (
         <div data-testid="run-reads" className="mt-1">
@@ -243,6 +247,15 @@ function Outcome({ r, outcome, used }) {
           Batch job: {view.job.batches_done.toLocaleString('en-US')} of {view.job.batches.toLocaleString('en-US')} {view.job.batches === 1 ? 'batch' : 'batches'} done, {view.job.errors.toLocaleString('en-US')} {view.job.errors === 1 ? 'error' : 'errors'}.
         </p>
       )}
+      {/* s40b: what a removal removed, and the Id file, each on its own line. */}
+      {view.remove && (
+        <ul data-testid="run-outcome-remove" className="list-disc pl-6 m-0 mb-2 break-words">
+          <li>Removed: {view.remove.removed.length ? view.remove.removed.join(', ') : 'nothing'}</li>
+          <li>Tests run in the validation: {view.remove.test_count.toLocaleString('en-US')}</li>
+          <li>Id file: {view.remove.id_file}</li>
+        </ul>
+      )}
+      {!view.remove && view.id_file && <p data-testid="run-outcome-id-file" className="m-0 mb-2">Id file: {view.id_file}</p>}
       {view.input && (
         <p data-testid="run-outcome-input" className="m-0 mb-2">
           {view.input === 'ids' ? "The class was given the pre-check's Ids." : 'The class found its own records.'}
@@ -345,7 +358,9 @@ function StillValid({ r }) {
 }
 
 /** Part 12: "This run will:", grouped, a pill on every step. */
-function RunWill({ r, title = 'This run will:', testId = 'run-will' }) {
+function RunWill({ r, title = 'This run will:', testId = 'run-will', showPredicted = true }) {
+  // The rerun's list repeats the pre-check, so it doesn't draw the prediction a second time.
+  const predicted = showPredicted ? predictedView(r) : null;
   return (
     <section data-testid={testId} className="mb-4 text-sm text-dark min-w-0">
       <h2 className="text-lg font-bold mb-2">{title}</h2>
@@ -356,6 +371,8 @@ function RunWill({ r, title = 'This run will:', testId = 'run-will' }) {
             {steps.map((s, i) => (
               <li key={`${s.code}-${i}`} data-testid="run-step" data-code={s.code} className="break-words">
                 <OrgPill org={s.org} /> {s.text}
+                {/* s40b (O34): the prediction beside the step that compares with it. */}
+                {predicted?.at === s.code && <Predicted p={predicted} />}
               </li>
             ))}
           </ol>
@@ -367,12 +384,10 @@ function RunWill({ r, title = 'This run will:', testId = 'run-will' }) {
 }
 
 /** s40 (O34): a logic run's prediction, at the rehearsal and at the read-back. */
-function Predicted({ r }) {
-  const p = predictedView(r);
-  if (!p) return null;
+function Predicted({ p }) {
   return (
-    <section data-testid="run-predicted" className={PANEL}>
-      <h2 className="text-lg font-bold mb-2">Predicted</h2>
+    <section data-testid="run-predicted" className="mt-2 mb-1 p-3 rounded border border-border bg-white">
+      <h4 className="font-bold m-0 mb-2">Predicted</h4>
       {p.records.map((rec, i) => (
         // eslint-disable-next-line react/no-array-index-key -- labels can repeat; the order is fixed
         <div key={i} data-testid="run-predicted-record" className="mb-2 overflow-x-auto">
@@ -611,7 +626,6 @@ export default function RunPage({ source }) {
       )}
       {/* A closed undo will run nothing, so "This run will:" is left out (A7). */}
       {!closed && <RunWill r={r} />}
-      <Predicted r={r} />
       <StillValid r={r} />
 
       {!notReady && !closed && !quiet && (
@@ -727,7 +741,7 @@ export default function RunPage({ source }) {
             <button data-testid="run-dont" className={SECOND_BUTTON} disabled={busy} onClick={dontRun}>Don't run</button>
           </div>
           {/* The rerun is itself the approval: its steps in full, beneath it. */}
-          {mode === 'rerun' && <div className="mt-4"><RunWill r={rerunRequest(r)} title={`"${RERUN_LABEL}" will:`} testId="run-rerun-will" /></div>}
+          {mode === 'rerun' && <div className="mt-4"><RunWill r={rerunRequest(r)} title={`"${RERUN_LABEL}" will:`} testId="run-rerun-will" showPredicted={false} /></div>}
         </>
       )}
     </RunShell>
