@@ -330,7 +330,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /no count_listed or count_filter on it or its correction \(check_in_bin is its count/);
   assert.match(q.cfg.description, /never an empty list/);
   // s40 (O31 to O40): the logic run and the removal page, in the agreed names.
-  assert.match(q.cfg.description, /page \(precheck, dataop, undo, check, delete_test_data or remove_temp_class\)/);
+  assert.match(q.cfg.description, /page \(precheck, dataop, undo, check, delete_test_data or remove_temp_code\)/);
   assert.match(q.cfg.description, /fields: \[the fields the class writes\], class: \{name, test_class, files: \[repo paths\], commit, input\}/);
   assert.match(q.cfg.description, /It selects by a filter only \(ids or file is refused\)/);
   assert.match(q.cfg.description, /class\.input is ids up to 50,000 records, else search/);
@@ -340,9 +340,16 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /confirm_reviewed_code, type_count, then count_search \(search\) or upload_ids \(ids\), write/);
   assert.match(q.cfg.description, /\{check: tests, org: sandbox, count\}/);
   assert.match(q.cfg.description, /class_kept \{name, why\} beside write/);
-  assert.match(q.cfg.description, /remove_temp_class: one production org \(role target\)/);
-  for (const code of ["validate_class", "deploy_class", "upload_ids", "remove_class", "validate_removal", "quick_deploy_removal", "rehearse_remove", "check_predicted"]) {
-    assert.ok(rc.includes(`  ${code}: {`), code);
+  // s40b: data runs' removal shape, delete_id_file, id_file, and the field edit.
+  assert.match(q.cfg.description, /remove_temp_code: one production org \(role target\); operation \{kind: remove_class, object, object_label, class: \{name, test_class, files, commit\}\}; removal_of \{request_id, run_tag\}/);
+  assert.match(q.cfg.description, /with only the Id file left find_kept_class, type_count, delete_id_file, confirm_gone, save_results and no temp_code/);
+  assert.match(q.cfg.description, /then delete_id_file \(ids input only: the Id file is a ContentVersion/);
+  assert.match(q.cfg.description, /id_file: deleted, left or none/);
+  assert.match(q.cfg.description, /write\.remove \{removed: \[names\], test_count, id_file\}/);
+  assert.match(q.cfg.description, /a value, file, records or field edit is refused \(changing the fields changes the class: a code correction\)/);
+  assert.doesNotMatch(q.cfg.description, /remove_temp_class|class_of|quick_deploy_removal/);
+  for (const code of ["validate_class", "deploy_class", "upload_ids", "remove_class", "delete_id_file", "find_kept_class", "validate_removal", "rehearse_remove", "check_predicted"]) {
+    assert.ok(rc.includes(`  ${code}: {`) || rc.includes(`    ${code}: {`), code);
   }
   // The reference column's shape is runContract's, which is data runs' chain.mjs LINK.
   assert.ok(rc.includes("export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;"));

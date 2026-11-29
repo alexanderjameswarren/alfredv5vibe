@@ -2913,7 +2913,13 @@ test("s38 O25: reads in any other place or shape is refused before anything is s
 const LOGIC_OP = { kind: "logic", object: "Gift__c", fields: ["Stage__c"], class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", input: "ids" } };
 const LOGIC_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: LOGIC_OP } };
 const LOGIC_REQ = { ...WRITE_REQ, request: { ...WRITE_REQ.request, operation: LOGIC_OP } };
-const REMOVE_REQ = { ...REQ_ROW, page: "remove_temp_class", base_page: "remove_temp_class", request: { headline: "REMOVE", operation: LOGIC_OP } };
+const REMOVE_REQ = { ...REQ_ROW, page: "remove_temp_code", base_page: "remove_temp_code",
+  request: { headline: "REMOVE", operation: { kind: "remove_class", object: "Gift__c", class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest" } },
+    steps: ["find_kept_class", "validate_removal", "type_count", "remove_class", "delete_id_file", "confirm_gone", "save_results"].map((code) => ({ code })) } };
+const REMOVE_FILE_REQ = { ...REMOVE_REQ, request: { ...REMOVE_REQ.request,
+  steps: ["find_kept_class", "type_count", "delete_id_file", "confirm_gone", "save_results"].map((code) => ({ code })) } };
+const REMOVE_NOFILE_REQ = { ...REMOVE_REQ, request: { ...REMOVE_REQ.request,
+  steps: ["find_kept_class", "validate_removal", "type_count", "remove_class", "confirm_gone", "save_results"].map((code) => ({ code })) } };
 const TESTS = { check: "tests", org: "sandbox", count: 14, commit: "4f9c2ab" };
 const KEPT_CLASS = { name: "GiftStageFixBatch", why: "the batch job stopped at batch 3 of 7 on a row error" };
 const LOGIC_WRITE = { changed: 400, job: { batches_done: 2, batches: 7, errors: 1 }, input: "ids" };
@@ -2948,8 +2954,8 @@ test("s40 O39: the tests check in any other place or shape is refused before any
 
 test("s40 O36: a logic write keeps write.job and write.input, and a stop's class_kept goes on the outcome beside them", async () => {
   const ok = srFakes({ request: LOGIC_REQ });
-  assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids" } }), ok.deps)).status, 200);
-  assert.deepEqual(ok.calls.outcomes, [["run-s", { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids" }]]);
+  assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids", id_file: "deleted" } }), ok.deps)).status, 200);
+  assert.deepEqual(ok.calls.outcomes, [["run-s", { changed: 1240, job: { batches_done: 7, batches: 7, errors: 0 }, input: "ids", id_file: "deleted" }]]);
   const f = srFakes({ request: LOGIC_REQ });
   const fb = await (await handle(srResult({ ok: false, pass: undefined, checks: undefined, write: LOGIC_WRITE, class_kept: KEPT_CLASS }), f.deps)).json();
   assert.equal(fb.line, `run ${LINK_ID} failed`);
@@ -2971,7 +2977,9 @@ test("s40 O36: job, input and class_kept in any other place or shape are refused
     [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { batches_done: 8, batches: 7, errors: 0 } } }, /write\.job must be exactly/],
     [LOGIC_REQ, { ...failed, class_kept: { ...KEPT_CLASS, name: "OtherBatch" } }, /class_kept\.name must be the request's class/],
     [LOGIC_REQ, { ...failed, class_kept: { name: "GiftStageFixBatch" } }, /class_kept must be \{name, why\}/],
-    [LOGIC_REQ, { checks: undefined, write: LOGIC_WRITE, class_kept: KEPT_CLASS }, /class_kept comes only on a stop or failure/],
+    [LOGIC_REQ, { checks: undefined, write: { ...LOGIC_WRITE, id_file: "deleted" }, class_kept: KEPT_CLASS }, /class_kept comes only on a stop or failure/],
+    // s40b cold review: an ids run that succeeded says what became of its Id file.
+    [LOGIC_REQ, { checks: undefined, write: LOGIC_WRITE }, /a logic run on ids input that succeeded must report write\.id_file/],
   ]) {
     const { deps, calls } = srFakes({ request });
     const res = await handle(srResult(over), deps);
@@ -2984,15 +2992,68 @@ test("s40 O36: job, input and class_kept in any other place or shape are refused
   assert.match((await (await handle(checkResult({ class_kept: KEPT_CLASS }), c.deps)).json()).error, /reports check, not class_kept/);
 });
 
-test("s40: the removal page runs as a write, and one that succeeded must report what it removed", async () => {
+const REMOVED = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], test_count: 14, id_file: "deleted" };
+
+test("s40b: the removal page (remove_temp_code) runs as a write; one that succeeded must report write.remove, which the runner keeps", async () => {
   const { sfRunKind } = await import("./core.ts");
-  assert.equal(sfRunKind("a1", { action_id: "a1", rerun_action_id: null }, { base_page: "remove_temp_class" }), "write");
+  assert.equal(sfRunKind("a1", { action_id: "a1", rerun_action_id: null }, { base_page: "remove_temp_code" }), "write");
+  assert.equal(sfRunKind("a1", { action_id: "a1", rerun_action_id: null }, { base_page: "remove_temp_class" }), "other");
   const { deps, calls } = srFakes({ request: REMOVE_REQ });
-  const body = await (await handle(srResult({ checks: undefined, write: { changed: 0 } }), deps)).json();
+  const body = await (await handle(srResult({ checks: undefined, write: { remove: REMOVED } }), deps)).json();
   assert.equal(body.run_kind, "write");
-  assert.deepEqual(calls.outcomes, [["run-s", { changed: 0 }]]);
-  const n = srFakes({ request: REMOVE_REQ });
-  const res = await handle(srResult({ checks: undefined }), n.deps);
-  assert.equal(res.status, 400);
-  assert.match((await res.json()).error, /a removal page's run that succeeded must report write/);
+  assert.deepEqual(calls.outcomes, [["run-s", { remove: REMOVED }]]);
+  // The Id file left: still kept as sent, for the page to say so.
+  const l = srFakes({ request: REMOVE_REQ });
+  await handle(srResult({ checks: undefined, write: { remove: { ...REMOVED, id_file: "left" } } }), l.deps);
+  assert.deepEqual(l.calls.outcomes, [["run-s", { remove: { ...REMOVED, id_file: "left" } }]]);
+  for (const [over, why] of [
+    [{ checks: undefined }, /a removal page's run that succeeded must report write\.remove/],
+    [{ checks: undefined, write: { changed: 0 } }, /must report write\.remove/],
+    [{ checks: undefined, write: { remove: { ...REMOVED, id_file: "gone" } } }, /remove must be exactly \{removed, test_count, id_file\}/],
+    [{ checks: undefined, write: { remove: { ...REMOVED, test_count: -1 } } }, /remove must be exactly/],
+    [{ checks: undefined, write: { remove: REMOVED, id_file: "deleted" } }, /write\.id_file is reported only by a logic run's data operation/],
+  ]) {
+    const n = srFakes({ request: REMOVE_REQ });
+    const res = await handle(srResult(over), n.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+  // Cold review: the Id file's state and what was removed follow the page's steps.
+  for (const [request, remove, why] of [
+    [REMOVE_REQ, { ...REMOVED, id_file: "none" }, /write\.remove\.id_file must be deleted or left/],
+    [REMOVE_NOFILE_REQ, REMOVED, /write\.remove\.id_file must be none/],
+    [REMOVE_FILE_REQ, { ...REMOVED, id_file: "deleted" }, /write\.remove\.removed may name only the Id file/],
+  ]) {
+    const n = srFakes({ request });
+    const res = await handle(srResult({ checks: undefined, write: { remove } }), n.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+  const fo = srFakes({ request: REMOVE_FILE_REQ });
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:GiftStageFixBatch:x"], test_count: 0, id_file: "deleted" } } }), fo.deps)).status, 200);
+  const nf = srFakes({ request: REMOVE_NOFILE_REQ });
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { ...REMOVED, id_file: "none" } } }), nf.deps)).status, 200);
+  // write.remove on any other run is refused.
+  const w = srFakes({ request: LOGIC_REQ });
+  assert.match((await (await handle(srResult({ ok: false, pass: undefined, checks: undefined, write: { remove: REMOVED } }), w.deps)).json()).error,
+    /write\.remove is reported only by a removal page's run/);
+});
+
+test("s40b: a logic write's id_file is kept: deleted or left on ids input, none on search; refused elsewhere", async () => {
+  const ok = srFakes({ request: LOGIC_REQ });
+  await handle(srResult({ checks: undefined, write: { ...LOGIC_WRITE, id_file: "left" } }), ok.deps);
+  assert.deepEqual(ok.calls.outcomes, [["run-s", { ...LOGIC_WRITE, id_file: "left" }]]);
+  const search = { ...LOGIC_REQ, request: { ...LOGIC_REQ.request, operation: { ...LOGIC_OP, class: { ...LOGIC_OP.class, input: "search" } } } };
+  for (const [request, write, why] of [
+    [LOGIC_REQ, { ...LOGIC_WRITE, id_file: "none" }, /write\.id_file must be deleted or left on ids input/],
+    [search, { changed: 1, input: "search", id_file: "deleted" }, /write\.id_file must be none on search input/],
+    [WRITE_REQ, { changed: 1, id_file: "left" }, /write\.id_file is reported only by a logic run's data operation/],
+  ]) {
+    const n = srFakes({ request });
+    const res = await handle(srResult({ checks: undefined, write }), n.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+  const s = srFakes({ request: search });
+  assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1, input: "search", id_file: "none" } }), s.deps)).status, 200);
 });

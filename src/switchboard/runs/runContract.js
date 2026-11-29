@@ -5,26 +5,39 @@
 // The extension lets the mcp Edge Function (Deno) and node load this file too: one copy of the rules (sb3 B3).
 import { noteOnChange } from './codeDiff.js';
 
-export const PAGES = ['precheck', 'dataop', 'undo', 'correction', 'check', 'delete_test_data', 'remove_temp_class'];
+export const PAGES = ['precheck', 'dataop', 'undo', 'correction', 'check', 'delete_test_data', 'remove_temp_code'];
 /** s34 (O24, spec 17.2): the page that deletes the TEST records a pre-check kept, on one sandbox only. */
 export const DELETE_TEST_PAGE = 'delete_test_data';
 export const DELETE_TEST_STEPS = ['find_kept_test', 'type_count', 'delete_kept_test', 'confirm_gone'];
 /**
  * s40 (data runs' slice 4): the page that removes a temporary class a logic run kept, on one production org. Its name,
- * its steps and class_of are the only places the name lives, so data runs can rename them here.
+ * its steps and removal_of are the only places the name lives. s40b: data runs' shape, remove_temp_code, operation kind
+ * remove_class, removal_of {request_id, run_tag}. The whole removal, or only the Id file when that is all that is left.
  */
-export const REMOVE_CLASS_PAGE = 'remove_temp_class';
-export const REMOVE_CLASS_STEPS = ['validate_removal', 'quick_deploy_removal'];
-export const OPERATIONS = ['update', 'insert', 'upsert', 'delete', 'undelete', 'multi', 'logic'];
+export const REMOVE_CLASS_PAGE = 'remove_temp_code';
+export const REMOVE_CLASS_STEPS = ['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'delete_id_file', 'confirm_gone', 'save_results'];
+/** s40b: the class and its test class are gone already; only the Id file is left. */
+export const REMOVE_FILE_ONLY_STEPS = ['find_kept_class', 'type_count', 'delete_id_file', 'confirm_gone', 'save_results'];
+/** s40b: a search-input run has no Id file, so its kept class is removed without delete_id_file. */
+const REMOVE_CLASS_ONLY_STEPS = REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file');
+export const OPERATIONS = ['update', 'insert', 'upsert', 'delete', 'undelete', 'multi', 'logic', 'remove_class'];
+export const isRemovalPage = (r) => r?.page === REMOVE_CLASS_PAGE;
+/** s40b: the removal page removes the class (and maybe the file) or only the file, by its steps. */
+const removesClass = (r) => (Array.isArray(r?.steps) ? r.steps : []).some((s) => s?.code === 'remove_class');
+const removesFile = (r) => (Array.isArray(r?.steps) ? r.steps : []).some((s) => s?.code === 'delete_id_file');
 /** s40 (O33): a logic run's pre-check and data operation steps, in order; count_search and upload_ids by input (O38). */
 export const LOGIC_PRECHECK_STEPS = ['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code', 'run_sandbox_tests',
   'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test'];
 const LOGIC_ONLY_STEPS = ['confirm_sandbox_code', 'run_sandbox_tests', 'check_predicted', 'check_search_count', 'rehearse_remove',
-  'validate_class', 'deploy_class', 'confirm_reviewed_code', 'count_search', 'upload_ids', 'remove_class'];
+  'validate_class', 'deploy_class', 'confirm_reviewed_code', 'count_search', 'upload_ids', 'remove_class', 'delete_id_file'];
+// s40b: the Id file is a ContentVersion, which the destructive deploy can't remove, so delete_id_file is its own step.
 export function logicDataopSteps(input) {
   return ['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code', 'type_count',
-    ...(input === 'search' ? ['count_search'] : []), ...(input === 'ids' ? ['upload_ids'] : []), 'write', 'read_back', 'remove_class', 'save_results'];
+    ...(input === 'search' ? ['count_search'] : []), ...(input === 'ids' ? ['upload_ids'] : []), 'write', 'read_back', 'remove_class',
+    ...(input === 'ids' ? ['delete_id_file'] : []), 'save_results'];
 }
+/** s40b: "dataop-ids:<Class>:<run key>", the run key the logic run's tag (the removal page's removal_of.run_tag). */
+export const idFileName = (r) => `dataop-ids:${r?.operation?.class?.name ?? '?'}:${(r?.page === REMOVE_CLASS_PAGE ?r?.removal_of?.run_tag : r?.run_tag) ?? '?'}`;
 /** s40 (O38): the most records a logic run hands its class as Ids; above it the class finds its own. */
 export const LOGIC_IDS_MAX = 50_000;
 export const isLogic = (r) => r?.operation?.kind === 'logic';
@@ -45,7 +58,7 @@ export const GROUPS = {
   undo: ['Before the write', 'Write', 'After the write'],
   check: ['What happened'],
   delete_test_data: ['Sandbox clean-up'],
-  remove_temp_class: ['Production removal'],
+  [REMOVE_CLASS_PAGE]: ['Production removal'],
 };
 export const STOPS_AT_FIRST_FAILURE = 'The run stops at the first step that fails.';
 
@@ -91,7 +104,7 @@ const LOGIC_REHEARSAL = LOGIC_PRECHECK_STEPS.slice(-6);
  * logic run can't have are refused (logicEditProblem).
  */
 const LOGIC_EDIT_RERUNS = { code: ['tests', 'rehearsal', 'code_review'] };
-const LOGIC_EDIT_REFUSED = ['value', 'file', 'records'];
+const LOGIC_EDIT_REFUSED = ['value', 'file', 'records', 'field'];
 /** The step codes a correction of `kind` runs again on this request. */
 const correctionCodes = (r, kind) => {
   const reruns = (isLogic(r) && LOGIC_EDIT_RERUNS[kind]) || EDIT_RERUNS[kind];
@@ -272,7 +285,9 @@ export const STEPS = {
   read_back: { group: 'After the write', org: 'production', text: (s, r) => (isLogic(r)
     ? 'Read each record back and confirm the counts predicted below, and that nothing else changed.'
     : 'Read each record back and confirm the goal, and that nothing else changed.') },
-  remove_class: { group: 'After the write', org: 'production', text: (s, r) => `Remove the class, its test class and the Id file, validated first with ${removalTest(r)}, unless the setting keeps the class.` },
+  // s40b: the Id file is deleted by its own step, since the destructive deploy can't remove a ContentVersion.
+  remove_class: { group: 'After the write', org: 'production', text: (s, r) => `Remove the class and its test class, validated first with ${removalTest(r)}, unless the setting keeps the class.` },
+  delete_id_file: { group: 'After the write', org: 'production', text: (s, r) => `Delete the Id file ${idFileName(r)} from production.` },
   save_results: { group: 'After the write', org: 'production', text: () => "Save the run's results to your PC and to Alfred." },
   // Check what happened page, read only.
   job_state: { group: 'What happened', org: 'production', text: () => "Read Salesforce's job state." },
@@ -282,15 +297,27 @@ export const STEPS = {
   find_kept_test: { group: 'Sandbox clean-up', org: 'sandbox', text: (s, r) => `Confirm ${targetOrg(r)?.alias ?? '?'} is a sandbox, then find the TEST records the pre-check kept, by the Ids saved on your PC. Any already gone are counted and listed.` },
   delete_kept_test: { group: 'Sandbox clean-up', org: 'sandbox', text: () => "Delete those TEST records, and only those. A record that isn't a TEST record stops the run with nothing deleted." },
   confirm_gone: { group: 'Sandbox clean-up', org: 'sandbox', text: () => 'Confirm none of them is left.' },
-  // s40: the remove_temp_class page, production only.
-  validate_removal: { group: 'Production removal', org: 'production', text: (s, r) => `Validate removing the class, its test class and the Id file, check-only, with ${removalTest(r)}.` },
-  quick_deploy_removal: { group: 'Production removal', org: 'production', text: () => 'Quick-deploy exactly the validated removal.' },
 };
 
 /** s34: a step code whose group, org and text differ on one page (the delete page's type_count is the sandbox's). */
 const PAGE_STEPS = {
   delete_test_data: {
     type_count: { group: 'Sandbox clean-up', org: 'sandbox', text: () => 'You type the number of TEST records the terminal finds; anything else stops with nothing deleted.' },
+  },
+  // s40b: the removal page (data runs' words), production only; it removes only what find_kept_class finds left.
+  [REMOVE_CLASS_PAGE]: {
+    find_kept_class: { group: 'Production removal', org: 'production', text: (s, r) => (removesClass(r)
+      ? (removesFile(r) ? 'The class, its test class and the Id file are still in production, at the reviewed commit.'
+        : 'The class and its test class are still in production, at the reviewed commit.')
+      : `Only the Id file ${idFileName(r)} is still in production; the class and its test class are gone.`) },
+    validate_removal: { group: 'Production removal', org: 'production', text: (s, r) => `Validate removing them, check-only, with ${removalTest(r)}.` },
+    type_count: { group: 'Production removal', org: 'production', text: () => 'You type the number of components the terminal finds to remove; anything else stops with nothing removed.' },
+    remove_class: { group: 'Production removal', org: 'production', text: () => 'Quick-deploy exactly what was validated.' },
+    delete_id_file: { group: 'Production removal', org: 'production', text: (s, r) => `Delete the Id file ${idFileName(r)} from production.` },
+    confirm_gone: { group: 'Production removal', org: 'production', text: (s, r) => (removesClass(r)
+      ? `Confirm the class and its test class are gone${removesFile(r) ? ', and, on its own, that the Id file is gone' : ''}.`
+      : 'Confirm the Id file is gone.') },
+    save_results: { group: 'Production removal', org: 'production', text: () => "Save the run's results to your PC and to Alfred." },
   },
 };
 /** A step code's definition on a page: the page's own where it has one, else the shared one. */
@@ -347,7 +374,7 @@ export function whatChanges(r) {
   if (r?.page === DELETE_TEST_PAGE) {
     return `Deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')} of ${obj} that pre-check run ${r.test_data_of?.run_tag ?? '?'} kept in ${targetOrg(r)?.alias ?? '?'}.`;
   }
-  if (r?.page === REMOVE_CLASS_PAGE) return `${removalWords(r)} from ${targetOrg(r)?.alias ?? '?'}, which logic run ${r.class_of?.run_tag ?? '?'} kept. No record changes.`;
+  if (r?.page === REMOVE_CLASS_PAGE) return `${removalWords(r)} from ${targetOrg(r)?.alias ?? '?'}, which logic run ${r.removal_of?.run_tag ?? '?'} left. No record changes.`;
   switch (o.kind) {
     case 'update': return `Sets ${o.field ?? '?'} to ${JSON.stringify(o.value ?? null)} on ${recs(c.expected)} of ${obj}.`;
     case 'insert': return `Creates ${recs(c.expected)} of ${obj} from ${o.file ?? '?'}.`;
@@ -364,9 +391,10 @@ export function whatChanges(r) {
   }
 }
 
-/** s40: "Removes the temporary class X, its test class Y and the Id file" (the removal page's class, from class_of). */
+/** s40b: what the removal page removes: the class and its test class, with or without the Id file, or only the file. */
 function removalWords(r) {
-  return `Removes the temporary class ${r?.class_of?.name ?? className(r)}, its test class ${classOf(r).test_class ?? '?'} and the Id file`;
+  if (!removesClass(r)) return `Deletes the Id file ${idFileName(r)}`;
+  return `Removes the temporary class ${className(r)} and its test class ${classOf(r).test_class ?? '?'}${removesFile(r) ? `, and deletes the Id file ${idFileName(r)},` : ''}`;
 }
 
 /** The target and rehearsal orgs. */
@@ -413,7 +441,7 @@ export function bannerLines(r) {
   if (r?.page === DELETE_TEST_PAGE) {
     return { production: null, sandbox: `This deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')}. Nothing else changes.` };
   }
-  if (r?.page === REMOVE_CLASS_PAGE) return { production: 'This removes a temporary class. No record changes.', sandbox: null };
+  if (r?.page === REMOVE_CLASS_PAGE) return { production: 'This removes temporary code. No record changes.', sandbox: null };
   return {
     production: touches(r, 'production')
       ? (writes && t?.org_type === 'production' ? `This changes ${r.page === 'undo' ? 'up to ' : ''}${recs(total).replace('record', 'live record')}.` : 'Read only, nothing changes.')
@@ -431,7 +459,7 @@ export function approveLabel(r) {
   if (r?.page === 'undo') return 'Approve this UNDO on PRODUCTION';
   if (r?.page === 'check') return 'Check what happened on PRODUCTION';
   if (r?.page === DELETE_TEST_PAGE) return 'Delete the TEST records in SANDBOX';
-  if (r?.page === REMOVE_CLASS_PAGE) return 'Remove the temporary class from PRODUCTION';
+  if (r?.page === REMOVE_CLASS_PAGE) return 'Remove the temporary code from PRODUCTION';
   const p = touches(r, 'production');
   const s = touches(r, 'sandbox');
   if (p && s) return 'Approve this run on PRODUCTION and SANDBOX';
@@ -448,7 +476,7 @@ export function undoLine(r) {
   if (r?.page === 'undo') return 'Undo: none. An undo has no undo. A further change is a new request through diagnosis.';
   if (r?.page === 'check') return null;
   if (r?.page === DELETE_TEST_PAGE) return 'Undo: none. Deleted TEST records are not restored; the rehearsal made them.';
-  if (r?.page === REMOVE_CLASS_PAGE) return 'Undo: none. The class was temporary; putting it back is a new request with its own code review.';
+  if (r?.page === REMOVE_CLASS_PAGE) return 'Undo: none. The code was temporary; putting it back is a new request with its own code review.';
   // Across several objects the undo is always backup only, whatever the request says.
   if (r?.operation?.kind === 'multi') return MULTI_UNDO;
   const u = r?.undo;
@@ -497,8 +525,10 @@ export function afterApproveLines(r) {
     lines.push(`A terminal window on your desktop confirms ${targetOrg(r)?.alias ?? '?'} is a sandbox, finds the kept TEST records by the Ids saved on your PC, lists any already gone, then asks you to type the number it finds. Anything else stops it with nothing deleted.`);
     lines.push('Back to Alfred: the counts and pass or fail for each step. Nothing in production is touched.');
   } else if (r?.page === REMOVE_CLASS_PAGE) {
-    lines.push(`A terminal window on your desktop validates the removal in production, check-only, with ${removalTest(r)}, then quick-deploys exactly what was validated. If the validation fails, nothing is removed.`);
-    lines.push('Back to Alfred: pass or fail for each step, and what was removed.');
+    lines.push(removesClass(r)
+      ? `A terminal window on your desktop finds what is left in production, validates removing it, check-only, with ${removalTest(r)}, asks you to type the number of components it found, then quick-deploys exactly what was validated${removesFile(r) ? ' and deletes the Id file' : ''}. If the validation fails or the number is wrong, nothing is removed.`
+      : 'A terminal window on your desktop finds the Id file, asks you to type the number of components it found, then deletes the file. Anything else stops it with nothing deleted.');
+    lines.push('Back to Alfred: pass or fail for each step, what was removed, and whether the Id file was deleted.');
   }
   return lines;
 }
@@ -540,7 +570,10 @@ export function daysLeftLine(r) {
 export function selectedByText(r) {
   if (r?.page === 'undo' && r.undo_of?.stopped) return `The ${recs(r.undo_of.changed ?? r.counts?.undo_up_to)} the stopped run changed.`;
   if (r?.page === DELETE_TEST_PAGE) return `The TEST records pre-check run ${r.test_data_of?.run_tag ?? '?'} kept, by the Ids saved on your PC.`;
-  if (r?.page === REMOVE_CLASS_PAGE) return `The temporary class logic run ${r.class_of?.run_tag ?? '?'} kept: ${r.class_of?.name ?? '?'}, its test class and the Id file.`;
+  if (r?.page === REMOVE_CLASS_PAGE) {
+    const what = removesClass(r) ? `${className(r)} and its test class${removesFile(r) ? ', and the Id file' : ''}` : 'only its Id file';
+    return `What logic run ${r.removal_of?.run_tag ?? '?'} left in production: ${what}.`;
+  }
   // s37 (O29): a file selection in plain words, never as a records query.
   if (r?.selected_by?.kind === 'file') {
     const t = r.selected_by.text ?? '';
@@ -693,7 +726,7 @@ export const PHASE_HEADERS = {
   correction: 'Corrected request: checks to run again',
   check: 'Check what happened after an interrupted run',
   delete_test_data: 'Delete sandbox test data',
-  remove_temp_class: 'Remove a temporary class from production',
+  [REMOVE_CLASS_PAGE]: 'Remove temporary code from production',
 };
 
 /** s34 (O18): the request keeps its TEST records (only the value true; a pre-check or its correction). */
@@ -838,11 +871,13 @@ export function classInputLine(r) {
 export function predictedView(r) {
   if (!isLogic(r) || predictedProblem(r.predicted, r)) return null;
   const codes = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);
-  const shown = r.page === 'dataop' ? codes.includes('read_back') : ['precheck', 'correction'].includes(r.page) && codes.includes('check_predicted');
-  if (!shown) return null;
+  // s40b: shown beside its step: the rehearsal's check_predicted on a pre-check, the read-back on a data operation.
+  const at = r.page === 'dataop' ? 'read_back' : ['precheck', 'correction'].includes(r.page) ? 'check_predicted' : null;
+  if (!at || !codes.includes(at)) return null;
   const p = r.predicted;
   const cell = (v) => (v === null ? '(empty)' : String(v));
   return {
+    at,
     records: p.test_records.map((t) => ({
       label: t.label,
       fields: [...new Set([...Object.keys(t.before), ...Object.keys(t.after)])].map((name) => ({ name, before: cell(t.before[name] ?? null), after: cell(t.after[name] ?? null) })),
@@ -858,7 +893,23 @@ export function classKeptLine(r, outcome) {
   if (!isLogic(r) || r.page !== 'dataop') return null;
   const k = isPlain(outcome) ? outcome.class_kept : undefined;
   if (classKeptProblem(k) || k.name !== className(r)) return null;
-  return `temporary class ${k.name} kept: ${k.why.trim()}; it still needs removing, as its own run, validated first with ${removalTest(r)}, then quick-deployed.`;
+  return `temporary class ${k.name} kept: ${k.why.trim()}; it still needs removing, by its own run (validated with ${removalTest(r)}, then quick-deployed).`;
+}
+export const ID_FILE_STATES = ['deleted', 'left', 'none'];
+/** s40b: the Id file a logic data operation (write.id_file) or a removal page (write.remove.id_file) reported. */
+const idFileOf = (r, outcome) => {
+  if (!isPlain(outcome)) return null;
+  if (isLogic(r) && r.page === 'dataop') return outcome.id_file;
+  if (isRemovalPage(r)) return isPlain(outcome.remove) ? outcome.remove.id_file : null;
+  return null;
+};
+/**
+ * s40b: a file left behind never reads clean: "the Id file dataop-ids:<Class>:<run key> was left in production; it still
+ * needs deleting, by its own run." Null unless the run reported id_file "left".
+ */
+export function idFileLeftLine(r, outcome) {
+  if (idFileOf(r, outcome) !== 'left') return null;
+  return `the Id file ${idFileName(r)} was left in production; it still needs deleting, by its own run.`;
 }
 
 const APEX_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
@@ -866,11 +917,16 @@ const REPO_PATH = /^(?!\/)(?!.*(^|\/)\.\.(\/|$))[A-Za-z0-9_./-]+$/;
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/;
 const scalar = (v) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
 /** O31: the problems with a logic run's operation.class, each a sentence. */
-function classProblems(c) {
-  if (!isPlain(c)) return ['Add operation.class: {name, test_class, files, commit, input}, the reviewed class that does the write.'];
+// s40b: a removal page's class has no input; it names what the logic run left.
+function classProblems(c, removal = false) {
+  const keys = removal ? ['name', 'test_class', 'files', 'commit'] : ['name', 'test_class', 'files', 'commit', 'input'];
+  if (!isPlain(c)) {
+    return [removal ? 'Add operation.class: {name, test_class, files, commit}, the class the logic run left in production.'
+      : 'Add operation.class: {name, test_class, files, commit, input}, the reviewed class that does the write.'];
+  }
   const out = [];
-  const extra = Object.keys(c).filter((k) => !['name', 'test_class', 'files', 'commit', 'input'].includes(k));
-  if (extra.length) out.push(`Fix operation.class: leave out ${extra.join(', ')}; it has name, test_class, files, commit and input only.`);
+  const extra = Object.keys(c).filter((k) => !keys.includes(k));
+  if (extra.length) out.push(`Fix operation.class: leave out ${extra.join(', ')}; it has ${andList(keys)} only.`);
   if (!(typeof c.name === 'string' && APEX_NAME.test(c.name))) out.push("Fix operation.class.name: the class's Apex name, a letter then letters, digits or underscores.");
   if (!(typeof c.test_class === 'string' && APEX_NAME.test(c.test_class))) out.push("Fix operation.class.test_class: its test class's Apex name.");
   else if (c.test_class === c.name) out.push('Fix operation.class.test_class: the test class is its own class, not the class it tests.');
@@ -878,7 +934,7 @@ function classProblems(c) {
     out.push("Fix operation.class.files: the class's files as repo paths, e.g. force-app/main/default/classes/X.cls, one or more.");
   }
   if (!(typeof c.commit === 'string' && COMMIT_HASH.test(c.commit))) out.push('Fix operation.class.commit: the reviewed commit hash, 7 to 40 lower-case hex characters.');
-  if (!['ids', 'search'].includes(c.input)) out.push('Fix operation.class.input: ids or search.');
+  if (!removal && !['ids', 'search'].includes(c.input)) out.push('Fix operation.class.input: ids or search.');
   return out;
 }
 /** O35, O40: why temp_code can't be kept, or null. */
@@ -919,7 +975,14 @@ function classKeptProblem(k) {
   return isPlain(k) && Object.keys(k).length === 2 && typeof k.name === 'string' && APEX_NAME.test(k.name) && text(k.why) && k.why.length <= 200
     ? null : 'class_kept must be {name, why}: the class left in production and why, in at most 200 characters.';
 }
-export { classKeptProblem };
+/** s40b: why a removal page's remove {removed: [names], test_count, id_file} can't be kept, or null. */
+function removeResultProblem(m) {
+  return isPlain(m) && Object.keys(m).length === 3 && Array.isArray(m.removed) && m.removed.length <= 50
+    && m.removed.every((x) => typeof x === 'string' && x.trim() && x.length <= 120)
+    && count0(m.test_count) && ID_FILE_STATES.includes(m.id_file)
+    ? null : 'remove must be exactly {removed, test_count, id_file}: removed the names removed (at most 50), test_count a whole number, id_file deleted, left or none.';
+}
+export { classKeptProblem, removeResultProblem };
 
 /**
  * 24 hours from the oldest evidence still in use (not voided), as an ISO string; null when there is none (a pre-check
@@ -1470,7 +1533,9 @@ function logicProblems(r) {
   }
   if (r.page === 'correction') {
     const kind = r.changed?.edit_kind;
-    if (LOGIC_EDIT_REFUSED.includes(kind)) out.push(`Fix changed.edit_kind: a logic run has no ${kind} edit; the class sets the fields, on what the filter matches.`);
+    // s40b: the class writes the fields, so changing them changes the class: a code correction.
+    if (kind === 'field') out.push('Fix changed.edit_kind: a logic run has no field edit; changing the fields changes the class, so it is a code correction (edit_kind code), with a new code review.');
+    else if (LOGIC_EDIT_REFUSED.includes(kind)) out.push(`Fix changed.edit_kind: a logic run has no ${kind} edit; the class sets the fields, on what the filter matches.`);
     // In the pre-check's order.
     const order = keep(LOGIC_PRECHECK_STEPS);
     const idx = codes.map((x) => order.indexOf(x));
@@ -1479,32 +1544,55 @@ function logicProblems(r) {
   return out;
 }
 
-/** s40: the remove_temp_class page: one production org, the kept class it removes, its removal test, its two steps. */
+/**
+ * s40b: the remove_temp_code page (data runs' shape): one production org; operation {kind remove_class, object,
+ * object_label, class {name, test_class, files, commit}}; removal_of {request_id, run_tag}, the logic data operation that
+ * left it; temp_code {removal_test} when it removes the class; its steps, for the whole removal or only the Id file.
+ */
 function removePageProblems(r) {
   if (r.page !== REMOVE_CLASS_PAGE) {
-    return r.class_of !== undefined ? ['Leave class_of out: only a removal page names the logic run whose kept class it removes.'] : [];
+    const out = [];
+    if (r.removal_of !== undefined) out.push('Leave removal_of out: only a removal page names the logic run whose temporary code it removes.');
+    if (r.operation?.kind === 'remove_class') out.push(`Fix operation.kind: remove_class is the removal page's (page ${REMOVE_CLASS_PAGE}) only.`);
+    return out;
   }
   const out = [];
   const o = Array.isArray(r.orgs) ? r.orgs : [];
   if (!(o.length === 1 && o[0]?.org_type === 'production' && o[0]?.role === 'target')) {
     out.push(`Fix orgs: a removal page runs on one production org only: one org, org_type production, role target. ${NO_LINK}`);
   }
-  if (!isLogic(r)) out.push(`Fix operation: a removal page carries the logic run's operation, kind logic; only a logic run that kept its class has one. ${NO_LINK}`);
-  else out.push(...classProblems(r.operation.class));
-  const k = r.class_of;
-  if (!isPlain(k) || Object.keys(k).some((x) => !['request_id', 'run_tag', 'name'].includes(x)) || typeof k.request_id !== 'string' || !LOWER_UUID.test(k.request_id)
-    || !text(k.run_tag) || !(typeof k.name === 'string' && APEX_NAME.test(k.name))) {
-    out.push("Add class_of: {request_id, run_tag, name}, the logic run that kept its class (its id a lower-case uuid) and the class it kept.");
-  } else if (isLogic(r) && classOf(r).name !== undefined && k.name !== classOf(r).name) {
-    out.push(`Fix class_of.name: the class the run kept is its operation.class.name, ${classOf(r).name}.`);
+  if (r.operation?.kind !== 'remove_class') {
+    out.push(`Fix operation.kind: a removal page's operation is remove_class, with the class the logic run left; only a logic run that left its code has one. ${NO_LINK}`);
+  } else {
+    if (!text(r.operation.object_label)) out.push('Add operation.object_label: the object as people say it, e.g. Gift.');
+    const extraOp = Object.keys(r.operation).filter((k) => !['kind', 'object', 'object_label', 'class'].includes(k));
+    if (extraOp.length) out.push(`Leave operation.${extraOp.join(', operation.')} out of a removal page: its operation is {kind, object, object_label, class}.`);
+    out.push(...classProblems(r.operation.class, true));
   }
-  const p = tempCodeProblem(r.temp_code, r);
-  if (p) out.push(p);
-  const extra = ['selected_by', 'undo_of', 'interrupted', 'test_data_of', 'pre_check_request_id', 'sample', 'undo', 'predicted', 'counts', 'keep_test_records', 'code_review', 'code']
+  const k = r.removal_of;
+  if (!isPlain(k) || Object.keys(k).some((x) => !['request_id', 'run_tag'].includes(x)) || typeof k.request_id !== 'string' || !LOWER_UUID.test(k.request_id) || !text(k.run_tag)) {
+    out.push('Add removal_of: {request_id, run_tag}, the logic data operation that left the code (its id a lower-case uuid) and its run tag.');
+  }
+  const sc = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);
+  const fileOnly = sc.join() === REMOVE_FILE_ONLY_STEPS.join();
+  const known = [REMOVE_CLASS_STEPS, REMOVE_CLASS_ONLY_STEPS, REMOVE_FILE_ONLY_STEPS].some((l) => l.join() === sc.join());
+  if (!known) {
+    out.push(`Fix steps: a removal page's steps are ${REMOVE_CLASS_STEPS.join(', ')}, in that order; without delete_id_file when the run had no Id file; or, when only the Id file is left, ${REMOVE_FILE_ONLY_STEPS.join(', ')}.`);
+  }
+  // The removal test validates removing the class; with only the Id file left there is nothing to validate.
+  if (fileOnly) {
+    if (r.temp_code !== undefined) out.push('Leave temp_code out: with only the Id file left there is no removal to validate.');
+  } else {
+    const t = r.temp_code;
+    if (!isPlain(t) || Object.keys(t).some((x) => x !== 'removal_test') || !(typeof t.removal_test === 'string' && APEX_NAME.test(t.removal_test))) {
+      out.push("Add temp_code: {removal_test}, the data operation's removal test, an existing production test class.");
+    } else if ([classOf(r).name, classOf(r).test_class].includes(t.removal_test)) {
+      out.push("Fix temp_code.removal_test: another production test class, not the class's own test_class, which the removal deletes.");
+    }
+  }
+  const extra = ['selected_by', 'undo_of', 'interrupted', 'test_data_of', 'pre_check_request_id', 'sample', 'undo', 'predicted', 'counts', 'keep_test_records', 'code_review', 'code', 'class_of']
     .filter((x) => r[x] !== undefined);
   if (extra.length) out.push(`Leave ${extra.join(', ')} out of a removal page: it changes no record.`);
-  const sc = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);
-  if (sc.join() !== REMOVE_CLASS_STEPS.join()) out.push(`Fix steps: a removal page's steps are ${REMOVE_CLASS_STEPS.join(', ')}, in that order.`);
   return out;
 }
 
@@ -1599,6 +1687,7 @@ export function reviewQuestionLine(id, question) {
  *            where it stopped (s32, item d)
  *   skipped  [{kind, count}]: kind short text, count a count; one row each (s32, item d)
  *   job, input, class_kept  a logic run's batch job {batches_done, batches, errors}, ids or search, and {name, why} (s40, O36)
+ *   id_file, remove  a logic write's Id file (deleted, left, none), a removal page's {removed, test_count, id_file} (s40b)
  * Counts and names only, never field values. Null when there is nothing to show.
  */
 export function outcomeView(outcome) {
@@ -1630,8 +1719,12 @@ export function outcomeView(outcome) {
     ? { batches_done: j.batches_done, batches: j.batches, errors: j.errors } : null;
   const input = ['ids', 'search'].includes(outcome.input) ? outcome.input : null;
   const classKept = classKeptProblem(outcome.class_kept) === null ? { name: outcome.class_kept.name, why: outcome.class_kept.why.trim() } : null;
-  if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept) return null;
-  return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept };
+  // s40b: the Id file's state on a logic write, and a removal page's remove {removed, test_count, id_file}.
+  const idFile = ID_FILE_STATES.includes(outcome.id_file) ? outcome.id_file : null;
+  const rm = isPlain(outcome.remove) ? outcome.remove : null;
+  const remove = rm && removeResultProblem(rm) === null ? { removed: [...rm.removed], test_count: rm.test_count, id_file: rm.id_file } : null;
+  if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept && !idFile && !remove) return null;
+  return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept, id_file: idFile, remove };
 }
 
 /** s32 (item d): the longest short text an outcome name may be (a step, an object, a kind of skip). */

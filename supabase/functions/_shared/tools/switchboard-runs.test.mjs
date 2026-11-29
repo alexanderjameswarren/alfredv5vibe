@@ -86,13 +86,16 @@ const LOGIC = () => ({
   predicted: { test_records: [{ label: "TEST 1", before: { Stage__c: "Pledged" }, after: { Stage__c: "Received" } }], counts: { before: 45, goal: 45, knock_on: 0 } },
   undo: { level: "backup_only", cannot_undo: ["Rollups recalculate twice."] },
   steps: ["still_match_backup", "login_can_write", "automation_unchanged", "validate_class", "deploy_class", "confirm_reviewed_code", "type_count",
-    "upload_ids", "write", "read_back", "remove_class", "save_results"].map((code) => ({ code })),
+    "upload_ids", "write", "read_back", "remove_class", "delete_id_file", "save_results"].map((code) => ({ code })),
 });
+// s40b: data runs' shape for the removal page.
+const { input: _input, ...REMOVED_CLASS } = LOGIC_CLASS;
+const REMOVE_OP = { kind: "remove_class", object: "Gift__c", object_label: "Gift", class: REMOVED_CLASS };
 const REMOVE = () => ({
-  page: "remove_temp_class", project_code: "demo-x1y", headline: "REMOVES GiftStageFixBatch", client: "demo", orgs: [DATAOP().orgs[0]],
+  page: "remove_temp_code", project_code: "demo-x1y", headline: "REMOVES GiftStageFixBatch", client: "demo", orgs: [DATAOP().orgs[0]],
   problem: { label: "P4", sentence: "A stopped logic run left its class in production." }, side_effects: "None on records.",
-  operation: LOGIC_OP, temp_code: TEMP_CODE, class_of: { request_id: REQ_ID, run_tag: "demo-x1y-s5-cd34", name: LOGIC_CLASS.name },
-  steps: [{ code: "validate_removal" }, { code: "quick_deploy_removal" }],
+  operation: REMOVE_OP, temp_code: { removal_test: TEMP_CODE.removal_test }, removal_of: { request_id: REQ_ID, run_tag: "demo-x1y-s5-cd34" },
+  steps: ["find_kept_class", "validate_removal", "type_count", "remove_class", "delete_id_file", "confirm_gone", "save_results"].map((code) => ({ code })),
 });
 
 test("queue (s40): a logic data operation and a removal page reach the database unchanged", async () => {
@@ -100,7 +103,7 @@ test("queue (s40): a logic data operation and a removal page reach the database 
     const { out, db } = await run(m.queueSwitchboardRunRequestTool, { request: r });
     assert.deepEqual(out, { ok: true });
     assert.equal(db.calls[0][0], "switchboard_queue_run_request");
-    assert.deepEqual(db.calls[0][1].p_request.operation, LOGIC_OP);
+    assert.deepEqual(db.calls[0][1].p_request.operation, r.page === "remove_temp_code" ? REMOVE_OP : LOGIC_OP);
   }
 });
 
@@ -114,7 +117,10 @@ test("queue (s40): runContract refuses a logic run by Ids, a code review of anot
   db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), page: "undo", undo_of: { run_tag: "x" } } }, /a logic run has no undo page/);
   assert.equal(db.calls.length, 0);
   db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...REMOVE(), operation: DATAOP().operation } },
-    /only a logic run that kept its class has one/);
+    /only a logic run that left its code has one/);
+  assert.equal(db.calls.length, 0);
+  // s40b: a field edit's reason, and removal_of's id in capitals, are the page's rules, before the database.
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...REMOVE(), removal_of: { request_id: REQ_ID.toUpperCase(), run_tag: "x" } } }, /Add removal_of/);
   assert.equal(db.calls.length, 0);
   db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), temp_code: { ...TEMP_CODE, removal_test: "GiftStageFixBatchTest" } } },
     /not the class's own test_class/);
