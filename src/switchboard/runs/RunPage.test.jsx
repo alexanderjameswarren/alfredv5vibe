@@ -250,6 +250,70 @@ describe("s39 (data runs' w24, O6, O7): the undo page worded by what it undoes, 
   });
 });
 
+describe('s40 (O31 to O40): a logic run and the removal of its kept class', () => {
+  /** A used page shows no desktop line, so wait for the headline to settle instead. */
+  const settle = async (name) => {
+    render(<RunPage source={simSource(name, { desktop: ['running'] })} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+  };
+  const codes = () => screen.getAllByTestId('run-step').map((e) => e.getAttribute('data-code'));
+  test('the pre-check: its steps in order, the class input, the temporary class and the prediction', async () => {
+    await open('pretend-precheck-logic', { desktop: ['running'] });
+    expect(codes()).toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code', 'run_sandbox_tests',
+      'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test']);
+    expect(screen.getByTestId('run-temp-code')).toHaveTextContent('Temporary class GiftStageFixBatch: removed after the run.');
+    expect(screen.getAllByTestId('run-predicted-record')).toHaveLength(2);
+    expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on PRODUCTION and SANDBOX');
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-precheck-logic:\n${pageText()}`);
+  });
+  test('the data operation, ids input: nothing goes to production before the count is typed', async () => {
+    await open('pretend-dataop-logic-ids', { desktop: ['running'] });
+    const c = codes();
+    expect(c.indexOf('upload_ids')).toBe(c.indexOf('type_count') + 1);
+    expect(c).not.toContain('count_search');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift__c by the reviewed class GiftStageFixBatch.');
+    expect(screen.getByTestId('run-class-input')).toHaveTextContent("The class is given the pre-check's 1,240 Ids.");
+    expect(screen.getByTestId('run-predicted-counts')).toHaveTextContent('Predicted counts: 1,240 before the run, 1,240 at the goal after it, 310 knock-on changes.');
+    expect(screen.getByTestId('run-undo')).toHaveTextContent('Undo: backup only.');
+    expect(screen.getByTestId('run-cannot-undo')).toBeInTheDocument();
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-dataop-logic-ids:\n${pageText()}`);
+  });
+  test('the data operation, search input: counted first, and a change since the pre-check stops it', async () => {
+    await open('pretend-dataop-logic-search', { desktop: ['running'] });
+    expect(codes()).toContain('count_search');
+    expect(codes()).not.toContain('upload_ids');
+    expect(screen.getByTestId('run-class-input')).toHaveTextContent('A record changed since the pre-check stops the run.');
+  });
+  test('a stopped run that kept its class: the status line says it still needs removing', async () => {
+    await settle('pretend-logic-stopped');
+    expect(screen.getByTestId('run-class-kept')).toHaveTextContent(
+      'temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, as its own run, validated first with GiftTriggerHandlerTest, then quick-deployed.');
+    expect(screen.getByTestId('run-outcome-job')).toHaveTextContent('Batch job: 2 of 7 batches done, 1 error.');
+    expect(screen.getByTestId('run-outcome-input')).toHaveTextContent("The class was given the pre-check's Ids.");
+    expect(document.querySelector('[data-action]')).toBeNull();
+    // eslint-disable-next-line no-console
+    console.log(`STATUS LINE pretend-logic-stopped:\n${screen.getByTestId('run-status').textContent}`);
+  });
+  test('the removal page: one production org, its two steps, no record changes', async () => {
+    await open('pretend-remove-temp-class', { desktop: ['running'] });
+    expect(codes()).toEqual(['validate_removal', 'quick_deploy_removal']);
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This removes temporary code from example-prod. No record changes.');
+    expect(screen.queryByTestId('run-valid-until')).toBeNull();
+    expect(screen.queryByTestId('run-banner-sandbox')).toBeNull();
+    expect(screen.getByTestId('run-approve')).toHaveTextContent('Remove the temporary class from PRODUCTION');
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-remove-temp-class:\n${pageText()}`);
+  });
+  test('a removal page naming a sandbox is not drawn', async () => {
+    const source = simSource('pretend-remove-temp-class');
+    const page = await source.load();
+    render(<RunPage source={{ ...source, load: async () => ({ ...page, request: { ...page.request, orgs: [{ alias: 'x', org_type: 'sandbox', role: 'target' }] } }) }} />);
+    expect(await screen.findByTestId('run-error')).toHaveTextContent('This removal page names an org that is not its one production org, so it is not shown. Nothing was approved.');
+  });
+});
+
 /** The page's visible text, one block per line, for the report. */
 const pageText = () => [...document.querySelectorAll('p, li, dt, dd, h1, h2, button, [data-testid="run-step"]')]
   .filter((e) => !e.querySelector('p, li, dt, dd') && e.textContent.trim()).map((e) => e.textContent.trim()).join('\n');
@@ -259,7 +323,9 @@ describe('the red bar and the Approve button always appear together', () => {
   const approvable = scenarioNames().filter((n) => !['undo-closed', 'run-picked-up', 'run-finished', 'run-finished-outcome', 'run-stopped-outcome',
     'run-stopped-detail', 'check-finished-outcome', 'dataop-update-rerun-waiting', 'precheck-keep-test', 'precheck-keep-test-two-sets',
     // s38: finished pretend pre-checks, like the keep-test ones.
-    'pretend-precheck-delete', 'pretend-precheck-undelete'].includes(n));
+    'pretend-precheck-delete', 'pretend-precheck-undelete',
+    // s40: a finished logic run that kept its class.
+    'pretend-logic-stopped'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();

@@ -9,6 +9,7 @@ import {
   rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, undoClosedReason,
   checkOutcomeView, outcomeView, undoHasDeadline, undoLine, undoScopeLine, validUntil, whatChanges,
   DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
+  REMOVE_CLASS_PAGE, classInputLine, classKeptLine, predictedView, removePageOrgProblem, tempCodeLine,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -28,6 +29,9 @@ function ProblemBox({ r, closed }) {
   const knockOn = knockOnLines(r);
   const daysLeft = daysLeftLine(r);
   const undoScope = undoScopeLine(r);
+  // s40 (O35, O38): a logic run's class input and what happens to its class.
+  const classInput = classInputLine(r);
+  const tempCode = tempCodeLine(r);
   return (
     <dl data-testid="run-problem" className={`${PANEL} grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2`}>
       <dt className="font-medium">Problem</dt>
@@ -44,6 +48,18 @@ function ProblemBox({ r, closed }) {
       </dd>
       <dt className="font-medium">Count</dt>
       <dd data-testid="run-count" className="min-w-0 break-words">{countDetail(r)}</dd>
+      {classInput && (
+        <>
+          <dt className="font-medium">Class input</dt>
+          <dd data-testid="run-class-input" className="min-w-0 break-words">{classInput}</dd>
+        </>
+      )}
+      {tempCode && (
+        <>
+          <dt className="font-medium">Temporary class</dt>
+          <dd data-testid="run-temp-code" className="min-w-0 break-words">{tempCode}</dd>
+        </>
+      )}
       {knockOn.length > 0 && (
         <>
           <dt className="font-medium">Knock-on</dt>
@@ -116,10 +132,12 @@ function AllowsRows({ allows }) {
 }
 
 /** Part 8: the status line. */
-function StatusLine({ r, run, closed }) {
+function StatusLine({ r, run, closed, outcome }) {
   const until = validUntil(r.evidence);
   // s34 (O18): what the pre-check's runs kept in the sandbox, every set summed.
   const kept = keptTestLine(r, run);
+  // s40 (O36): a stopped or failed logic run that kept its temporary class.
+  const classKept = run ? classKeptLine(r, outcome) : null;
   const reads = readsView(r, run);
   // A used link (A7): the phase being run reads running or how it ended (runEnd), from the stored run, not "waiting".
   // s21b: a failed run reads failed, never finished.
@@ -145,6 +163,7 @@ function StatusLine({ r, run, closed }) {
       {/* An undo has no 24-hour expiry, only its own deadline (Alex, s6); a check reads only, so nothing expires. */}
       {/* s34 (O18): what the pre-check's runs kept, right after how the run ended. */}
       {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
+      {classKept && <p data-testid="run-class-kept" className="m-0 font-bold">{classKept}</p>}
       {/* s38 (O25): what a delete's or an undelete's pre-check read, in plain words. */}
       {reads && (
         <div data-testid="run-reads" className="mt-1">
@@ -155,7 +174,7 @@ function StatusLine({ r, run, closed }) {
         </div>
       )}
       {/* s34: nor does a delete page, which has no checks of its own. */}
-      {r.page !== 'undo' && r.page !== 'check' && r.page !== DELETE_TEST_PAGE && (
+      {r.page !== 'undo' && r.page !== 'check' && r.page !== DELETE_TEST_PAGE && r.page !== REMOVE_CLASS_PAGE && (
         <p data-testid="run-valid-until" className="m-0">
           {until ? `Checks valid until ${localTime(until)}.` : 'No checks have passed yet, so nothing expires.'}
         </p>
@@ -211,13 +230,24 @@ function Outcome({ r, outcome, used }) {
       </section>
     );
   }
-  const view = used && ['dataop', 'undo', DELETE_TEST_PAGE].includes(r.page) ? outcomeView(outcome) : null;
+  const view = used && ['dataop', 'undo', DELETE_TEST_PAGE, REMOVE_CLASS_PAGE].includes(r.page) ? outcomeView(outcome) : null;
   if (!view) return null;
   const shown = (v) => (v === null ? '' : typeof v === 'number' ? v.toLocaleString('en-US') : v);
   return (
     <section data-testid="run-outcome" className={PANEL}>
       <h2 className="text-lg font-bold mb-2">What the run did</h2>
       {view.changed !== null && <p data-testid="run-outcome-changed" className="m-0 mb-2 font-medium">Changed: {records(view.changed)}</p>}
+      {/* s40 (O36): a logic run's batch job and how its class got its records. */}
+      {view.job && (
+        <p data-testid="run-outcome-job" className="m-0 mb-2">
+          Batch job: {view.job.batches_done.toLocaleString('en-US')} of {view.job.batches.toLocaleString('en-US')} {view.job.batches === 1 ? 'batch' : 'batches'} done, {view.job.errors.toLocaleString('en-US')} {view.job.errors === 1 ? 'error' : 'errors'}.
+        </p>
+      )}
+      {view.input && (
+        <p data-testid="run-outcome-input" className="m-0 mb-2">
+          {view.input === 'ids' ? "The class was given the pre-check's Ids." : 'The class found its own records.'}
+        </p>
+      )}
       {view.rows.length > 0 && (
         <div className="mb-2 overflow-x-auto">
           <table className="w-full border-collapse">
@@ -332,6 +362,34 @@ function RunWill({ r, title = 'This run will:', testId = 'run-will' }) {
         </div>
       ))}
       <p data-testid="run-stops" className="m-0 font-medium">{STOPS_AT_FIRST_FAILURE}</p>
+    </section>
+  );
+}
+
+/** s40 (O34): a logic run's prediction, at the rehearsal and at the read-back. */
+function Predicted({ r }) {
+  const p = predictedView(r);
+  if (!p) return null;
+  return (
+    <section data-testid="run-predicted" className={PANEL}>
+      <h2 className="text-lg font-bold mb-2">Predicted</h2>
+      {p.records.map((rec, i) => (
+        // eslint-disable-next-line react/no-array-index-key -- labels can repeat; the order is fixed
+        <div key={i} data-testid="run-predicted-record" className="mb-2 overflow-x-auto">
+          <p className="font-medium m-0 mb-1">{rec.label}</p>
+          <table className="w-full border-collapse">
+            <thead><tr className="text-left border-b border-border"><th className="pr-3 py-1 font-medium">Field</th><th className="pr-3 py-1 font-medium">Before</th><th className="py-1 font-medium">After</th></tr></thead>
+            <tbody>
+              {rec.fields.map((f) => (
+                <tr key={f.name} className={`border-b border-border ${f.before !== f.after ? 'font-bold' : ''}`}>
+                  <td className="pr-3 py-1 font-mono break-all">{f.name}</td><td className="pr-3 py-1 break-words">{f.before}</td><td className="py-1 break-words">{f.after}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      <p data-testid="run-predicted-counts" className="m-0">{p.counts}</p>
     </section>
   );
 }
@@ -512,7 +570,8 @@ export default function RunPage({ source }) {
   if (error) return <RunShell source={source}><p data-testid="run-error" className="text-dark break-words">{error}</p></RunShell>;
   if (!r) return <RunShell source={source}><p className="text-muted">Loading…</p></RunShell>;
   // s34 (O24): a delete page with any org but its one sandbox is never drawn, so it can't be approved.
-  const orgProblem = deletePageOrgProblem(r);
+  // s40: so is a removal page with any org but its one production org.
+  const orgProblem = deletePageOrgProblem(r) ?? removePageOrgProblem(r);
   if (orgProblem) return <RunShell source={source}><p data-testid="run-error" className="text-dark break-words">{orgProblem}</p></RunShell>;
 
   // A closed undo changes nothing: its banner says so, and the count sentence, "After you approve" and the desktop go.
@@ -538,7 +597,7 @@ export default function RunPage({ source }) {
       <p data-testid="run-client-org" className="text-dark mb-4 break-words">{clientOrgLine(r)}</p>
       {sentence && <p data-testid="run-count-sentence" className="text-2xl font-bold text-dark mb-3 break-words">{sentence}</p>}
       <ProblemBox r={r} closed={closed} />
-      <StatusLine r={r} run={used ? run : null} closed={closed} />
+      <StatusLine r={r} run={used ? run : null} closed={closed} outcome={loaded.outcome} />
       <Outcome r={r} outcome={loaded.outcome} used={used} />
       <ChangedBlock changed={r.changed} />
       <SampleRecord r={r} sample={loaded.sample} closed={closed} />
@@ -552,6 +611,7 @@ export default function RunPage({ source }) {
       )}
       {/* A closed undo will run nothing, so "This run will:" is left out (A7). */}
       {!closed && <RunWill r={r} />}
+      <Predicted r={r} />
       <StillValid r={r} />
 
       {!notReady && !closed && !quiet && (

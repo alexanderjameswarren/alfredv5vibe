@@ -87,6 +87,22 @@ describe('simulation', () => {
     expect(typeof SCENARIOS[name].title).toBe('string');
   });
 
+  test('s40: the logic scenarios are pretend runs, each on its own scenario name, and touch nothing', async () => {
+    const names = ['pretend-precheck-logic', 'pretend-dataop-logic-ids', 'pretend-dataop-logic-search', 'pretend-logic-stopped', 'pretend-remove-temp-class'];
+    const seen = new Set();
+    for (const name of names) {
+      const s = simSource(name, { now: Date.parse('2026-11-28T12:00:00Z') });
+      expect(s.kind).toBe('pretend');
+      const { request } = await s.load();
+      expect(request.operation.kind).toBe('logic');
+      seen.add(request.pretend.scenario);
+      // The search one is over 50,000 records; the others are by Ids.
+      expect(request.operation.class.input).toBe(name === 'pretend-dataop-logic-search' ? 'search' : 'ids');
+    }
+    expect(seen.size).toBe(5);
+    expect((await simSource('pretend-remove-temp-class').load()).request.page).toBe('remove_temp_class');
+  });
+
   test('s30 (16.2): every filter scenario carries its labelled queries with a fixed cutoff, never a relative date', async () => {
     const now = Date.parse('2026-11-23T12:00:00Z');
     const filters = [];

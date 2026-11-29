@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 // s32 (item e): the check line and the check result's shape, from the pages' one copy of the contract (as mcp's
 // tools import it). Pure functions: no client, no network.
-import { checkLine, checkResultProblem, readsProblem } from "../../../src/switchboard/runs/runContract.js";
+import { checkLine, checkResultProblem, classKeptProblem, readsProblem } from "../../../src/switchboard/runs/runContract.js";
 
 export const MAX_SQL_CHARS = 512 * 1024;
 const MAX_DESCRIPTION = 300;
@@ -788,7 +788,46 @@ async function sfRunPickup(action: PickedAction, deps: Deps, now: number, extra:
 }
 
 /** The pre-check's check names and orgs, as switchboard_record_run_evidence (251) takes them. */
-export const SF_RUN_CHECKS = ["count", "login", "automation", "backup", "sample", "rehearsal"];
+export const SF_RUN_CHECKS = ["count", "login", "automation", "backup", "sample", "rehearsal", "tests"];
+/** s40 (O39): the most tests a sandbox run reports, as the other nine-digit counts. */
+const TESTS_MAX = 999_999_999;
+const isLogicRequest = (request: Record<string, unknown> | null) =>
+  Boolean(request && isPlain(request.request) && isPlain(request.request.operation) && request.request.operation.kind === "logic");
+const logicClassOf = (request: Record<string, unknown> | null): Record<string, unknown> =>
+  (isLogicRequest(request) && isPlain((request!.request as Record<string, unknown>).operation)
+    && isPlain(((request!.request as Record<string, unknown>).operation as Record<string, unknown>).class)
+    ? ((request!.request as Record<string, unknown>).operation as Record<string, unknown>).class as Record<string, unknown> : {});
+/**
+ * s40 (O36): why a logic run's write report can't be kept, or null: write.job {batches_done, batches, errors}, write.input
+ * the request's class.input, and class_kept {name, why} (the request's class, on a stop or failure only), its shape
+ * as runContract's classKeptProblem. Each only on a logic data operation.
+ */
+function logicWriteProblem(body: Record<string, unknown>, kind: SfRunKind, request: Record<string, unknown> | null): string | null {
+  const w = isPlain(body.write) ? body.write : null;
+  const logicWrite = kind === "write" && request?.base_page === "dataop" && isLogicRequest(request);
+  if (w && (w.job !== undefined || w.input !== undefined) && !logicWrite) return "write.job and write.input are reported only by a logic run's data operation.";
+  if (w && w.class_kept !== undefined) return "class_kept goes beside write, not inside it.";
+  if (body.class_kept !== undefined && !logicWrite) return "class_kept is reported only by a logic run's data operation.";
+  if (!logicWrite) return null;
+  if (w?.job !== undefined) {
+    const j = w.job;
+    const c = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= TESTS_MAX;
+    if (!isPlain(j) || Object.keys(j).length !== 3 || !["batches_done", "batches", "errors"].every((k) => c(j[k])) || (j.batches_done as number) > (j.batches as number)) {
+      return "write.job must be exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches.";
+    }
+  }
+  const input = logicClassOf(request).input;
+  if (w?.input !== undefined && w.input !== input) return `write.input must be the request's class input, ${String(input)}.`;
+  if (body.class_kept !== undefined) {
+    const p = classKeptProblem(body.class_kept) as string | null;
+    if (p) return p;
+    if ((body.class_kept as Record<string, unknown>).name !== logicClassOf(request).name) return "class_kept.name must be the request's class.";
+    if (body.ok === true && body.pass === true && !(w && isPlain(w.stopped))) {
+      return "class_kept comes only on a stop or failure; a run that passed removed its class, or kept it by the setting.";
+    }
+  }
+  return null;
+}
 const SF_RUN_ORGS = ["production", "sandbox"];
 const COMMIT = /^[0-9a-f]{7,40}$/;
 
@@ -805,7 +844,7 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
   // s32 (item e): a check reports what it found, not pass; its result is `check`, required when it succeeded.
   if (kind === "check") {
     // s32 cold review: a check reports check instead of pass, and keeps no checks or sample.
-    const extra = ["pass", "checks", "failed_check", "sample", "kept_test_records", "reads"].filter((k) => body[k] !== undefined);
+    const extra = ["pass", "checks", "failed_check", "sample", "kept_test_records", "reads", "class_kept"].filter((k) => body[k] !== undefined);
     if (extra.length) return `a check page's run reports check, not ${extra.join(", ")}; leave ${extra.length === 1 ? "it" : "them"} out.`;
     if (body.check === undefined) return body.ok === true ? "a check that succeeded must report check: {job, at_goal, at_backup, neither}." : null;
     if (body.ok !== true) return "check comes only with ok true; a failed check run reports no check.";
@@ -828,11 +867,26 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     if (!Array.isArray(body.checks)) return "checks must be a list of {check, org, commit?}.";
     const bad = body.checks.find((c) => !isPlain(c) || !SF_RUN_CHECKS.includes(c.check as string) || !SF_RUN_ORGS.includes(c.org as string) ||
       (c.commit !== undefined && !(typeof c.commit === "string" && COMMIT.test(c.commit))) ||
-      Object.keys(c).some((k) => !["check", "org", "commit"].includes(k)));
+      Object.keys(c).some((k) => !["check", "org", "commit", "count"].includes(k)));
     if (bad !== undefined) {
       return `every check must be {check, org, commit?}: check one of ${SF_RUN_CHECKS.join(", ")}; org production or sandbox; commit a hex hash.`;
     }
     if (new Set(body.checks.map((c) => c.check)).size !== body.checks.length) return "checks names a check twice.";
+    // s40 (O39): a logic run's sandbox tests, {check: tests, org: sandbox, count, commit?}; count only there.
+    for (const c of body.checks as Record<string, unknown>[]) {
+      if (c.check !== "tests" && c.count !== undefined) return "count goes only on the tests check.";
+      if (c.check === "tests") {
+        if (kind !== "pre-check" || !isLogicRequest(request)) return "the tests check comes only from a logic run's pre-check.";
+        if (c.org !== "sandbox" || !Number.isInteger(c.count) || (c.count as number) < 1 || (c.count as number) > TESTS_MAX) {
+          return "the tests check must be {check: tests, org: sandbox, count, commit?}: count the tests that passed, a whole number of 1 or more.";
+        }
+      }
+    }
+    // Cold review: a logic pre-check that passed reports its sandbox tests, or its write could never pass.
+    if (kind === "pre-check" && isLogicRequest(request) && body.ok === true && body.pass === true
+        && !body.checks.some((c) => isPlain(c) && c.check === "tests")) {
+      return "a logic run's pre-check that passed must report the tests check: {check: tests, org: sandbox, count}.";
+    }
   }
   if (body.sample !== undefined) {
     const records = isPlain(body.sample) ? body.sample.records : undefined;
@@ -878,7 +932,11 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
   if (kind === "write" && request?.base_page === "delete_test_data" && body.ok === true && !isPlain(body.write)) {
     return "a delete page's run that succeeded must report write: what it found and deleted, as a data operation's.";
   }
-  return null;
+  // s40: a removal page's run reports what it removed, as a write, the same way.
+  if (kind === "write" && request?.base_page === "remove_temp_class" && body.ok === true && !isPlain(body.write)) {
+    return "a removal page's run that succeeded must report write: what it removed, as a data operation's.";
+  }
+  return logicWriteProblem(body, kind, request);
 }
 
 /**
@@ -895,7 +953,8 @@ export function sfRunKind(actionId: string, link: Record<string, unknown>, reque
   if (actionId !== link.action_id) return "other";
   if (request.base_page === "precheck") return "pre-check";
   // s36b (O24, 17.2): the delete sandbox test data page writes, as a data operation does (259 keeps its outcome).
-  if (request.base_page === "dataop" || request.base_page === "undo" || request.base_page === "delete_test_data") return "write";
+  // s40: so does the page that removes a logic run's kept class (its outcome is 261's).
+  if (["dataop", "undo", "delete_test_data", "remove_temp_class"].includes(request.base_page as string)) return "write";
   if (request.base_page === "check") return "check";
   return "other";
 }
@@ -1014,7 +1073,11 @@ async function sfRunRecord(
   // never on the run row. 254's refusals are noted and don't undo the run; anything else is retried while `retrying`.
   const outcome: { reply: Record<string, unknown> | null; refused: string | null; error: string | null } = { reply: null, refused: null, error: null };
   // s32 (item e): a check's result goes the same way, as {check} (258), once sfRunReportProblem has passed its shape.
-  const outcomeOf = (): unknown => (kind === "write" ? body.write : kind === "check" && body.check !== undefined ? { check: body.check } : undefined);
+  // s40 (O36): a logic run's class_kept goes on its outcome beside the write (job and input are in the write already).
+  const outcomeOf = (): unknown => (kind === "write"
+    ? (isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
+      ? { ...(isPlain(body.write) ? body.write : {}), class_kept: body.class_kept } : body.write)
+    : kind === "check" && body.check !== undefined ? { check: body.check } : undefined);
   const recordOutcome = async (retrying: boolean): Promise<{ note: string; again?: Response }> => {
     const given = outcomeOf();
     if (given === undefined) return { note: "" };

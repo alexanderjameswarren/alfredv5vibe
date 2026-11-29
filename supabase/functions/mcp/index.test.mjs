@@ -292,7 +292,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /interrupted\.request_id, that request's id, on a check page only/);
   // s36b (O18, O24): keep_test_records, kept_test_records and the delete page; the quoted refusals are 259's, word
   // for word (read from the migration, so they can't drift apart).
-  assert.match(q.cfg.description, /page \(precheck, dataop, undo, check or delete_test_data\)/);
+  // (s40 added remove_temp_class to the list; asserted below.)
   assert.match(q.cfg.description, /keep_test_records true, only on a pre-check with a rehearsal sandbox org/);
   assert.match(q.cfg.description, /kept_test_records \{count, sandbox\}/);
   assert.match(q.cfg.description, /request\.kept_test_records/);
@@ -329,6 +329,21 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /A run across several objects has no undo page/);
   assert.match(q.cfg.description, /no count_listed or count_filter on it or its correction \(check_in_bin is its count/);
   assert.match(q.cfg.description, /never an empty list/);
+  // s40 (O31 to O40): the logic run and the removal page, in the agreed names.
+  assert.match(q.cfg.description, /page \(precheck, dataop, undo, check, delete_test_data or remove_temp_class\)/);
+  assert.match(q.cfg.description, /fields: \[the fields the class writes\], class: \{name, test_class, files: \[repo paths\], commit, input\}/);
+  assert.match(q.cfg.description, /It selects by a filter only \(ids or file is refused\)/);
+  assert.match(q.cfg.description, /class\.input is ids up to 50,000 records, else search/);
+  assert.match(q.cfg.description, /code_review \{review_id, commit\}, the review of class\.commit/);
+  assert.match(q.cfg.description, /temp_code \{delete_after, from: client or request, reason \(needed when from is request\), removal_test\}/);
+  assert.match(q.cfg.description, /level backup_only with at least one cannot_undo sentence, and it has no undo page/);
+  assert.match(q.cfg.description, /confirm_reviewed_code, type_count, then count_search \(search\) or upload_ids \(ids\), write/);
+  assert.match(q.cfg.description, /\{check: tests, org: sandbox, count\}/);
+  assert.match(q.cfg.description, /class_kept \{name, why\} beside write/);
+  assert.match(q.cfg.description, /remove_temp_class: one production org \(role target\)/);
+  for (const code of ["validate_class", "deploy_class", "upload_ids", "remove_class", "validate_removal", "quick_deploy_removal", "rehearse_remove", "check_predicted"]) {
+    assert.ok(rc.includes(`  ${code}: {`), code);
+  }
   // The reference column's shape is runContract's, which is data runs' chain.mjs LINK.
   assert.ok(rc.includes("export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;"));
   const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
