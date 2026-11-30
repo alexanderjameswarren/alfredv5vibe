@@ -138,6 +138,10 @@ Scope of this step:
 - SQL: none
 Estimated run: 40m
 
+s41d (spec 17.19): data runs' four points (id_file none before upload_ids, kept as no id_file for 261; the class-only removal page by still_left; find_kept_class's three "Confirm …" wordings; a failed delete_id_file reads "finished: PASS, Id file left"); a logic records_filter correction needs no tests check; a refused write report keeps only {report_refused} (on a logic run also class_kept and id_file left). Four pretend scenarios. Runner 201, mcp 55, scripts 77, full app 4110 (7 skipped; one failure on the first run did not recur). One cold review, its fixes in. mcp v242 and switchboard-runner v32 deployed, each answering its own 401.
+
+Next: Alex runs gitpush Checkpoint of s41d. Later, a migration: 261's outcome takes id_file none on ids input, guards the fractional-job cast, and a SQL test of {report_refused} on the four writing pages. Then C2 (s24), once its gates are met (spec 14.2).
+
 C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
@@ -307,3 +311,4 @@ Estimated run: 20m
 | s41b | md5s, claims, write 261 and test 12 in parts, cmp, checks, delete pending, queue 261, spec, progress, report | 07:41:28 | 07:59:30 | 18m02s |
 | s41c | md5s against 261, queue test 12, spec, progress, report | 06:47:28 | 06:48:30 | 1m02s |
 | s41e | Confirm 261's cast refusal, trace the runner, fix test 12's check, requeue, spec, progress, report | 07:01:44 | 07:03:40 | 1m56s |
+| s41d | Read, contract, runner, mcp, scenarios, tests, spec, cold review and fixes, full suites (three runs), deploy both, startup, progress, report | 07:06:46 | 07:25:00 | 18m14s |

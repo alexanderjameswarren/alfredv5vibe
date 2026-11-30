@@ -3388,4 +3388,62 @@ Kept as departures: the third step list (no delete_id_file, for a search run), a
   - Safe, but untidy: named for s41d.
 - **The test change:** test 12's check now accepts either message, with a comment saying why. Requeued with --test as action e434abfa-ceb2-4d04-8b4b-288db4709370.
 
+### 17.19 s41d: the page and runner follow-ups to 261 (2026-11-30)
+
+Test 12 passed 160 of 160 (run f8b17d57-f6e1-4d4d-9c6f-acbd1238e339). No SQL in this step.
+
+**1. Data runs' four points.**
+- **a. id_file "none" on ids input.** The runner takes it only when the run stopped before upload_ids: ok true, pass false and no write.job, for example a wrong typed count. It is never taken on a failed run (ok false), which may have died inside upload_ids (cold review). Live 261 refuses "none" on ids input (it takes "none" on search input only), so the runner leaves id_file out of the outcome it sends. 261 then keeps the outcome and reads still_left.id_file false. **For a later migration:** take "none" on ids input in switchboard_record_run_outcome, and the runner can then send it as it stands.
+- **b. The removal page without delete_id_file.** Chat chooses the steps by the logic run's outcome still_left {class, id_file}, and the queue tool's description now says so. delete_id_file is left out when no Id file is left: write.id_file "deleted" or "none", search input, or an earlier removal page deleted it.
+  - **Checked against 261:** its queue, consume and retry want exactly these steps from the same "what is left" query, so 261 and data runs agree.
+  - Data runs' rule (deleted, or search input) is the subset 261 covers. 261 also covers a run that never uploaded the file (point a) and a file an earlier removal page deleted.
+  - The contract can't see the logic run's record, so it still accepts any of the three step lists. 261 is the gate.
+- **c. find_kept_class** starts "Confirm …" and names only what is left. Its three wordings follow the page's steps:
+  - "Confirm the class, its test class and the Id file are still in production, at the reviewed commit."
+  - "Confirm the class and its test class are still in production, at the reviewed commit." (no Id file left)
+  - "Confirm the Id file dataop-ids:<Class>:<run key> is still in production." (only the file left)
+- **d. A removal whose delete_id_file fails** reports remove.id_file "left", and the runner and 261 already take that. The page reads "Remove the temporary code: finished: PASS, Id file left", with the left-file line, as a logic data operation does. Its pretend scenario is pretend-remove-temp-code-id-file-left.
+
+**2. The tests-check gap.** The runner needs the tests check on a passing logic pre-check only when the run's steps include run_sandbox_tests. It refuses a tests check from a run whose steps don't include it.
+- A records_filter correction page lists only count_filter, save_backup and the six rehearsal steps, so its passing run needs no tests check.
+- The tests evidence stays in use, because 261 voids tests only on a code correction.
+- Without steps, the old rule holds.
+
+**3. A refused write report.**
+- **Before:** a write report the runner refuses for its shape (for example a fractional write.job) was sent to switchboard_record_run_outcome as it stood. 261 then refused it (22P02 or 22023), or, on a shape-free page, kept a malformed record of a real change.
+- **Now:** the runner sends only {report_refused: why} (the runner's sentence, at most 300 characters) as the outcome. The run row is already closed with ok false, so 261 takes it on every page that writes:
+  - a logic or plain data operation;
+  - an undo;
+  - a delete page, which marks nothing on a failed run;
+  - a removal page, which needs no remove on a failed run.
+- The request then says a write may have run and its report was refused. Nothing else from that report is kept.
+- **On a logic data operation** (cold review): what is left is unknown, so the outcome also carries class_kept {the request's class, "the runner refused this run's report, so what it left is unknown; confirm in production"}, plus id_file "left" on ids input.
+  - 261 takes both, and its still_left reads the class and the Id file left, never a clean record.
+  - The removal page's find_kept_class confirms what is really there.
+- **Left as it was (cold review, finding 3):** a transient error on that outcome call is only noted on the run, and a retry of a finished run answers before any outcome call. This was so before s41d. A later step could retry the call while a refused report is pending.
+- **For a later SQL test:** that live 261 takes {report_refused} on all four writing base_pages. This step's scope has no SQL.
+
+**Pretend scenarios** (simulations touch no org):
+- pretend-logic-stopped-before-upload (1a);
+- pretend-remove-temp-code-class-only (1b, 1c);
+- pretend-remove-temp-code-id-file-left (1d);
+- pretend-logic-correction-records-filter (2);
+- the existing whole and file-only removal pages (1c).
+
+The runner's refused report (3) is covered by core.test.mjs, since the page shows no outcome it can't read.
+
+**Tests:**
+- runner 201;
+- mcp 55;
+- scripts 77;
+- full app 4110 passed, 7 skipped. One test failed on the first full run and did not recur on two reruns; it was not identified.
+
+**Cold review:** one round, by a separate agent. Its fixes are in:
+- the logic class_kept and id_file left on a refused report;
+- id_file none only with ok true;
+- the description says to read still_left;
+- tests for undo, delete and a logic pre-check with no steps.
+
+**Deployed (s41d):** mcp v242 and switchboard-runner v32, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+
 

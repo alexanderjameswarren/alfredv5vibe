@@ -1156,7 +1156,7 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(PHASE_HEADERS.remove_temp_code).toBe('Remove temporary code from production');
     expect(whatChanges(r)).toBe('Removes the temporary class GiftStageFixBatch and its test class GiftStageFixBatchTest, and deletes the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12, from example-prod, which logic run demo_gift_campaign-x1y-s4-ab12 left. No record changes.');
     expect(texts(r)).toEqual({
-      find_kept_class: 'The class, its test class and the Id file are still in production, at the reviewed commit.',
+      find_kept_class: 'Confirm the class, its test class and the Id file are still in production, at the reviewed commit.',
       validate_removal: 'Validate removing them, check-only, with GiftTriggerHandlerTest.',
       type_count: 'You type the number of components the terminal finds to remove; anything else stops with nothing removed.',
       remove_class: 'Quick-deploy exactly what was validated.',
@@ -1184,7 +1184,7 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     // Without the Id file (a search-input run had none): delete_id_file left out.
     const noFile = { ...r, steps: REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file').map((code) => ({ code })) };
     expect(requestProblems(noFile)).toEqual([]);
-    expect(texts(noFile).find_kept_class).toBe('The class and its test class are still in production, at the reviewed commit.');
+    expect(texts(noFile).find_kept_class).toBe('Confirm the class and its test class are still in production, at the reviewed commit.');
     expect(texts(noFile).confirm_gone).toBe('Confirm the class and its test class are gone.');
     // The Id file's run key is the logic run's tag, on both pages (cold review).
     expect(texts(r).delete_id_file).toBe(texts(op()).delete_id_file);
@@ -1197,7 +1197,7 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(requestProblems(f)).toEqual([]);
     expect(f.steps.map((s) => s.code)).toEqual(REMOVE_FILE_ONLY_STEPS);
     expect(whatChanges(f)).toBe('Deletes the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 from example-prod, which logic run demo_gift_campaign-x1y-s4-ab12 left. No record changes.');
-    expect(texts(f).find_kept_class).toBe('Only the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production; the class and its test class are gone.');
+    expect(texts(f).find_kept_class).toBe('Confirm the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production.');
     expect(texts(f).confirm_gone).toBe('Confirm the Id file is gone.');
     expect(requestProblems({ ...f, temp_code: { removal_test: 'GiftTriggerHandlerTest' } })).toContain('Leave temp_code out: with only the Id file left there is no removal to validate.');
     // The removal's own result: what it removed, the tests in its validation, and the Id file.

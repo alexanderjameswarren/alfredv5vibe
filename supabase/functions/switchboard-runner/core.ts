@@ -793,6 +793,15 @@ export const SF_RUN_CHECKS = ["count", "login", "automation", "backup", "sample"
 const TESTS_MAX = 999_999_999;
 const isLogicRequest = (request: Record<string, unknown> | null) =>
   Boolean(request && isPlain(request.request) && isPlain(request.request.operation) && request.request.operation.kind === "logic");
+/**
+ * s41d: whether the run's steps run the sandbox tests. A correction page lists only what its edit runs again, so a logic
+ * records_filter correction has no run_sandbox_tests and keeps the tests evidence it has. Without steps (no request,
+ * or none listed), true, as before.
+ */
+const runsSandboxTests = (request: Record<string, unknown> | null) => {
+  const steps = request && isPlain(request.request) ? request.request.steps : undefined;
+  return !Array.isArray(steps) || steps.some((s) => isPlain(s) && s.code === "run_sandbox_tests");
+};
 const logicClassOf = (request: Record<string, unknown> | null): Record<string, unknown> =>
   (isLogicRequest(request) && isPlain((request!.request as Record<string, unknown>).operation)
     && isPlain(((request!.request as Record<string, unknown>).operation as Record<string, unknown>).class)
@@ -821,8 +830,15 @@ function logicWriteProblem(body: Record<string, unknown>, kind: SfRunKind, reque
   if (w?.input !== undefined && w.input !== input) return `write.input must be the request's class input, ${String(input)}.`;
   // s40b: the Id file (ids input only) is deleted or left; a search run has none.
   if (w?.id_file !== undefined) {
-    const allowed = input === "ids" ? ["deleted", "left"] : ["none"];
-    if (!allowed.includes(w.id_file as string)) return `write.id_file must be ${allowed.join(" or ")} on ${String(input)} input.`;
+    // s41d (data runs): an ids-input run that stopped before upload_ids (ok true, pass false, no batch job) uploaded no
+    // file. Cold review: never on a failed run (ok false), which may have died inside upload_ids.
+    const beforeUpload = input === "ids" && w.job === undefined && body.ok === true && body.pass === false;
+    const allowed = input === "ids" ? ["deleted", "left", ...(beforeUpload ? ["none"] : [])] : ["none"];
+    if (!allowed.includes(w.id_file as string)) {
+      return input === "ids" && w.id_file === "none"
+        ? "write.id_file is none on ids input only when the run stopped before upload_ids: ok true, pass false, no write.job."
+        : `write.id_file must be ${allowed.join(" or ")} on ${String(input)} input.`;
+    }
   }
   // Cold review: an ids-input run that succeeded says what became of its Id file, so a file left never reads clean.
   if (input === "ids" && body.ok === true && w?.id_file === undefined) {
@@ -892,10 +908,15 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
         }
       }
     }
-    // Cold review: a logic pre-check that passed reports its sandbox tests, or its write could never pass.
-    if (kind === "pre-check" && isLogicRequest(request) && body.ok === true && body.pass === true
+    // Cold review: a logic pre-check that passed reports its sandbox tests, or its write could never pass. s41d: only
+    // when its steps run them; a correction that doesn't (records_filter) keeps the tests evidence it has (261).
+    const testsRun = runsSandboxTests(request);
+    if (kind === "pre-check" && isLogicRequest(request) && testsRun && body.ok === true && body.pass === true
         && !body.checks.some((c) => isPlain(c) && c.check === "tests")) {
       return "a logic run's pre-check that passed must report the tests check: {check: tests, org: sandbox, count}.";
+    }
+    if (!testsRun && body.checks.some((c) => isPlain(c) && c.check === "tests")) {
+      return "the tests check comes only from a run whose steps include run_sandbox_tests; this one's don't.";
     }
   }
   if (body.sample !== undefined) {
@@ -1102,9 +1123,32 @@ async function sfRunRecord(
   const outcome: { reply: Record<string, unknown> | null; refused: string | null; error: string | null } = { reply: null, refused: null, error: null };
   // s32 (item e): a check's result goes the same way, as {check} (258), once sfRunReportProblem has passed its shape.
   // s40 (O36): a logic run's class_kept goes on its outcome beside the write (job and input are in the write already).
-  const outcomeOf = (): unknown => (kind === "write"
-    ? (isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
-      ? { ...(isPlain(body.write) ? body.write : {}), class_kept: body.class_kept } : body.write)
+  // s41d: a write report refused for its shape is never sent as it stands (261 would refuse it, or keep a malformed
+  // record of a real change). Its outcome is only {report_refused: why}: the write may have run, and the request says so.
+  let refusedReport: string | null = null;
+  const writeOutcome = (): unknown => {
+    if (refusedReport !== null) {
+      const refused: Record<string, unknown> = { report_refused: refusedReport.slice(0, 300) };
+      // Cold review: on a logic run what is left is unknown, so it is assumed left (261's still_left reads both), and
+      // the removal page's find_kept_class confirms what is really there; never a clean record of a class or file left.
+      const cls = logicClassOf(request);
+      if (request?.base_page === "dataop" && isLogicRequest(request) && typeof cls.name === "string") {
+        refused.class_kept = { name: cls.name, why: "the runner refused this run's report, so what it left is unknown; confirm in production" };
+        if (cls.input === "ids") refused.id_file = "left";
+      }
+      return refused;
+    }
+    const w = isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
+      ? { ...(isPlain(body.write) ? body.write : {}), class_kept: body.class_kept } : body.write;
+    // s41d: id_file none on ids input (a stop before upload_ids) is the same as no Id file to 261, which takes none on
+    // search input only; it is left out, so the outcome is kept and still_left reads no file.
+    if (isPlain(w) && w.id_file === "none" && logicClassOf(request).input === "ids") {
+      const { id_file: _none, ...rest } = w;
+      return rest;
+    }
+    return w;
+  };
+  const outcomeOf = (): unknown => (kind === "write" ? writeOutcome()
     : kind === "check" && body.check !== undefined ? { check: body.check } : undefined);
   const recordOutcome = async (retrying: boolean): Promise<{ note: string; again?: Response }> => {
     const given = outcomeOf();
@@ -1160,6 +1204,8 @@ async function sfRunRecord(
     // A retry after a failed write keeps the result already on the run; only a first report is closed by its shape.
     if (r.finished_at) return json({ ok: false, error: problem, ...ids }, 400);
     // s32: a check in the wrong shape is refused before anything is stored: no outcome call for it.
+    // s41d: a write's outcome is then only {report_refused} (writeOutcome).
+    refusedReport = problem;
     return final(`refused by the runner: ${problem}`, exit, 400, kind !== "check");
   }
   // s32: failed_check (item b) goes on the run row, which is all switchboard_record_run_evidence reads; a check's

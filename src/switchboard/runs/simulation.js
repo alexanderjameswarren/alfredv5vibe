@@ -264,8 +264,13 @@ function logicDataop(now, input) {
   };
 }
 const LOGIC_KEPT = { name: 'GiftStageFixBatch', why: 'the batch job stopped at batch 3 of 7 on a row error' };
-/** s40b: the removal page, data runs' shape: the whole removal, or (`fileOnly`) only the Id file left. */
-function removeTempCode(now, fileOnly = false) {
+/**
+ * s40b: the removal page, data runs' shape: the whole removal, or (`file`) only the Id file left. s41d: or (`class`)
+ * no Id file left (the logic run deleted it, never uploaded it, or ran on search input): delete_id_file left out.
+ */
+const REMOVE_STEPS_BY_SHAPE = { whole: REMOVE_CLASS_STEPS, file: REMOVE_FILE_ONLY_STEPS, class: REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file') };
+function removeTempCode(now, shape = 'whole') {
+  const fileOnly = shape === 'file';
   const { selected_by: _s, counts: _c, undo: _u, predicted: _p, temp_code: _t, operation, ...frame } = logicRequest(now, 'dataop', 'ids');
   const { input: _i, ...cls } = operation.class;
   return {
@@ -274,18 +279,20 @@ function removeTempCode(now, fileOnly = false) {
       page: 'remove_temp_code', orgs: [PROD],
       headline: fileOnly
         ? `REMOVE TEMPORARY CODE ${CODE}: DELETES THE ID FILE LEFT IN example-prod, CHANGES NO RECORD`
-        : `REMOVE TEMPORARY CODE ${CODE}: REMOVES GiftStageFixBatch AND ITS ID FILE FROM example-prod, CHANGES NO RECORD`,
+        : shape === 'class' ? `REMOVE TEMPORARY CODE ${CODE}: REMOVES GiftStageFixBatch FROM example-prod, CHANGES NO RECORD`
+          : `REMOVE TEMPORARY CODE ${CODE}: REMOVES GiftStageFixBatch AND ITS ID FILE FROM example-prod, CHANGES NO RECORD`,
       side_effects: fileOnly ? 'None on records: the Id file holds only Ids, and nothing reads it now.'
-        : 'None on records: the class, its test class and the Id file go, and nothing else calls them.',
+        : shape === 'class' ? 'None on records: the class and its test class go, and nothing else calls them.'
+          : 'None on records: the class, its test class and the Id file go, and nothing else calls them.',
       operation: { kind: 'remove_class', object: operation.object, object_label: operation.object_label, class: cls },
       // The logic data operation's own run tag, its Id file's run key (cold review: one source for both pages).
       run_tag: `${CODE}-s6-ef78`,
       removal_of: { request_id: LOGIC_REQUEST_ID, run_tag: `${CODE}-s4-ab12` },
       ...(fileOnly ? {} : { temp_code: { removal_test: LOGIC_TEMP_CODE.removal_test } }),
-      steps: codes(fileOnly ? REMOVE_FILE_ONLY_STEPS : REMOVE_CLASS_STEPS), evidence: [],
+      steps: codes(REMOVE_STEPS_BY_SHAPE[shape]), evidence: [],
       phases: [{ name: 'Data operation', state: fileOnly ? 'passed' : 'interrupted', at: iso(now - HOUR) }, { name: 'Remove the temporary code', state: 'waiting' }],
       details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'removal-manifest.xml', sha256: hash(6) }] },
-      pretend: { scenario: fileOnly ? 'remove_id_file_ok' : 'remove_class_ok' },
+      pretend: { scenario: { whole: 'remove_class_ok', file: 'remove_id_file_ok', class: 'remove_class_no_file_ok' }[shape] },
     },
   };
 }
@@ -498,6 +505,26 @@ export const SCENARIOS = {
   },
   // s40 (O31 to O40): a logic run's pre-check, its data operation by Ids and by its own search, one that stopped
   // and kept its class, and the page that removes that class. Pretend runs, still made up here.
+  // s41d: a logic records_filter correction runs again the count, backup, sample and rehearsal, never the sandbox
+  // tests, so its passing run reports no tests check and the tests evidence stays in use.
+  'pretend-logic-correction-records-filter': {
+    title: 'Pretend corrected logic pre-check: the filter, so the count, backup, sample and rehearsal run again; the sandbox tests stay',
+    kind: 'pretend',
+    build: (now) => {
+      const r = logicPrecheck(now).request;
+      const reruns = EDIT_RERUNS.records_filter;
+      const evidence = [...passedEvidence(now, 2), { check: 'tests', org: 'sandbox', count: 14, passed_at: iso(now - 2 * HOUR + 7 * MIN) }]
+        .map((e) => (reruns.includes(e.check) ? { ...e, voided: true } : e));
+      return { request: { ...r, page: 'correction', version: 2, corrected_at: iso(now - 10 * MIN),
+        headline: `CORRECTED REQUEST ${CODE}: RUNS AGAIN WHAT THE RECORDS FILTER EDIT TOUCHES`,
+        steps: codes(rerunSteps('records_filter', r)), evidence,
+        selected_by: { kind: 'filter', text: 'Gifts at Stage Pledged whose last payment was before 15 November 2026.' },
+        changed: { edit_kind: 'records_filter', from_version: 1, reason: 'The client moved the cutoff to 15 November.',
+          items: [{ what: 'Filter', old: 'last payment before 1 November 2026', new: 'last payment before 15 November 2026' }],
+          still_valid: evidence.filter((e) => !e.voided).map(({ check, passed_at }) => ({ check, passed_at })) },
+        pretend: { scenario: 'logic_records_filter_ok' } } };
+    },
+  },
   'pretend-precheck-logic': {
     title: 'Pretend pre-check before a logic run: sandbox tests, the rehearsal of the class and of its removal',
     kind: 'pretend',
@@ -554,7 +581,45 @@ export const SCENARIOS = {
   'pretend-remove-temp-code-file-only': {
     title: 'Pretend removal when only the Id file is left',
     kind: 'pretend',
-    build: (now) => removeTempCode(now, true),
+    build: (now) => removeTempCode(now, 'file'),
+  },
+  // s41d (data runs): an ids-input run that stopped before upload_ids (a wrong typed count) uploaded no Id file, so
+  // it reports id_file none and kept its deployed class; its removal has no delete_id_file.
+  'pretend-logic-stopped-before-upload': {
+    title: 'Pretend logic run, ids input, that stopped at the typed count before upload_ids: no Id file, its class kept',
+    kind: 'pretend',
+    build: (now) => ({
+      ...logicDataop(now, 'ids'),
+      request: { ...logicDataop(now, 'ids').request, pretend: { scenario: 'logic_stopped_before_upload' } },
+      run: { consumed_at: iso(now - 70 * MIN), picked_up_at: iso(now - 69 * MIN), finished_at: iso(now - HOUR), status: 'succeeded', ok: true, pass: false,
+        summary: 'You typed 1,204, not the 1,240 the terminal found, so the run stopped before upload_ids with nothing changed.' },
+      // As 261 keeps it: the runner leaves id_file none out on ids input (no Id file), so still_left reads the class only.
+      outcome: {
+        changed: 0, input: 'ids',
+        stopped: { already_changed: 0, saved_on_pc: [`data-ops/${CODE}/2026-11-28/backup.csv`], next: 'Queue the removal of GiftStageFixBatch before anything else.' },
+        class_kept: { name: 'GiftStageFixBatch', why: 'the run stopped at the typed count, after deploy_class' },
+        still_left: { class: true, id_file: false },
+      },
+    }),
+  },
+  'pretend-remove-temp-code-class-only': {
+    title: 'Pretend removal when no Id file is left (deleted, never uploaded, or search input): the class and its test class only',
+    kind: 'pretend',
+    build: (now) => removeTempCode(now, 'class'),
+  },
+  // s41d (data runs): a removal whose delete_id_file failed still passed; it reads "finished: PASS, Id file left".
+  'pretend-remove-temp-code-id-file-left': {
+    title: 'Pretend removal that removed the class but failed to delete the Id file',
+    kind: 'pretend',
+    build: (now) => {
+      const s = removeTempCode(now);
+      return {
+        ...s,
+        request: { ...s.request, pretend: { scenario: 'remove_class_id_file_left' } },
+        run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 15 * MIN), status: 'succeeded', ok: true, pass: true },
+        outcome: { remove: { removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest'], test_count: 14, id_file: 'left' }, still_left: { class: false, id_file: true } },
+      };
+    },
   },
   // A5: screen d, the correction page.
   // Each edit kind: the steps and the voided evidence follow EDIT_RERUNS (rerunSteps), never typed by hand.

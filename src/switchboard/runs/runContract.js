@@ -306,10 +306,11 @@ const PAGE_STEPS = {
   },
   // s40b: the removal page (data runs' words), production only; it removes only what find_kept_class finds left.
   [REMOVE_CLASS_PAGE]: {
+    // s41d (data runs' words): "Confirm …", naming only what is left, by the page's steps.
     find_kept_class: { group: 'Production removal', org: 'production', text: (s, r) => (removesClass(r)
-      ? (removesFile(r) ? 'The class, its test class and the Id file are still in production, at the reviewed commit.'
-        : 'The class and its test class are still in production, at the reviewed commit.')
-      : `Only the Id file ${idFileName(r)} is still in production; the class and its test class are gone.`) },
+      ? (removesFile(r) ? 'Confirm the class, its test class and the Id file are still in production, at the reviewed commit.'
+        : 'Confirm the class and its test class are still in production, at the reviewed commit.')
+      : `Confirm the Id file ${idFileName(r)} is still in production.`) },
     validate_removal: { group: 'Production removal', org: 'production', text: (s, r) => `Validate removing them, check-only, with ${removalTest(r)}.` },
     type_count: { group: 'Production removal', org: 'production', text: () => 'You type the number of components the terminal finds to remove; anything else stops with nothing removed.' },
     remove_class: { group: 'Production removal', org: 'production', text: () => 'Quick-deploy exactly what was validated.' },
