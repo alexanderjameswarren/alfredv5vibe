@@ -77,6 +77,10 @@ import {
 //   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary, level, object, production_full_data, count,
 //                  rows, query? } or { ..., ok: false, reason } -> { stored }. An sf_read's rows, before its /result (s89e):
 //                  into switchboard_sf_results for at most 10 minutes, plus a switchboard_sf_read_log row. The run is untouched.
+//                  265 (O46): a read of several queries sends { action_id, run_id, ok, summary, production_full_data,
+//                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] }: one result row and one log row
+//                  per query; a grouped count's rows at most 200; reason only Salesforce's status and error code. Its
+//                  /result reply adds line "sf <id> done: N of M queries" or "sf <id> failed".
 //
 // The pickup key is SWITCHBOARD_PICKUP_KEY: never logged, never in an error, separate from the queue key.
 // ⚠️ verify_jwt must be false in config.toml: /queue has no user token, so the run routes check the JWT themselves.
@@ -261,6 +265,12 @@ function deps(): Deps {
     },
     logSfRead: async (row) => {
       must(await db.from("switchboard_sf_read_log").insert(row));
+    },
+    sfQueriesRan: async (actionId) => {
+      const { count, error } = await db.from("switchboard_sf_read_log").select("id", { count: "exact", head: true })
+        .eq("action_id", actionId).eq("stage", "ran");
+      if (error) throw new Error(error.message);
+      return count ?? 0;
     },
     // sb3_runner-r4q s4: an sf_run's link and request (250). Named columns, so token_hash is never read.
     runLink: async (linkId, userId) =>

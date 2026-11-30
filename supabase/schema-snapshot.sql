@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-30 10:32, through migration 264 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-11-30 13:25, through migration 265 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -13089,6 +13089,317 @@ COMMENT ON FUNCTION "public"."switchboard_settings_guard"() IS 'Switchboard: bef
 
 
 
+CREATE OR REPLACE FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") RETURNS boolean
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $_$
+declare
+  c_name    constant text := '^[A-Za-z][A-Za-z0-9_]{0,79}$';
+  v_ones    jsonb[] := '{}';
+  v_one     jsonb;
+  v_ok      boolean;
+  v_q       jsonb;
+  v_labels  text[] := '{}';
+  v_label   text;
+  v_f       jsonb;
+  v_nodes   jsonb[];
+  v_depths  integer[];
+  v_node    jsonb;
+  v_depth   integer;
+  v_steps   integer;
+  v_conds   jsonb[];
+  v_c       jsonb;
+  v_op      text;
+  v_g       jsonb;
+  v_gf      text;
+  v_gfields text[];
+  v_plain   boolean;
+begin
+  if p_payload is null or jsonb_typeof(p_payload) is distinct from 'object' then
+    return false;
+  end if;
+  -- O42: 32,000 characters, the single read's 8,000 raised with it.
+  if length(p_payload::text) > 32000 then
+    return false;
+  end if;
+
+  if not (p_payload ? 'queries') then
+    -- Today's single read, checked below exactly as live.
+    v_ones := array[p_payload];
+  else
+    -- O42: {alias, production, queries}.
+    if (p_payload - array['alias', 'production', 'queries']) <> '{}'::jsonb then
+      return false;
+    end if;
+    if jsonb_typeof(p_payload->'queries') is distinct from 'array' then
+      return false;
+    end if;
+    if jsonb_array_length(p_payload->'queries') not between 1 and 10 then
+      return false;
+    end if;
+    for v_q in select q from jsonb_array_elements(p_payload->'queries') q loop
+      if jsonb_typeof(v_q) is distinct from 'object' then
+        return false;
+      end if;
+      if (v_q - array['level', 'object', 'objects', 'count', 'fields', 'limit', 'filters', 'label', 'group_by']) <> '{}'::jsonb then
+        return false;
+      end if;
+      -- The label: 1 to 60 characters, none a control character, not blank, unique in the action.
+      if jsonb_typeof(v_q->'label') is distinct from 'string' then
+        return false;
+      end if;
+      v_label := v_q->>'label';
+      if v_label !~ '^[^[:cntrl:]]{1,60}$' or btrim(v_label) = '' or v_label = any(v_labels) then
+        return false;
+      end if;
+      v_labels := v_labels || v_label;
+      -- Today's rules for its level, on the query without its label, group_by and filters, under the action's alias
+      -- and production (a missing one becomes JSON null, which they refuse).
+      v_ones := v_ones || ((v_q - array['label', 'group_by', 'filters'])
+                           || jsonb_build_object('alias', p_payload->'alias', 'production', p_payload->'production'));
+
+      -- O43: the filters, a flat list or a tree, at levels ids and data only.
+      if v_q ? 'filters' then
+        if coalesce(v_q->>'level', '') not in ('ids', 'data') then
+          return false;
+        end if;
+        v_f := v_q->'filters';
+        v_conds := '{}';
+        if jsonb_typeof(v_f) = 'array' then
+          if jsonb_array_length(v_f) not between 1 and 10 then
+            return false;
+          end if;
+          v_conds := array(select e from jsonb_array_elements(v_f) e);
+        elsif jsonb_typeof(v_f) = 'object' then
+          v_nodes := array[v_f];
+          v_depths := array[0];
+          v_steps := 0;
+          while cardinality(v_nodes) > 0 loop
+            v_node := v_nodes[1];
+            v_depth := v_depths[1];
+            v_nodes := v_nodes[2:];
+            v_depths := v_depths[2:];
+            v_steps := v_steps + 1;
+            if v_steps > 200 then
+              return false;
+            end if;
+            if jsonb_typeof(v_node) is distinct from 'object' then
+              return false;
+            end if;
+            if (v_node ? 'all') or (v_node ? 'any') or (v_node ? 'not') then
+              -- all/any/not: one key; at most two levels of them below the top (the top is depth 0).
+              if v_depth > 2 then
+                return false;
+              end if;
+              if (select count(*) from jsonb_object_keys(v_node)) <> 1 then
+                return false;
+              end if;
+              if v_node ? 'not' then
+                v_nodes := v_nodes || array[v_node->'not'];
+                v_depths := v_depths || (v_depth + 1);
+              else
+                v_g := coalesce(v_node->'all', v_node->'any');
+                if jsonb_typeof(v_g) is distinct from 'array' then
+                  return false;
+                end if;
+                if jsonb_array_length(v_g) < 1 then
+                  return false;
+                end if;
+                v_nodes := v_nodes || array(select e from jsonb_array_elements(v_g) e);
+                v_depths := v_depths || array_fill(v_depth + 1, array[jsonb_array_length(v_g)]);
+              end if;
+            else
+              v_conds := v_conds || array[v_node];
+            end if;
+          end loop;
+        else
+          return false;
+        end if;
+        if cardinality(v_conds) not between 1 and 20 then
+          return false;
+        end if;
+        foreach v_c in array v_conds loop
+          if jsonb_typeof(v_c) is distinct from 'object' then
+            return false;
+          end if;
+          if (v_c - array['field', 'op', 'value']) <> '{}'::jsonb or not (v_c ?& array['field', 'op', 'value']) then
+            return false;
+          end if;
+          if jsonb_typeof(v_c->'field') is distinct from 'string' or (v_c->>'field') !~ c_name then
+            return false;
+          end if;
+          if jsonb_typeof(v_c->'op') is distinct from 'string' then
+            return false;
+          end if;
+          v_op := v_c->>'op';
+          if v_op in ('=', '!=', '<', '<=', '>', '>=') then
+            if jsonb_typeof(v_c->'value') not in ('string', 'number', 'boolean', 'null') then
+              return false;
+            end if;
+          elsif v_op in ('in', 'not in') then
+            if jsonb_typeof(v_c->'value') is distinct from 'array' then
+              return false;
+            end if;
+            if jsonb_array_length(v_c->'value') not between 1 and 100 then
+              return false;
+            end if;
+            if exists (select 1 from jsonb_array_elements(v_c->'value') x where jsonb_typeof(x) not in ('string', 'number', 'boolean', 'null')) then
+              return false;
+            end if;
+          elsif v_op = 'like' then
+            -- Exactly one of starts, contains, ends, its text 1 to 100 characters.
+            if jsonb_typeof(v_c->'value') is distinct from 'object' then
+              return false;
+            end if;
+            if (select count(*) from jsonb_object_keys(v_c->'value')) <> 1
+               or ((v_c->'value') - array['starts', 'contains', 'ends']) <> '{}'::jsonb then
+              return false;
+            end if;
+            v_g := (select e.value from jsonb_each(v_c->'value') e);
+            if jsonb_typeof(v_g) is distinct from 'string' then
+              return false;
+            end if;
+            if length(v_g #>> '{}') not between 1 and 100 then
+              return false;
+            end if;
+          else
+            return false;
+          end if;
+        end loop;
+      end if;
+
+      -- O44: group_by, on a count only.
+      if v_q ? 'group_by' then
+        if (v_q->'count') is distinct from 'true'::jsonb then
+          return false;
+        end if;
+        if coalesce(v_q->>'level', '') not in ('ids', 'data') then
+          return false;
+        end if;
+        v_g := v_q->'group_by';
+        if jsonb_typeof(v_g) is distinct from 'array' then
+          return false;
+        end if;
+        if jsonb_array_length(v_g) not between 1 and 2 then
+          return false;
+        end if;
+        v_gfields := '{}';
+        v_plain := false;
+        for v_c in select e from jsonb_array_elements(v_g) e loop
+          if jsonb_typeof(v_c) = 'string' then
+            v_gf := v_c #>> '{}';
+            if v_gf !~ c_name then
+              return false;
+            end if;
+            v_plain := true;
+          elsif jsonb_typeof(v_c) = 'object' then
+            if (v_c - array['field', 'by']) <> '{}'::jsonb or not (v_c ?& array['field', 'by']) then
+              return false;
+            end if;
+            if jsonb_typeof(v_c->'field') is distinct from 'string' or (v_c->>'field') !~ c_name then
+              return false;
+            end if;
+            if (v_c->'by') is distinct from '"month"'::jsonb then
+              return false;
+            end if;
+            v_gf := v_c->>'field';
+            if (v_q->>'level') = 'ids' and v_gf not in ('CreatedDate', 'LastModifiedDate') then
+              return false;
+            end if;
+          else
+            return false;
+          end if;
+          if v_gf = any(v_gfields) then
+            return false;
+          end if;
+          v_gfields := v_gfields || v_gf;
+        end loop;
+        -- Without the month form the level is data.
+        if v_plain and (v_q->>'level') is distinct from 'data' then
+          return false;
+        end if;
+      end if;
+    end loop;
+  end if;
+
+  -- 240's check, ported unchanged but for the length (above) and brackets around each arrow lookup: on the single read,
+  -- or on each query (without label, group_by and filters) under the action's alias and production.
+  foreach v_one in array v_ones loop
+    v_ok := coalesce((
+      (v_one - array['alias', 'production', 'level', 'object', 'objects', 'count', 'fields', 'filters', 'limit']) = '{}'::jsonb
+      and jsonb_typeof(v_one->'alias') = 'string'
+      and (v_one->>'alias') ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$'
+      and jsonb_typeof(v_one->'production') = 'boolean'
+      and coalesce(v_one->>'level', '') in ('objects', 'metadata', 'ids', 'data')
+      -- objects: nothing else.
+      and ((v_one->>'level') <> 'objects' or not (v_one ?| array['object', 'objects', 'count', 'fields', 'filters', 'limit']))
+      -- metadata, ids, data: one object; or, at metadata only, an objects list instead.
+      and ((v_one->>'level') = 'objects'
+           or (case when v_one ? 'objects'
+                    then (v_one->>'level') = 'metadata' and not (v_one ? 'object')
+                         and (case when jsonb_typeof(v_one->'objects') = 'array'
+                                   then jsonb_array_length(v_one->'objects') between 1 and 20
+                                        and jsonb_array_length(v_one->'objects') = jsonb_array_length(jsonb_path_query_array(v_one,
+                                              '$.objects[*] ? (@.type() == "string" && @ like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$")'))
+                                   else false end)
+                    else jsonb_typeof(v_one->'object') = 'string' and (v_one->>'object') ~ '^[A-Za-z][A-Za-z0-9_]{0,79}$'
+               end))
+      -- metadata: the object (or objects) only.
+      and ((v_one->>'level') <> 'metadata' or not (v_one ?| array['count', 'fields', 'filters', 'limit']))
+      -- ids, data: a count, or fields with a row cap; filters optional.
+      and ((v_one->>'level') not in ('ids', 'data') or (
+        (case when v_one ? 'count'
+              then (v_one->'count') = 'true'::jsonb and not (v_one ?| array['fields', 'limit'])
+              else (case when jsonb_typeof(v_one->'limit') = 'number'
+                         then (v_one->>'limit') ~ '^[0-9]+$' and (v_one->>'limit')::numeric between 1 and 1000
+                         else false end)
+                   and (case when jsonb_typeof(v_one->'fields') = 'array'
+                             then jsonb_array_length(v_one->'fields') between 1 and 50
+                                  and jsonb_array_length(v_one->'fields') = jsonb_array_length(jsonb_path_query_array(v_one,
+                                        '$.fields[*] ? (@.type() == "string" && @ like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$")'))
+                             else false end)
+         end)
+        and (not (v_one ? 'filters')
+             or (case when jsonb_typeof(v_one->'filters') = 'array'
+                      then jsonb_array_length(v_one->'filters') between 1 and 10
+                           and jsonb_array_length(v_one->'filters') = jsonb_array_length(jsonb_path_query_array(v_one,
+                                 '$.filters[*] ? (@.type() == "object" && @.field.type() == "string"
+                                                  && @.field like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$"
+                                                  && ((@.op == "=" || @.op == "!=" || @.op == "<" || @.op == "<=" || @.op == ">" || @.op == ">=")
+                                                      && (@.value.type() == "string" || @.value.type() == "number"
+                                                          || @.value.type() == "boolean" || @.value.type() == "null")
+                                                      || @.op == "in" && @.value.type() == "array"
+                                                         && @.value.size() >= 1 && @.value.size() <= 100))'))
+                      else false end))
+        and not coalesce(jsonb_path_exists(v_one,
+              '$.filters[*].keyvalue() ? (!(@.key == "field" || @.key == "op" || @.key == "value"))', '{}'::jsonb, true), true)
+        and not coalesce(jsonb_path_exists(v_one,
+              '$.filters[*] ? (@.op == "in").value[*] ? (@.type() == "object" || @.type() == "array")', '{}'::jsonb, true), true)
+        -- ids: only the three fields come back. Filters may name any field; the helper applies the contract's limit.
+        and ((v_one->>'level') = 'data' or
+          not coalesce(jsonb_path_exists(v_one,
+                '$.fields[*] ? (!(@ == "Id" || @ == "CreatedDate" || @ == "LastModifiedDate"))', '{}'::jsonb, true), true))
+      ))
+    ), false);
+    if not v_ok then
+      return false;
+    end if;
+  end loop;
+  return true;
+exception when others then
+  -- Any shape the steps above didn't foresee is refused, never an error.
+  return false;
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") IS '265 (O42 to O44): whether an sf_read payload is allowed: today''s single read exactly as 240 checked it, or {alias, production, queries: 1 to 10, each a single read''s keys without alias and production, plus label and, on a count, group_by}, its filters a flat list or a tree with not in and like. At most 32,000 characters. Immutable; false, never an error, on any shape. switchboard_actions_sf_read_payload calls it.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."switchboard_stakes"("p_kind" "text", "p_payload" "jsonb") RETURNS "text"
     LANGUAGE "sql" IMMUTABLE
     SET "search_path" TO 'public', 'pg_temp'
@@ -13153,19 +13464,49 @@ CREATE OR REPLACE FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "
     SET "search_path" TO 'public', 'pg_temp'
     AS $$
 declare
-  v_user uuid := auth.uid();
-  v_out  jsonb;
+  v_user  uuid := auth.uid();
+  v_multi boolean;
+  v_n     integer;
+  v_out   jsonb;
 begin
   if v_user is null then
     raise exception 'switchboard_take_sf_result: no signed-in user.' using errcode = '28000';
   end if;
   -- The sweep first, in case the cron job has stopped: nothing expired survives a take.
   delete from public.switchboard_sf_results where expires_at <= now();
-  delete from public.switchboard_sf_results
-   where action_id = p_action_id and user_id = v_user and expires_at > now()
-  returning jsonb_build_object('action_id', action_id, 'rows', rows, 'row_count', row_count, 'truncated', truncated,
-                               'production_full_data', production_full_data, 'created_at', created_at, 'expires_at', expires_at)
-    into v_out;
+  -- 265 (O48): an action with queries gets every query's result at once; a single read keeps today's shape.
+  select coalesce(a.payload ? 'queries', false),
+         case when jsonb_typeof(a.payload -> 'queries') = 'array' then jsonb_array_length(a.payload -> 'queries') end
+    into v_multi, v_n
+    from public.switchboard_actions a where a.id = p_action_id and a.user_id = v_user;
+  if coalesce(v_multi, false) then
+    -- All at once: nothing is taken, or deleted, until every query has stored its row.
+    if (select count(*) from public.switchboard_sf_results
+         where action_id = p_action_id and user_id = v_user and expires_at > now()) is distinct from v_n then
+      return null;
+    end if;
+    with taken as (
+      delete from public.switchboard_sf_results
+       where action_id = p_action_id and user_id = v_user and expires_at > now()
+      returning query_index, label, ok, row_count, rows, truncated, production_full_data, reason)
+    select case when count(*) = 0 then null
+                else jsonb_build_object('action_id', p_action_id, 'results',
+                       jsonb_agg(jsonb_build_object('index', query_index, 'label', label, 'ok', ok, 'count', row_count, 'rows', rows,
+                                                    'truncated', truncated, 'production_full_data', production_full_data)
+                                 || case when ok then '{}'::jsonb else jsonb_build_object('reason', reason) end
+                                 order by query_index)) end
+      into v_out
+      from taken;
+  else
+    with taken as (
+      delete from public.switchboard_sf_results
+       where action_id = p_action_id and user_id = v_user and expires_at > now()
+      returning action_id, query_index, rows, row_count, truncated, production_full_data, created_at, expires_at)
+    select jsonb_build_object('action_id', action_id, 'rows', rows, 'row_count', row_count, 'truncated', truncated,
+                              'production_full_data', production_full_data, 'created_at', created_at, 'expires_at', expires_at)
+      into v_out
+      from taken where query_index = 0;
+  end if;
   return v_out;
 end;
 $$;
@@ -13174,7 +13515,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") IS 'Switchboard: return the rows of the signed-in caller''s sf_read p_action_id and delete them in the same statement, so they come back once; null when there are none, they were taken, or they expired. Every expired result, anyone''s, is deleted first. Called by the Salesforce read fetch tool (spec 10).';
+COMMENT ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") IS 'Switchboard: return the rows of the signed-in caller''s sf_read p_action_id and delete them in the same statement, so they come back once; null when there are none, they were taken, or they expired. Every expired result, anyone''s, is deleted first. Called by the Salesforce read fetch tool (spec 10). 265 (O48): for an action with queries, {action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason when not ok}]} ordered by index, every query''s row taken at once, and null (nothing deleted) until every query has stored its row; a single read keeps today''s shape.';
 
 
 
@@ -22730,31 +23071,7 @@ END)), false))),
     CONSTRAINT "switchboard_actions_sf_dataquery_payload" CHECK ((("kind" <> 'sf_dataquery'::"text") OR COALESCE("public"."switchboard_dataquery_payload_ok"("payload", "project_code"), false))),
     CONSTRAINT "switchboard_actions_sf_datawrite_click" CHECK ((("kind" <> 'sf_datawrite'::"text") OR "needs_click")),
     CONSTRAINT "switchboard_actions_sf_datawrite_payload" CHECK ((("kind" <> 'sf_datawrite'::"text") OR COALESCE("public"."switchboard_datawrite_payload_ok"("payload", "project_code"), false))),
-    CONSTRAINT "switchboard_actions_sf_read_payload" CHECK ((("kind" <> 'sf_read'::"text") OR COALESCE(((("payload" - ARRAY['alias'::"text", 'production'::"text", 'level'::"text", 'object'::"text", 'objects'::"text", 'count'::"text", 'fields'::"text", 'filters'::"text", 'limit'::"text"]) = '{}'::"jsonb") AND ("length"(("payload")::"text") <= 8000) AND ("jsonb_typeof"(("payload" -> 'alias'::"text")) = 'string'::"text") AND (("payload" ->> 'alias'::"text") ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$'::"text") AND ("jsonb_typeof"(("payload" -> 'production'::"text")) = 'boolean'::"text") AND (COALESCE(("payload" ->> 'level'::"text"), ''::"text") = ANY (ARRAY['objects'::"text", 'metadata'::"text", 'ids'::"text", 'data'::"text"])) AND ((("payload" ->> 'level'::"text") <> 'objects'::"text") OR (NOT ("payload" ?| ARRAY['object'::"text", 'objects'::"text", 'count'::"text", 'fields'::"text", 'filters'::"text", 'limit'::"text"]))) AND ((("payload" ->> 'level'::"text") = 'objects'::"text") OR
-CASE
-    WHEN ("payload" ? 'objects'::"text") THEN ((("payload" ->> 'level'::"text") = 'metadata'::"text") AND (NOT ("payload" ? 'object'::"text")) AND
-    CASE
-        WHEN ("jsonb_typeof"(("payload" -> 'objects'::"text")) = 'array'::"text") THEN ((("jsonb_array_length"(("payload" -> 'objects'::"text")) >= 1) AND ("jsonb_array_length"(("payload" -> 'objects'::"text")) <= 20)) AND ("jsonb_array_length"(("payload" -> 'objects'::"text")) = "jsonb_array_length"("jsonb_path_query_array"("payload", '$."objects"[*]?(@.type() == "string" && @ like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$")'::"jsonpath"))))
-        ELSE false
-    END)
-    ELSE (("jsonb_typeof"(("payload" -> 'object'::"text")) = 'string'::"text") AND (("payload" ->> 'object'::"text") ~ '^[A-Za-z][A-Za-z0-9_]{0,79}$'::"text"))
-END) AND ((("payload" ->> 'level'::"text") <> 'metadata'::"text") OR (NOT ("payload" ?| ARRAY['count'::"text", 'fields'::"text", 'filters'::"text", 'limit'::"text"]))) AND ((("payload" ->> 'level'::"text") <> ALL (ARRAY['ids'::"text", 'data'::"text"])) OR (
-CASE
-    WHEN ("payload" ? 'count'::"text") THEN ((("payload" -> 'count'::"text") = 'true'::"jsonb") AND (NOT ("payload" ?| ARRAY['fields'::"text", 'limit'::"text"])))
-    ELSE (
-    CASE
-        WHEN ("jsonb_typeof"(("payload" -> 'limit'::"text")) = 'number'::"text") THEN ((("payload" ->> 'limit'::"text") ~ '^[0-9]+$'::"text") AND (((("payload" ->> 'limit'::"text"))::numeric >= (1)::numeric) AND ((("payload" ->> 'limit'::"text"))::numeric <= (1000)::numeric)))
-        ELSE false
-    END AND
-    CASE
-        WHEN ("jsonb_typeof"(("payload" -> 'fields'::"text")) = 'array'::"text") THEN ((("jsonb_array_length"(("payload" -> 'fields'::"text")) >= 1) AND ("jsonb_array_length"(("payload" -> 'fields'::"text")) <= 50)) AND ("jsonb_array_length"(("payload" -> 'fields'::"text")) = "jsonb_array_length"("jsonb_path_query_array"("payload", '$."fields"[*]?(@.type() == "string" && @ like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$")'::"jsonpath"))))
-        ELSE false
-    END)
-END AND ((NOT ("payload" ? 'filters'::"text")) OR
-CASE
-    WHEN ("jsonb_typeof"(("payload" -> 'filters'::"text")) = 'array'::"text") THEN ((("jsonb_array_length"(("payload" -> 'filters'::"text")) >= 1) AND ("jsonb_array_length"(("payload" -> 'filters'::"text")) <= 10)) AND ("jsonb_array_length"(("payload" -> 'filters'::"text")) = "jsonb_array_length"("jsonb_path_query_array"("payload", '$."filters"[*]?(((@.type() == "object" && @."field".type() == "string") && @."field" like_regex "^[A-Za-z][A-Za-z0-9_]{0,79}$") && ((((((@."op" == "=" || @."op" == "!=") || @."op" == "<") || @."op" == "<=") || @."op" == ">") || @."op" == ">=") && (((@."value".type() == "string" || @."value".type() == "number") || @."value".type() == "boolean") || @."value".type() == "null") || ((@."op" == "in" && @."value".type() == "array") && @."value".size() >= 1) && @."value".size() <= 100))'::"jsonpath"))))
-    ELSE false
-END) AND (NOT COALESCE("jsonb_path_exists"("payload", '$."filters"[*].keyvalue()?(!((@."key" == "field" || @."key" == "op") || @."key" == "value"))'::"jsonpath", '{}'::"jsonb", true), true)) AND (NOT COALESCE("jsonb_path_exists"("payload", '$."filters"[*]?(@."op" == "in")."value"[*]?(@.type() == "object" || @.type() == "array")'::"jsonpath", '{}'::"jsonb", true), true)) AND ((("payload" ->> 'level'::"text") = 'data'::"text") OR (NOT COALESCE("jsonb_path_exists"("payload", '$."fields"[*]?(!((@ == "Id" || @ == "CreatedDate") || @ == "LastModifiedDate"))'::"jsonpath", '{}'::"jsonb", true), true)))))), false))),
+    CONSTRAINT "switchboard_actions_sf_read_payload" CHECK ((("kind" <> 'sf_read'::"text") OR "public"."switchboard_sf_read_payload_ok"("payload"))),
     CONSTRAINT "switchboard_actions_sf_run_click" CHECK ((("kind" <> 'sf_run'::"text") OR "needs_click")),
     CONSTRAINT "switchboard_actions_sf_run_payload" CHECK ((("kind" <> 'sf_run'::"text") OR COALESCE((("jsonb_typeof"("payload") = 'object'::"text") AND ("jsonb_typeof"(("payload" -> 'link_id'::"text")) = 'string'::"text") AND (("payload" ->> 'link_id'::"text") ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::"text") AND ("octet_length"(("payload")::"text") <= 200000)), false))),
     CONSTRAINT "switchboard_actions_sql_payload" CHECK ((("kind" <> 'sql'::"text") OR ("jsonb_typeof"(("payload" -> 'sql'::"text")) = 'string'::"text"))),
@@ -22862,7 +23179,7 @@ COMMENT ON CONSTRAINT "switchboard_actions_sf_datawrite_payload" ON "public"."sw
 
 
 
-COMMENT ON CONSTRAINT "switchboard_actions_sf_read_payload" ON "public"."switchboard_actions" IS 'sf_read payload (spec 10): alias, production, level, object (or objects, 1 to 20, at metadata only), count or fields with limit, filters; never SOQL. At ids only Id, CreatedDate and LastModifiedDate come back; ids filters may name any field, and the desktop helper limits them to those three unless the org''s contractAllowsClaude is on (switchboard_prod-w3k spec 7).';
+COMMENT ON CONSTRAINT "switchboard_actions_sf_read_payload" ON "public"."switchboard_actions" IS 'sf_read payload (spec 10, 265): switchboard_sf_read_payload_ok. A single read: alias, production, level, object (or objects, 1 to 20, at metadata only), count or fields with limit, filters; or {alias, production, queries} (1 to 10, each labelled; group_by on a count; filters a flat list or a tree). Never SOQL. At ids only Id, CreatedDate and LastModifiedDate come back; ids filters may name any field, and the desktop helper limits them to those three unless the org''s contractAllowsClaude is on (switchboard_prod-w3k spec 7).';
 
 
 
@@ -23466,10 +23783,12 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_read_log" (
     "error" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "objects" "jsonb",
+    "group_by" "jsonb",
     CONSTRAINT "switchboard_sf_read_log_alias_length" CHECK ((("length"("org_alias") >= 1) AND ("length"("org_alias") <= 80))),
     CONSTRAINT "switchboard_sf_read_log_count" CHECK ((("row_count" IS NULL) OR ("row_count" >= 0))),
     CONSTRAINT "switchboard_sf_read_log_fields_array" CHECK ((("fields" IS NULL) OR ("jsonb_typeof"("fields") = 'array'::"text"))),
-    CONSTRAINT "switchboard_sf_read_log_filters_array" CHECK ((("filters" IS NULL) OR ("jsonb_typeof"("filters") = 'array'::"text"))),
+    CONSTRAINT "switchboard_sf_read_log_filters_shape" CHECK ((("filters" IS NULL) OR ("jsonb_typeof"("filters") = ANY (ARRAY['array'::"text", 'object'::"text"])))),
+    CONSTRAINT "switchboard_sf_read_log_group_by_array" CHECK ((("group_by" IS NULL) OR ("jsonb_typeof"("group_by") = 'array'::"text"))),
     CONSTRAINT "switchboard_sf_read_log_level" CHECK ((("level" IS NULL) OR ("level" = ANY (ARRAY['objects'::"text", 'metadata'::"text", 'ids'::"text", 'data'::"text"])))),
     CONSTRAINT "switchboard_sf_read_log_objects_array" CHECK ((("objects" IS NULL) OR ("jsonb_typeof"("objects") = 'array'::"text"))),
     CONSTRAINT "switchboard_sf_read_log_query_length" CHECK ((("query_text" IS NULL) OR ("length"("query_text") <= 20000))),
@@ -23516,7 +23835,7 @@ COMMENT ON COLUMN "public"."switchboard_sf_read_log"."fields" IS 'The fields ask
 
 
 
-COMMENT ON COLUMN "public"."switchboard_sf_read_log"."filters" IS 'The filters asked for, a json array of {field, op, value}.';
+COMMENT ON COLUMN "public"."switchboard_sf_read_log"."filters" IS 'The filters asked for: a json array of {field, op, value}, or (265) the tree as asked, {all}, {any}, {not} or one condition.';
 
 
 
@@ -23540,6 +23859,10 @@ COMMENT ON COLUMN "public"."switchboard_sf_read_log"."objects" IS 'The objects a
 
 
 
+COMMENT ON COLUMN "public"."switchboard_sf_read_log"."group_by" IS 'The group_by asked on a count (265): a json array of field names and {field, by: "month"}; null when none. Never rows.';
+
+
+
 CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_results" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "user_id" "uuid" DEFAULT "auth"."uid"() NOT NULL,
@@ -23550,7 +23873,14 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_results" (
     "production_full_data" boolean DEFAULT false NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "expires_at" timestamp with time zone DEFAULT ("now"() + '00:10:00'::interval) NOT NULL,
+    "query_index" integer DEFAULT 0 NOT NULL,
+    "label" "text",
+    "ok" boolean DEFAULT true NOT NULL,
+    "reason" "text",
     CONSTRAINT "switchboard_sf_results_count" CHECK (("row_count" >= 0)),
+    CONSTRAINT "switchboard_sf_results_label" CHECK ((("label" IS NULL) OR ((("length"("label") >= 1) AND ("length"("label") <= 60)) AND ("label" !~ '[[:cntrl:]]'::"text")))),
+    CONSTRAINT "switchboard_sf_results_query_index" CHECK ((("query_index" >= 0) AND ("query_index" <= 9))),
+    CONSTRAINT "switchboard_sf_results_reason" CHECK ((("ok" AND ("reason" IS NULL)) OR ((NOT "ok") AND ("reason" IS NOT NULL) AND (("length"("reason") >= 1) AND ("length"("reason") <= 2000))))),
     CONSTRAINT "switchboard_sf_results_rows_array" CHECK (("jsonb_typeof"("rows") = 'array'::"text")),
     CONSTRAINT "switchboard_sf_results_rows_cap" CHECK (
 CASE
@@ -23576,7 +23906,7 @@ COMMENT ON COLUMN "public"."switchboard_sf_results"."user_id" IS 'Owner. Set exp
 
 
 
-COMMENT ON COLUMN "public"."switchboard_sf_results"."action_id" IS 'The sf_read action these rows answer. One result per action.';
+COMMENT ON COLUMN "public"."switchboard_sf_results"."action_id" IS 'The sf_read action these rows answer. One result per query (265): unique with query_index.';
 
 
 
@@ -23601,6 +23931,22 @@ COMMENT ON COLUMN "public"."switchboard_sf_results"."created_at" IS 'When the ru
 
 
 COMMENT ON COLUMN "public"."switchboard_sf_results"."expires_at" IS 'When it goes: at most 10 minutes after created_at. An expired row is never returned and is deleted by the next take or the minute''s prune.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_sf_results"."query_index" IS 'Which of the action''s queries this answers, 0 to 9, in the order asked (265). A single read is 0.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_sf_results"."label" IS 'The query''s label as asked (265); null for a single read.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_sf_results"."ok" IS 'False when this query failed (265); its rows are then empty and reason says why. A single read that stored rows is true.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_sf_results"."reason" IS 'Why the query failed, at most 2000 characters, ids and emails already blanked by the helper; null exactly when ok (265).';
 
 
 
@@ -26353,7 +26699,7 @@ ALTER TABLE ONLY "public"."switchboard_sf_read_log"
 
 
 ALTER TABLE ONLY "public"."switchboard_sf_results"
-    ADD CONSTRAINT "switchboard_sf_results_one_per_action" UNIQUE ("action_id");
+    ADD CONSTRAINT "switchboard_sf_results_one_per_query" UNIQUE ("action_id", "query_index");
 
 
 
@@ -32323,6 +32669,12 @@ GRANT ALL ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") TO "s
 REVOKE ALL ON FUNCTION "public"."switchboard_settings_guard"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_settings_guard"() TO "authenticated";
 GRANT ALL ON FUNCTION "public"."switchboard_settings_guard"() TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") TO "service_role";
 
 
 

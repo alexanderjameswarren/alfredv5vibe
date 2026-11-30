@@ -3775,13 +3775,27 @@ export function createMcpServer(token: string) {
         "level: objects (the object list; nothing else), metadata (one object's describe, or with objects up to 20 objects' describes in one link, e.g. every object a preflight needs), ids (count, or fields from Id, CreatedDate and LastModifiedDate only; its filters may name any field, but the helper limits them to those three unless the org's contract allows client data to reach Claude) or data (any fields; needs the org's data level, and on production its own full-data setting). " +
         "production: true when the org is production; the helper refuses when Salesforce or orgs.json says otherwise. Production with level data is PRODUCTION FULL DATA: the page says so in red and the result is stamped. " +
         "filters: up to 10, ANDed: {field, op, value}, op one of = != < <= > >= with one plain value, or in with 1 to 100 values; no dots, so no relationship fields. limit: 1 to 1000, with fields. " +
-        "Limits: the kill switch (sf_reads_enabled) and a budget of 20 reads per 10 minutes and 200 a day; a READ BUDGET EXCEEDED error means stop and report, never retry. Every attempt is logged, never rows. " +
-        "Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (sf <action id> done or failed) arrives in this chat by itself; then call get_switchboard_sf_result once. " +
+        "SEVERAL QUERIES UNDER ONE CLICK: put the queries a hypothesis needs in one read. Pass alias, production and queries (1 to 10) instead of level and the rest; each query is a single read's level, object or objects, count, fields, limit and filters, plus label (1 to 60 characters, unique) and, on a count, group_by. " +
+        "A query's filters may be the flat list or a tree: a condition {field, op, value}, {all: [nodes]}, {any: [nodes]} or {not: node}, at most two levels of all/any/not below the top and 20 conditions in all; ops add not in (1 to 100 values) and like, whose value is exactly one of {starts: text}, {contains: text}, {ends: text}. " +
+        "group_by: one or two entries, each a field name (level data) or {field, by: \"month\"}; at level ids only {field: \"CreatedDate\" or \"LastModifiedDate\", by: \"month\"}. A grouped count returns at most 200 groups, as rows {<field> or <field>_year and <field>_month, count}. One bad query refuses the whole read before anything runs. " +
+        "Limits: the kill switch (sf_reads_enabled) and a budget of 20 reads per 10 minutes and 200 a day (a read of several queries counts once); a READ BUDGET EXCEEDED error means stop and report, never retry. Every attempt is logged, never rows. " +
+        "Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (sf <action id> done or failed; for several queries, sf <action id> done: N of M queries) arrives in this chat by itself; then call get_switchboard_sf_result once. " +
         "NEVER pass rows to a CLI prompt or paste them into a report: summarise instead. Tier 2.",
       inputSchema: {
         alias: z.string().describe("The org alias, as in orgs.json."),
         production: z.boolean().describe("Whether the org is production. A wrong answer is refused by the helper."),
-        level: z.enum(["objects", "metadata", "ids", "data"]).describe("objects, metadata, ids or data."),
+        level: z.enum(["objects", "metadata", "ids", "data"]).optional().describe("objects, metadata, ids or data. A single read only; with queries, each query has its own."),
+        queries: z.array(z.object({
+          label: z.string(),
+          level: z.enum(["objects", "metadata", "ids", "data"]),
+          object: z.string().optional(),
+          objects: z.array(z.string()).optional(),
+          count: z.boolean().optional(),
+          fields: z.array(z.string()).optional(),
+          limit: z.number().int().optional(),
+          filters: z.any().optional(),
+          group_by: z.array(z.any()).optional(),
+        }).passthrough()).optional().describe("Several queries under one click, 1 to 10, instead of level and the rest. Each: label (1 to 60 characters, unique), a single read's keys, filters as a list or a tree, and group_by on a count."),
         object: z.string().optional().describe("One API name, e.g. Contact or Donation__c. Not for objects."),
         objects: z.array(z.string()).optional().describe("metadata only, instead of object: 1 to 20 API names, each once, described in one read."),
         count: z.boolean().optional().describe("true for SELECT COUNT(), with no fields and no limit. ids and data only."),
@@ -3921,6 +3935,7 @@ export function createMcpServer(token: string) {
       description:
         "Take the rows of one Salesforce read queued with queue_switchboard_sf_read, after its sf <action id> done line. ROWS COME BACK ONCE AND ARE DELETED from Alfred as they are returned; anything not taken is deleted 10 minutes after the read. " +
         "A production full-data result starts with stamp: PRODUCTION FULL DATA. Returns { stamp?, action_id, row_count, truncated, rows, note }; for a count read, row_count is the count and rows is empty. " +
+        "A read of several queries returns every query's result at once, { stamp?, action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason?}], note }, ordered by index; a failed query's reason is Salesforce's status and error code only. Nothing comes back until every query has stored its result. " +
         "With nothing to take it says which: state not finished (wait for the line), failed (with the run's summary, e.g. the helper's refusal), cancelled, or gone (already taken or expired; queue the read again if still needed). " +
         "Summarise what the rows show; don't repeat raw rows, and never put them in a CLI prompt. Tier 1.",
       inputSchema: {

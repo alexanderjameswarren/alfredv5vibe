@@ -214,6 +214,55 @@ s45 (spec 17.25): data runs' step texts for multi, delete, insert, undelete and 
 
 Next: Alex runs gitpush Checkpoint of s45. Then C2 (s24), once its gates are met (spec 14.2).
 
+s46, 5.pg1 (spec 17.26): migration 265.
+- What it does: switchboard_sf_read_payload_ok, a single read exactly as 240's, or 1 to 10 queries with labels, filter trees, not in, like and group_by, at 32,000 characters. Results gain query_index, label, ok and reason, unique per query. The read log gains group_by. The take returns every query's result at once, or null until all are stored.
+- Test 16 written. One cold review, its fix in. 28 and 2 statements, checks clean.
+- Pending file deleted. 265 queued for its dry run, action 422296b1-e7ec-4c78-a990-491adc7ed75e.
+- The db:table (×3), db:fn (×2) and db:migration:265 claims are held until the Checkpoint.
+
+Next: Alex approves 265, then asks for test 16. Checkpoint (265, test 16, spec, progress) releases the db: claims. Then s47, then C2 (s24), once its gates are met (spec 14.2).
+
+s47, 5.pg1 (spec 17.27): 265 applied (run 15047ad0, CONFORMANT); live bodies equal 265's; test 16 queued with --test, action 3b1d702d-61d4-4ba5-aeaf-3a6d63206198.
+- Built: the runner's /sf-result for several queries (one result and one log row per query, the 200-group cap, the reason only a status and code) and the "done: N of M queries" line in /result's reply; queue_switchboard_sf_read with queries; get_switchboard_sf_result's results; the approve page for several queries; the salesforce-workflow reads section (2026-11-30a); overwatch 2026-11-30a.
+- Tests: app 4178 (7 skipped), runner 211, tools 120, mcp 55, scripts 77. Screenshot of a three-query read in desktop Chrome. One cold review, its fixes in.
+- Deployed: mcp v246 and switchboard-runner v36, each answering its own 401.
+- The chat line's new shape needs the extension (switchboard repo) to post it; until then the chat gets "sf <id> done".
+
+Next: test 16's result, then Alex runs gitpush Checkpoint (265, test 16, s47's files, spec, progress), which releases the db: claims. A switchboard step for the helper's body and the extension's line. Then C2 (s24), once its gates are met (spec 14.2).
+
+s47b, 5.pg1 (spec 17.26):
+- Test 16 failed to parse (run a7175a9b, "mismatched parentheses"): 32 payload cases each had an extra ")" before the allowed flag (two in m_tree_20 and m_tree_21). Only those were fixed, each case's meaning kept.
+- Proved by a per-statement bracket count and by Postgres 17's parser (libpg_query), the DO body and its 77 expressions included.
+- Requeued, action e63df4e2-523c-4cef-8f2c-2b3173ff1c8e. The parse check is now part of the routine before any queue.
+
+Next: test 16's result, then Alex runs gitpush Checkpoint (s46's and s47's files with this fix), which releases the db: claims. Then the switchboard step for the helper's body and the extension's line, then C2 (s24), once its gates are met (spec 14.2).
+
+Test 16's step, after 265 is applied:
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: none
+- SQL: switchboard_actions, switchboard_sf_results, switchboard_sf_read_log, switchboard_settings (test 16 with --test, undone; no db: items)
+Estimated run: 10m
+
+s47, the runner and tools for several queries (O46 to O48), after 265 is applied:
+
+Scope of this step:
+- create: nothing
+- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/switchboard-runner/index.ts, supabase/functions/_shared/tools/switchboard.ts, supabase/functions/_shared/tools/switchboard.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, the function that serves the approve page, .claude/skills/salesforce-workflow/SKILL.md, .claude/skills/overwatch/SKILL.md, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner, and any other function that serves the approve page
+- SQL: none
+Estimated run: 60m
+- What it covers:
+  - The runner's /sf-result takes the results, writes one result row and one read-log row per query, and caps a grouped count at 200 rows.
+  - queue_switchboard_sf_read and get_switchboard_sf_result take the results shape.
+  - The approve page shows several queries, as Alex approved.
+  - The salesforce-workflow reads section is updated.
+  - The repo's overwatch skill goes to 2026-11-30a.
+
 Test 15's step (done at s44b), after 264 is applied:
 
 Scope of this step:
@@ -402,3 +451,6 @@ Estimated run: 20m
 | s44 | Level and md5, claims, number 264, skill, build 264 and smoke, test 15, checks, spec, cold review and fixes, write 264 in two parts, cmp, delete pending, queue, progress, report | 10:16:55 | 10:27:00 | 10m05s |
 | s44b | md5, queue test 15, skill fix, spec, progress, report | 10:29:07 | 10:29:45 | 0m38s |
 | s45 | Step texts by kind, w27 read, scenarios, tests, full suites, spec, cold review and fixes, deploy both, startup, progress, report | 11:21:56 | 11:30:00 | 8m04s |
+| s46 | Drift reads, claims, number, 265 and test 16, checks, cold review and fix, queue, spec, progress, report | 12:22:32 | 12:35:50 | 13m18s |
+| s47 | Live check, test 16 queued, runner, tools, mcp, page, skills, tests, screenshot, cold review and fixes, deploy both, progress, report | 12:42:09 | 12:59:50 | 17m41s |
+| s47b | Find the brackets, fix 32 cases, bracket count, libpg_query parse and its proof, requeue, spec, progress, report | 13:12:48 | 13:16:33 | 3m45s |

@@ -114,10 +114,12 @@ export type Deps = {
   stakes(kind: string, payload: Record<string, unknown>): Promise<"change" | "none" | null>;
   /** switchboard_settings.sf_reads_enabled for the user; false when there is no row (s89e). */
   sfReadsEnabled(userId: string): Promise<boolean>;
-  /** One switchboard_sf_results row; conflict true when the action already has one. */
-  insertSfResult(row: Record<string, unknown>): Promise<{ conflict: boolean }>;
-  /** One switchboard_sf_read_log row. Never rows. */
-  logSfRead(row: Record<string, unknown>): Promise<void>;
+  /** switchboard_sf_results rows, one insert (all or none); conflict true when one is already stored (265: per query). */
+  insertSfResult(row: Record<string, unknown> | Record<string, unknown>[]): Promise<{ conflict: boolean }>;
+  /** switchboard_sf_read_log rows, one insert. Never rows. */
+  logSfRead(row: Record<string, unknown> | Record<string, unknown>[]): Promise<void>;
+  /** 265 (O48): how many of an action's queries ran, from its read log's ran rows. */
+  sfQueriesRan(actionId: string): Promise<number>;
   /** sb3_runner-r4q s4: the user's switchboard_run_links row by id, every column but token_hash; null when missing. */
   runLink(linkId: string, userId: string): Promise<Record<string, unknown> | null>;
   /** The user's switchboard_run_requests row by id, whole; null when missing. */
@@ -1366,12 +1368,25 @@ async function handleResult(req: Request, deps: Deps, now: number): Promise<Resp
   // s89e: a read's rows went to /sf-result; its run keeps the summary only, never the window's output. An sf_dataop
   // likewise (O8): its receipt goes to Alfred as a clip push (D6).
   if (a.kind === "sf_read" || a.kind === "sf_dataop") output = undefined;
+  // 265 (O48): a read of several queries answers its chat line, "done: N of M queries" counted from its read log.
+  const queries = a.kind === "sf_read" && Array.isArray(a.payload?.queries) ? (a.payload.queries as unknown[]).length : 0;
+  // Never in the way of closing the run: a count that can't be read gives today's line.
+  let ran: number | null = 0;
+  if (queries && body.ok) {
+    try {
+      const n = await deps.sfQueriesRan(a.id);
+      ran = n >= 0 && n <= queries ? n : null;
+    } catch {
+      ran = null;
+    }
+  }
   await deps.finishRun(r.id, {
     summary, result: { ok: body.ok, ...(exitCode === undefined ? {} : { exit_code: exitCode }), ...(output === undefined ? {} : { output }) },
     finished_at: new Date(now).toISOString(),
   });
   await deps.setStatus(a.id, body.ok ? "succeeded" : "failed");
-  return json({ ok: true, action_id: a.id, run_id: r.id, status: body.ok ? "succeeded" : "failed" });
+  return json({ ok: true, action_id: a.id, run_id: r.id, status: body.ok ? "succeeded" : "failed",
+                ...(queries ? { line: sfQueriesLine(a.id, body.ok === true, ran, queries) } : {}) });
 }
 
 /** The largest count an sf_dataquery reports, as the database's switchboard_runs_dataquery_result allows. */
@@ -1579,6 +1594,9 @@ async function handleSfResult(req: Request, deps: Deps): Promise<Response> {
   }
 
   const p = (a.payload ?? {}) as Record<string, unknown>;
+  // 265 (O46): a read of several queries sends results, one per query; a single read sends rows, as today.
+  if (Array.isArray(p.queries)) return sfResultQueries(a, p, body, summary, deps);
+  if (body.results !== undefined) return json({ ok: false, error: "a single read sends rows, not results." }, 400);
   const log = (stage: "ran" | "failed", extra: Record<string, unknown>) => deps.logSfRead({
     user_id: a.user_id, action_id: a.id, stage,
     org_alias: typeof p.alias === "string" && p.alias ? p.alias.slice(0, 80) : "?",
@@ -1617,6 +1635,146 @@ async function handleSfResult(req: Request, deps: Deps): Promise<Response> {
   await log("ran", { row_count: rowCount, error: null });
   return json({ ok: true, action_id: a.id, stored: true, row_count: rowCount, truncated: all.length > MAX_SF_ROWS });
 }
+
+/** The most rows a grouped count returns (O46); more is refused. */
+export const MAX_SF_GROUPS = 200;
+/** A failed query's reason: Salesforce's status and error code only, never its message text, e.g. "400 INVALID_FIELD". */
+export const SF_REASON = /^(?:[0-9]{3} )?[A-Z][A-Z0-9_]{1,79}$/;
+const RESULT_KEYS = ["index", "label", "ok", "count", "rows", "truncated", "reason", "query"];
+
+/** A grouped count's row keys, in order: each plain field, or <field>_year and <field>_month, then count. Null: not grouped. */
+export function groupKeys(groupBy: unknown): string[] | null {
+  if (!Array.isArray(groupBy)) return null;
+  return [...groupBy.flatMap((g) => typeof g === "string" ? [g]
+    : [`${(g as { field: string }).field}_year`, `${(g as { field: string }).field}_month`]), "count"];
+}
+
+/** Why a several-queries /sf-result body can't be kept, or null (O46). */
+export function sfResultsProblem(queries: Record<string, unknown>[], body: Record<string, unknown>): string | null {
+  for (const k of ["level", "object", "objects", "rows", "count"]) {
+    if (body[k] !== undefined) return `a read of several queries sends ${k} per query, in results, not at the top.`;
+  }
+  const res = body.results;
+  if (body.ok === false) {
+    return res === undefined ? null : "ok is false only when the helper refused before reading, so it sends no results.";
+  }
+  if (!Array.isArray(res) || res.length !== queries.length) {
+    return `results must hold one entry per query: ${queries.length}.`;
+  }
+  const seen = new Set<number>();
+  for (const x of res as unknown[]) {
+    if (!isPlain(x)) return "each result must be {index, label, ok, count, rows, truncated, reason?}.";
+    const bad = Object.keys(x).filter((k) => !RESULT_KEYS.includes(k));
+    if (bad.length) return `a result does not take ${bad.join(", ")}.`;
+    const i = x.index as number;
+    if (!Number.isInteger(i) || i < 0 || i >= queries.length || seen.has(i)) {
+      return `each result's index must be one of 0 to ${queries.length - 1}, once.`;
+    }
+    seen.add(i);
+    const q = queries[i];
+    if (x.label !== q.label) return `result ${i}'s label must be its query's, "${q.label}".`;
+    if (typeof x.ok !== "boolean") return `result ${i}'s ok must be true or false.`;
+    if (x.query !== undefined && typeof x.query !== "string") return `result ${i}'s query must be text.`;
+    if (!x.ok) {
+      if (typeof x.reason !== "string" || !SF_REASON.test(x.reason)) {
+        return `result ${i}'s reason must be Salesforce's status and error code only (e.g. "400 INVALID_FIELD"), never its message.`;
+      }
+      if (x.rows !== undefined && !(Array.isArray(x.rows) && x.rows.length === 0)) return `result ${i} failed, so it has no rows.`;
+      continue;
+    }
+    if (x.reason !== undefined) return `result ${i} ran, so it has no reason.`;
+    if (!Array.isArray(x.rows) || !x.rows.every(isRow)) return `result ${i}'s rows must be a list of objects.`;
+    if (!(Number.isInteger(x.count) && (x.count as number) >= 0)) return `result ${i}'s count must be a whole number.`;
+    if (x.truncated !== undefined && typeof x.truncated !== "boolean") return `result ${i}'s truncated must be true or false.`;
+    const keys = groupKeys(q.group_by);
+    if (keys) {
+      const rows = x.rows as Record<string, unknown>[];
+      if (rows.length > MAX_SF_GROUPS) {
+        return `result ${i} (${q.label}) has ${rows.length} groups; a grouped count returns at most ${MAX_SF_GROUPS}.`;
+      }
+      const want = [...keys].sort().join(",");
+      if (!rows.every((row) => Object.keys(row).sort().join(",") === want && Number.isInteger(row.count) && (row.count as number) >= 0)) {
+        return `each row of result ${i} (${q.label}) must be {${keys.join(", ")}}, count a whole number.`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * O46: a read of several queries. One switchboard_sf_results row per query (one insert, all or none) and one
+ * switchboard_sf_read_log row per query, each with its own query text, count, error, filters (the tree as asked) and
+ * group_by. The run is untouched, as for a single read. ok false: the helper refused before reading; nothing is stored.
+ */
+async function sfResultQueries(
+  a: Picked["action"], p: Record<string, unknown>, body: Record<string, unknown>, summary: string, deps: Deps,
+): Promise<Response> {
+  const queries = p.queries as Record<string, unknown>[];
+  const problem = sfResultsProblem(queries, body);
+  if (problem) return json({ ok: false, error: problem }, 400);
+  const alias = typeof p.alias === "string" && p.alias ? p.alias.slice(0, 80) : "?";
+  const logRow = (q: Record<string, unknown>, stage: "ran" | "failed", extra: Record<string, unknown>) => ({
+    user_id: a.user_id, action_id: a.id, stage, org_alias: alias,
+    level: LEVELS.includes(q.level as string) ? q.level : null,
+    object: typeof q.object === "string" ? q.object : null,
+    objects: Array.isArray(q.objects) ? q.objects : null,
+    fields: Array.isArray(q.fields) ? q.fields : null,
+    filters: Array.isArray(q.filters) || isPlain(q.filters) ? q.filters : null,
+    group_by: Array.isArray(q.group_by) ? q.group_by : null,
+    query_text: null, row_count: null, error: null,
+    ...extra,
+  });
+
+  if (!(await deps.sfReadsEnabled(a.user_id))) {
+    const error = "refused: Salesforce reads are switched off (switchboard_settings.sf_reads_enabled).";
+    await deps.logSfRead(queries.map((q) => logRow(q, "failed", { error })));
+    return json({ ok: false, error }, 409);
+  }
+  if (!body.ok) {
+    const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason : summary;
+    const error = blankIds(reason.replace(/\s+/g, " ").trim()).slice(0, MAX_SF_ERROR);
+    await deps.logSfRead(queries.map((q) => logRow(q, "failed", { error })));
+    return json({ ok: true, action_id: a.id, stored: false });
+  }
+
+  const results = (body.results as Record<string, unknown>[]).slice().sort((x, y) => (x.index as number) - (y.index as number));
+  const stored = await deps.insertSfResult(results.map((x) => {
+    const q = queries[x.index as number];
+    const all = x.ok === true ? x.rows as Record<string, unknown>[] : [];
+    return {
+      user_id: a.user_id, action_id: a.id, query_index: x.index, label: x.label, ok: x.ok,
+      reason: x.ok === true ? null : x.reason,
+      rows: all.slice(0, MAX_SF_ROWS), row_count: x.ok === true ? x.count : 0,
+      truncated: x.ok === true && (x.truncated === true || all.length > MAX_SF_ROWS),
+      // The stamp from the payload too, so a helper can never leave it off a production full-data query.
+      production_full_data: q.level === "data" && (p.production === true || body.production_full_data === true),
+    };
+  }));
+  if (stored.conflict) return json({ ok: false, error: "this action already has a stored result." }, 409);
+  const ran = results.filter((x) => x.ok === true).length;
+  // The results are stored: a failed log write is reported, never turned into an error the helper would resend into a
+  // 409. /result then can't count N, and its line falls back to "sf <id> done".
+  try {
+    await deps.logSfRead(results.map((x) => {
+      const q = queries[x.index as number];
+      const query_text = typeof x.query === "string" ? x.query.slice(0, MAX_QUERY) : null;
+      return x.ok === true
+        ? logRow(q, "ran", { query_text, row_count: x.count })
+        : logRow(q, "failed", { query_text, error: x.reason });
+    }));
+  } catch (e) {
+    return json({ ok: true, action_id: a.id, stored: true, queries: queries.length, ran,
+                  log_error: blankIds(messageOf(e)).slice(0, MAX_SF_ERROR) });
+  }
+  return json({ ok: true, action_id: a.id, stored: true, queries: queries.length, ran });
+}
+
+/**
+ * O48: the chat line of a read of several queries: "sf <id> done: N of M queries", N the ones that ran, or
+ * "sf <id> failed". N unknown (the log couldn't be read or written): today's "sf <id> done".
+ */
+export const sfQueriesLine = (actionId: string, ok: boolean, ran: number | null, of: number): string =>
+  !ok ? `sf ${actionId} failed` : ran === null ? `sf ${actionId} done` : `sf ${actionId} done: ${ran} of ${of} queries`;
 
 const HELPER_ROUTES = new Set(["pickup", "result", "sf-result", "pending"]);
 

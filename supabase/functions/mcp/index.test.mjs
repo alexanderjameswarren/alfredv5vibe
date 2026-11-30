@@ -446,14 +446,20 @@ test("dataop_write-j5w: queue_switchboard_sf_datawrite takes sb's arguments, say
 test("switchboard s89e: the Salesforce read tools say ask the least, never SOQL, rows once, never to a CLI", () => {
   const q = registered.find((r) => r.name === "queue_switchboard_sf_read");
   assert.deepEqual(Object.keys(q.cfg.inputSchema).sort(),
-    ["alias", "chat_url", "count", "fields", "filters", "level", "limit", "object", "objects", "production"]);
+    ["alias", "chat_url", "count", "fields", "filters", "level", "limit", "object", "objects", "production", "queries"]);
   assert.match(q.cfg.description, /ASK THE LEAST THAT ANSWERS THE QUESTION: a count first/);
+  // 265 (O42 to O48): several queries under one click.
+  assert.match(q.cfg.description, /SEVERAL QUERIES UNDER ONE CLICK: put the queries a hypothesis needs in one read/);
+  assert.match(q.cfg.description, /not in \(1 to 100 values\) and like/);
+  assert.match(q.cfg.description, /at most 200 groups/);
+  assert.match(q.cfg.description, /sf <action id> done: N of M queries/);
   assert.match(q.cfg.description, /Never SOQL text/);
   assert.match(q.cfg.description, /PRODUCTION FULL DATA/);
   assert.match(q.cfg.description, /NEVER pass rows to a CLI prompt/);
   const g = registered.find((r) => r.name === "get_switchboard_sf_result");
   assert.deepEqual(Object.keys(g.cfg.inputSchema), ["action_id"]);
   assert.match(g.cfg.description, /ROWS COME BACK ONCE AND ARE DELETED/);
+  assert.match(g.cfg.description, /every query's result at once/);
   assert.match(g.cfg.description, /don't repeat raw rows, and never put them in a CLI prompt/);
 });
 

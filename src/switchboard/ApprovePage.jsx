@@ -104,7 +104,83 @@ export function sfLines(payload) {
 
 /** s89e: production with level data, which the page and the result both mark PRODUCTION FULL DATA (spec §10). */
 export function isProductionFullData(payload) {
+  // 265 (O47): a read of several queries, when any query is level data on production. One banner either way.
+  if (Array.isArray(payload?.queries)) return payload.production === true && payload.queries.some((q) => q?.level === 'data');
   return payload?.production === true && payload?.level === 'data';
+}
+
+/** 265 (O47): a read of several queries; a single read's page is unchanged. */
+export const isSfReadQueries = (payload) => Array.isArray(payload?.queries);
+
+const plain = (v) => JSON.stringify(v);
+const LIKE_WORDS = { starts: 'starts with', contains: 'contains', ends: 'ends with' };
+
+/** One filter condition in words: "Status__c = \"Failed\"", "Stage in (\"A\", \"B\")", "Name starts with \"TEST\"". */
+function conditionWords(c) {
+  const f = c?.field ?? '?';
+  if (c?.op === 'in' || c?.op === 'not in') return `${f} ${c.op} (${(Array.isArray(c.value) ? c.value : []).map(plain).join(', ')})`;
+  if (c?.op === 'like') {
+    const [k, text] = Object.entries(c.value ?? {})[0] ?? [];
+    return `${f} ${LIKE_WORDS[k] ?? k} ${plain(text)}`;
+  }
+  return `${f} ${c?.op} ${plain(c?.value)}`;
+}
+
+/** A query's filters in words, joined with "and", "or" and "not"; a nested all or any is bracketed. */
+export function filterWords(filters, top = true) {
+  if (Array.isArray(filters)) return filters.map((c) => conditionWords(c)).join(' and ');
+  if (filters && typeof filters === 'object') {
+    if ('not' in filters) return `not ${filterWords(filters.not, false)}`;
+    for (const [key, sep] of [['all', ' and '], ['any', ' or ']]) {
+      if (key in filters) {
+        const inner = (Array.isArray(filters[key]) ? filters[key] : []).map((n) => filterWords(n, false)).join(sep);
+        return top ? inner : `(${inner})`;
+      }
+    }
+    return conditionWords(filters);
+  }
+  return '';
+}
+
+/** A count's group_by in words: "Status__c, CreatedDate by month". */
+export const groupWords = (groupBy) => (Array.isArray(groupBy) ? groupBy : [])
+  .map((g) => (typeof g === 'string' ? g : `${g?.field} by ${g?.by}`)).join(', ');
+
+/** One query of several in plain words: its level and object, what it asks, and its filters. */
+export function sfQueryLines(q) {
+  const lines = [];
+  const object = Array.isArray(q?.objects) ? `${q.objects.length} objects: ${q.objects.join(', ')}` : q?.object ?? '(none)';
+  if (q?.level === 'objects') lines.push("Level objects: the org's object list.");
+  else if (q?.level === 'metadata') lines.push(`Level metadata, ${object}: the describe, no records.`);
+  else {
+    const what = q?.count === true ? (Array.isArray(q.group_by) ? `count by ${groupWords(q.group_by)}` : 'count')
+      : `${(Array.isArray(q?.fields) ? q.fields : []).join(', ')}, up to ${q?.limit ?? '?'} rows`;
+    lines.push(`Level ${q?.level ?? '(none)'}, ${object}: ${what}.`);
+    lines.push(q?.filters === undefined ? 'Filters: none.' : `Filters: ${filterWords(q.filters)}.`);
+  }
+  return lines;
+}
+
+/** Several queries under one click: each numbered with its label, then what the helper checks and where the answer goes. */
+function SfReadQueries({ payload }) {
+  const queries = payload.queries;
+  return (
+    <div data-testid="approve-sf-read-queries" className="mb-4 p-4 bg-primary-bg rounded-lg border border-primary-light text-sm text-dark break-words">
+      <p className="mb-2">{queries.length} {queries.length === 1 ? 'query' : 'queries'}, read only: GET requests, nothing written.</p>
+      <ol className="list-decimal pl-6 mb-3">
+        {queries.map((q, i) => (
+          <li key={i} data-testid={`approve-sf-query-${i + 1}`} className="mb-2">
+            <span className="font-bold">{q?.label}</span>
+            {sfQueryLines(q).map((l) => <span key={l} className="block">{l}</span>)}
+          </li>
+        ))}
+      </ol>
+      <ul className="list-disc pl-6">
+        <li>The helper first checks the org's Id and IsSandbox, and its access level, against orgs.json.</li>
+        <li>The answers go to Alfred for at most 10 minutes, for Claude to take once, all together, and summarise.</li>
+      </ul>
+    </div>
+  );
 }
 
 /** A Salesforce read in plain words, one line each (spec §10): org, production or sandbox, level, object, what it asks. */
@@ -778,6 +854,14 @@ export default function ApprovePage({ runner = callRunner, session = realSession
             Production, changes live records
           </div>
         )}
+        {/* 265 (O47): several queries show the org once, in its production or sandbox banner. */}
+        {isSfRead && isSfReadQueries(preview.payload) && (
+          <div data-testid="approve-sf-read-org" role="alert"
+            className={preview.payload.production === true ? PRODUCTION_BANNER : SANDBOX_BANNER}>
+            {preview.payload.production === true ? 'Production, read only' : 'Sandbox, read only'}
+            <span className={BANNER_LINE}>Org {preview.payload.alias}</span>
+          </div>
+        )}
         {isSfRead && isProductionFullData(preview.payload) && (
           <div data-testid="approve-production-full-data" role="alert"
             className={RED_BANNER}>
@@ -801,7 +885,8 @@ export default function ApprovePage({ runner = callRunner, session = realSession
         <p className="text-sm text-dark">Project</p>
         <p className="font-mono text-dark mb-4 break-all" data-switchboard-project={preview.project_code} data-switchboard-kind={preview.kind}>{preview.project_code}</p>
         {isDataop ? <DataopRun payload={preview.payload} /> : isDataquery ? <DataqueryRun payload={preview.payload} />
-          : isDatawrite ? <DatawriteRun payload={preview.payload} /> : (
+          : isDatawrite ? <DatawriteRun payload={preview.payload} />
+          : isSfRead && isSfReadQueries(preview.payload) ? <SfReadQueries payload={preview.payload} /> : (
           <ul data-testid={`approve-${isSfRead ? 'sf-read' : word}`} className="mb-4 p-4 bg-primary-bg rounded-lg border border-primary-light text-sm text-dark break-words list-disc pl-8">
             {lines.map((l) => <li key={l}>{l}</li>)}
           </ul>
