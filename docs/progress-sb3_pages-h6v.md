@@ -114,15 +114,29 @@ Scope of this step:
 - SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples (test 12 with --test, undone; no db: items)
 Estimated run: 10m
 
-The next page step: find_kept_class names only what is left, in data runs' words ("Confirm the class, its test class and the Id file are still in production, at the reviewed commit."; "Confirm the Id file dataop-ids:<Class>:<run key> is still in production." when only the file is left; no Id file on a search-input run); and the runner's tests-check gap (a logic records_filter correction reruns no run_sandbox_tests, so a passing rerun must not need a tests check):
+s41e (spec 17.18): test 12's run 16ba52b7 failed one check, outcome_job_fraction_refused. 261 refuses a fractional job with Postgres's bigint cast error, not its own message, and records nothing. The runner (v31) refuses the report but still sends the write to the outcome function (noted "outcome not recorded (22P02)"): named for s41d. Test 12's check now takes either message; requeued with --test, action e434abfa-ceb2-4d04-8b4b-288db4709370.
+
+Next: test 12's result; Alex runs gitpush Checkpoint (test 12, spec, progress); then s41d.
+
+s41d, the page and runner step:
+1. Data runs' four points:
+   - id_file "none" allowed on an ids-input run that stopped before upload_ids;
+   - the removal page without delete_id_file whenever the logic run's write.id_file is "deleted", as well as on search input;
+   - find_kept_class starts "Confirm …" and names only what's left, in three wordings:
+     - "Confirm the class, its test class and the Id file are still in production, at the reviewed commit.";
+     - "Confirm the Id file dataop-ids:<Class>:<run key> is still in production." when only the file is left;
+     - no Id file on a search-input run;
+   - a removal whose delete_id_file fails reads "finished: PASS, Id file left", with the left-file line.
+2. The runner's tests-check gap: a logic records_filter correction reruns no run_sandbox_tests, so a passing rerun must not need a tests check.
+3. Found at s41e: a write report refused for its shape (e.g. a fractional write.job) should not be sent to switchboard_record_run_outcome as it stands.
 
 Scope of this step:
 - create: nothing
-- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/runEnd.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
 - deploy: mcp, switchboard-runner
 - SQL: none
-Estimated run: 30m
+Estimated run: 40m
 
 C2 (s24), once its gates are met (spec 14.2):
 
@@ -292,3 +306,4 @@ Estimated run: 20m
 | s41 | Drift check, number 261, claims, build 261 and test 12, checks, cold review and fixes; stopped at the plan guard; spec, progress, report | 06:46:37 | 07:20:30 | 33m53s |
 | s41b | md5s, claims, write 261 and test 12 in parts, cmp, checks, delete pending, queue 261, spec, progress, report | 07:41:28 | 07:59:30 | 18m02s |
 | s41c | md5s against 261, queue test 12, spec, progress, report | 06:47:28 | 06:48:30 | 1m02s |
+| s41e | Confirm 261's cast refusal, trace the runner, fix test 12's check, requeue, spec, progress, report | 07:01:44 | 07:03:40 | 1m56s |
