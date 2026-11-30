@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-30 10:12, through migration 263 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-11-30 10:32, through migration 264 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -12433,6 +12433,13 @@ declare
   v_file_gone boolean;
   v_file_name text;
   v_idf_ok  boolean;
+  -- 264: what an earlier run of this link left, kept when a resend replaces its outcome.
+  v_new     jsonb;
+  v_prev_cls boolean;
+  v_prev_file boolean;
+  v_prev_kept jsonb;
+  v_prev_from text;
+  v_carried boolean := false;
 begin
   if p_outcome is null or jsonb_typeof(p_outcome) <> 'object' then
     raise exception 'switchboard_record_run_outcome: the outcome must be a JSON object.' using errcode = '22023';
@@ -12632,8 +12639,55 @@ begin
     raise exception 'switchboard_record_run_outcome: request % already keeps the outcome of run %, approved through another link. Nothing was recorded.',
       v_row.id, v_row.outcome_run_id using errcode = '55000';
   end if;
+  -- 264 (17.20's open item): a resend's outcome replaces the earlier one, but never what that earlier run left. On a
+  -- logic data operation whose earlier outcome (another run of this link) still left the class or the Id file, read
+  -- the same way as below (less what removal pages confirmed gone), the new outcome keeps it: the class as class_kept
+  -- (the earlier one, or one saying so), the file as id_file left with the run's own report kept as id_file_reported.
+  -- What the new run left itself counts as before, so a resend may still record that it left more.
+  v_new := p_outcome;
+  -- Cold review: these keys are the database's own, never a run's.
+  if v_logic and (p_outcome ?| array['left_kept_from_run', 'id_file_reported']) then
+    raise exception 'switchboard_record_run_outcome: left_kept_from_run and id_file_reported are kept by the database, never sent by a run. Nothing was recorded.' using errcode = '22023';
+  end if;
+  if v_logic and v_row.outcome_run_id is not null then
+    select d.outcome_run_id is not null
+           and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
+                or (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and coalesce((d.outcome ? 'job'), false)))
+           and not exists (select 1 from public.switchboard_run_requests x
+                            where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
+                              and (x.request->'removal_of'->>'request_id') = d.id::text
+                              and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
+           d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
+           and not exists (select 1 from public.switchboard_run_requests x
+                            where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
+                              and (x.request->'removal_of'->>'request_id') = d.id::text
+                              and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                   or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                               where g like 'dataop-ids:%'))),
+           case when jsonb_typeof(d.outcome->'class_kept') = 'object' then d.outcome->'class_kept' end,
+           -- Cold review: on a chain of resends, the run that first left it.
+           coalesce(d.outcome->>'left_kept_from_run', v_row.outcome_run_id::text)
+      into v_prev_cls, v_prev_file, v_prev_kept, v_prev_from
+      from public.switchboard_run_requests d where d.id = v_row.id;
+    if coalesce(v_prev_cls, false)
+       and not coalesce(jsonb_typeof(p_outcome->'class_kept') = 'object', false)
+       and not (coalesce((v_row.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and (p_outcome ? 'job')) then
+      v_new := v_new || jsonb_build_object('class_kept', coalesce(v_prev_kept,
+                 jsonb_build_object('name', v_row.request->'operation'->'class'->>'name',
+                                    'why', 'an earlier run of this data operation left it in production')));
+      v_carried := true;
+    end if;
+    if coalesce(v_prev_file, false) and (p_outcome->>'id_file') is distinct from 'left' then
+      v_new := v_new || jsonb_build_object('id_file', 'left', 'id_file_reported', coalesce(p_outcome->'id_file', 'null'::jsonb));
+      v_carried := true;
+    end if;
+    if v_carried then
+      v_new := v_new || jsonb_build_object('left_kept_from_run', v_prev_from);
+    end if;
+  end if;
   update public.switchboard_run_requests
-     set outcome = p_outcome, outcome_run_id = p_run_id, outcome_recorded_at = now(), updated_at = now()
+     set outcome = v_new, outcome_run_id = p_run_id, outcome_recorded_at = now(), updated_at = now()
    where id = v_row.id;
   -- s35 (O24, 17.7 answer 5): a delete page's run that passed (ok true, pass true: every record found was deleted and
   -- confirmed gone) marks the pre-check's kept sets it was queued for (test_run_ids) deleted, by this request's id. The
@@ -12714,7 +12768,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list. 264: a resend''s outcome on a logic data operation keeps what the earlier run left (class_kept, id_file left, left_kept_from_run) until a removal page confirms it gone.';
 
 
 

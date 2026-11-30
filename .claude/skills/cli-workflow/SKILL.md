@@ -5,7 +5,7 @@ description: "Runs both halves of the CLI loop for Alex's personal projects. Use
 
 # CLI Workflow
 
-Skill version: 2026-11-30c (no CLI prompt while waiting on another thread; owing an answer that needs the CLI is allowed)
+Skill version: 2026-11-30d ("PASTE INTO THE CLAUDE THREAD: <name>" replaces "IN THAT SAME CLAUDE AI THREAD")
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
@@ -66,12 +66,11 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
 - **The location is always stated and exact.** Use one of: "Worktree
   terminal", "Worktree CLI", "Worktree VS Code window", "**MAIN** terminal",
   "**MAIN** CLI", "**MAIN** VS Code window", "**START NEW CLAUDE AI THREAD**",
-  "**IN THAT SAME CLAUDE AI THREAD**", "This chat", "Supabase SQL editor",
-  "Chrome", "Switchboard", "Text editor". MAIN and the two CLAUDE AI THREAD
+  "**PASTE INTO THE CLAUDE THREAD**", "**CLAUDE THREAD**", "This chat", "Supabase SQL editor",
+  "Chrome", "Switchboard", "Text editor". MAIN and the CLAUDE THREAD
   locations are always in bold capitals, because they are the locations that
   differ from where he would normally be. The first step in a new thread says
-  START NEW CLAUDE AI THREAD; every later step in it says IN THAT SAME CLAUDE AI
-  THREAD. Every other location is plain text. For a worktree, name it when more
+  START NEW CLAUDE AI THREAD; a paste into any other thread says **PASTE INTO THE CLAUDE THREAD:** then the thread's name and code, for example "**PASTE INTO THE CLAUDE THREAD:** data runs sb3_dataruns-t8m" (a test thread with no code: "the thread started in step 1"). Any other action in a thread, such as renaming it, says **CLAUDE THREAD** and its name and code. Every other location is plain text. For a worktree, name it when more
   than one is open. In repos other than alfred-v5, a location is named by its
   folder (for example "Terminal at C:\Users\Alex\projects\team-impact"), not
   "MAIN".
@@ -1440,7 +1439,7 @@ tested. Its step line says what is being tested. Under it:
 
 - **its actions, as a bulleted list**, in order. Each bullet is one action, and
   starts with its location when that changes (Chrome, START NEW CLAUDE AI
-  THREAD, IN THAT SAME CLAUDE AI THREAD);
+  THREAD, PASTE INTO THE CLAUDE THREAD);
 - **then one "Expected:" line** and **one "Feedback:" line**, for the test as a
   whole.
 
@@ -1480,7 +1479,7 @@ Press Undo: it's scheduled again."):
   Report only the reminder id and the inbox item id.
   ```
 - Chrome: in the inbox, open "Test R3: discard" and discard it.
-- **IN THAT SAME CLAUDE AI THREAD**: paste
+- **PASTE INTO THE CLAUDE THREAD**: the thread started above
   ```
   Call get_reminders with state "all". Report the state and cancel reason
   of "Test R3: discard", verbatim.
@@ -1493,7 +1492,7 @@ Feedback: paste the last reply here.
 
 **2.** Undo puts the reminder back.
 - Chrome: in the inbox's Recently archived list, tap Undo on "Test R3: discard".
-- **IN THAT SAME CLAUDE AI THREAD**: paste
+- **PASTE INTO THE CLAUDE THREAD**: the thread started above
   ```
   Call get_reminders with state "all" again. Report the state of
   "Test R3: discard", verbatim.

@@ -3635,4 +3635,50 @@ The rule is the API name alone without a label, and once when the label is the A
 
 **Deployed (s43b):** mcp v244 and switchboard-runner v34, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
 
+### 17.24 s44: migration 264, what an earlier run left stays left (2026-11-30)
+
+This closes 17.20's open item. The worktree was level with main. Live switchboard_record_run_outcome was 263's body (md5 3cbfa448). number-migration printed 264, and db:fn:switchboard_record_run_outcome was claimed on its own.
+
+**What changes.** When a resend's run replaces a logic data operation's outcome (another run of the same link), record_run_outcome first reads what the earlier outcome still left. It reads it exactly as still_left does: less what removal pages confirmed gone, through remove.removed, remove.already_gone or id_file "deleted". Then:
+- **A class still left** that the new outcome doesn't leave itself (no class_kept, and not kept by the setting with a job) goes on the new outcome as class_kept. It is the earlier class_kept, or one saying "an earlier run of this data operation left it in production; it still needs removing".
+- **An Id file still left** that the new outcome doesn't report as left goes on as id_file "left". The run's own report is kept as id_file_reported (null when it had none).
+- **left_kept_from_run** names the earlier run whenever something is carried.
+
+What the new run left itself counts as before, so a resend may record that it left more. The run's own report is otherwise stored as sent.
+
+**Only record_run_outcome changes.** Queue, consume and retry read what is left from the stored outcome, so the carried fields keep the class and the file left for them too. No other db:fn item was needed.
+
+**The build:** 6 statements, no runner reasons, 29 RAISEs and 48 IF conditions clean, no unbracketed arrow before an operator. The body differs from live only in the declarations and the merge before the update. The smoke check makes two checks: a resend keeps what the first run left; after a removal page closes it, a later resend keeps nothing.
+
+**Test 15** covers six logic runs:
+- a: both left, kept through a resend, closed by a removal page, then nothing kept;
+- b: only the file left;
+- c: the class kept by the setting;
+- d: a resend that left more;
+- e: a resend that left the file itself;
+- g: a removal page removed the class and left the file.
+
+**Cold review:** one round, by a separate agent. No bug. Its fixes are in:
+- the generic class_kept reason no longer ends "it still needs removing", which the page adds;
+- left_kept_from_run names the run that first left it, on a chain of resends;
+- left_kept_from_run and id_file_reported are refused from a run;
+- test 15 gains its own class_kept winning, id_file_reported null for a resend with no id_file, a two-resend chain, the refused keys, and case g in the first-run check.
+
+**Open, for a later step:** a resend that leaves more after a removal page has confirmed something gone is not counted. Any earlier removal page naming the class, or deleting the file, closes it for good in the "what is left" query in all four functions. Counting only removal pages recorded after the run that left the item would touch queue, consume and retry too.
+
+**Not changed:** the page shows a carried class or file as this run's, without "kept from run …". That is a front-end follow-up.
+
+**Queued (s44):** 264 for its dry run, action a0c5da5a-1e94-44aa-89cd-b81f88db779e, 6 statements. Queued, not applied. Test 15 is queued with --test once 264 is applied and Alex asks for it.
+
+**s44b (2026-11-30):**
+- 264 is applied as run a90c8ae5-7d92-40cf-b56c-072e42433b39: 6 statements, smoke check passed, CONFORMANT.
+- Live switchboard_record_run_outcome equals 264's body (md5 62f79cca).
+- Test 15 is queued with --test as action 3b213bc2-c2bd-43af-9cff-c2dcd6b4a465. Its result is not in yet.
+- The skill's s44 sentence now reads "START NEW CLAUDE AI THREAD; a paste into any other thread …", with a lower-case "a".
+
+**cli-workflow 2026-11-30d:**
+- "PASTE INTO THE CLAUDE THREAD: <name and code>" replaces "IN THAT SAME CLAUDE AI THREAD".
+- "CLAUDE THREAD" is used for other actions in a thread.
+- The old phrase remains only inside the version line that names the change.
+
 
