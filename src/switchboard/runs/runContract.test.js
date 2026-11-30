@@ -521,7 +521,7 @@ describe('A4: the undo page and several objects', () => {
     const text = STEPS.login_can_write.text({}, { operation: { kind: 'multi', steps: [
       { object: 'Account', label_plural: 'Accounts', kind: 'insert' }, { object: 'Contact', kind: 'update' }, { object: 'Lead', label_plural: 'Leads', kind: 'insert' },
     ] } });
-    expect(text).toBe('Confirm the login can still create Accounts and Leads, and update Contact.');
+    expect(text).toBe('Confirm the login can still create Accounts (Account) and Leads (Lead), and update Contact.');
   });
 });
 
@@ -531,9 +531,9 @@ describe('"Before the write": the login check names what it checks', () => {
     expect(text({ kind: 'update', object: 'Gift__c', field: 'Campaign__c' })).toBe('Confirm the login can still update the Campaign__c field.');
   });
   test('the other kinds name what they do', () => {
-    expect(text({ kind: 'insert', object: 'Gift__c', object_label: 'Gift' })).toBe('Confirm the login can still create Gift records.');
+    expect(text({ kind: 'insert', object: 'Gift__c', object_label: 'Gift' })).toBe('Confirm the login can still create Gift (Gift__c) records.');
     expect(text({ kind: 'delete', object: 'Gift__c' })).toBe('Confirm the login can still delete Gift__c records.');
-    expect(text({ kind: 'undelete', object: 'Gift__c', object_label: 'Gift' })).toBe('Confirm the login can still restore Gift records.');
+    expect(text({ kind: 'undelete', object: 'Gift__c', object_label: 'Gift' })).toBe('Confirm the login can still restore Gift (Gift__c) records.');
   });
 });
 
@@ -653,7 +653,10 @@ describe('s34 (O24): the delete sandbox test data page', () => {
   });
   test('its words: sandbox banner only, "up to", the label, the undo line, the phase header, after you approve', () => {
     expect(bannerLines(del())).toEqual({ production: null, sandbox: 'This deletes up to 7 TEST records. Nothing else changes.' });
-    expect(countSentence(del())).toBe('This deletes up to 7 TEST records of Gift in example-dev1.');
+    expect(countSentence(del())).toBe('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
+    // s43b: without a label, the API name alone; a label that is the API name, once.
+    expect(countSentence({ ...del(), operation: { ...del().operation, object_label: undefined } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');
+    expect(countSentence({ ...del(), operation: { ...del().operation, object_label: 'Gift__c' } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');
     expect(approveLabel(del())).toBe('Delete the TEST records in SANDBOX');
     expect(undoLine(del())).toBe('Undo: none. Deleted TEST records are not restored; the rehearsal made them.');
     expect(whatChanges(del())).toBe('Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo-x1y-s3-ef56 kept in example-dev1.');
@@ -1220,7 +1223,11 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(requestProblems({ ...f, temp_code: { removal_test: 'GiftTriggerHandlerTest' } })).toContain('Leave temp_code out: with only the Id file left there is no removal to validate.');
     // The removal's own result: what it removed, the tests in its validation, and the Id file.
     const v = outcomeView({ remove: { removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest'], test_count: 14, id_file: 'left' } });
-    expect(v.remove).toEqual({ removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest'], test_count: 14, id_file: 'left' });
+    expect(v.remove).toEqual({ removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest'], already_gone: [], test_count: 14, id_file: 'left' });
+    // s43b (263): what find_kept_class found already gone, beside what was removed; never a name in both.
+    expect(outcomeView({ remove: { removed: [], already_gone: ['GiftStageFixBatch'], test_count: 0, id_file: 'none' } }).remove.already_gone).toEqual(['GiftStageFixBatch']);
+    expect(outcomeView({ remove: { removed: ['X'], already_gone: ['X'], test_count: 0, id_file: 'none' } })).toBeNull();
+    expect(outcomeView({ remove: { removed: [], already_gone: null, test_count: 0, id_file: 'none' } })).toBeNull();
     expect(idFileLeftLine(rem(), { remove: v.remove })).toBe('the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
     expect(outcomeView({ remove: { removed: ['x'], test_count: 1, id_file: 'gone' } })).toBeNull();
   });

@@ -174,6 +174,34 @@ s42b (spec 17.21): 262 applied (run 53d29b42, CONFORMANT); live md5 equals 262's
 
 Next: test 13's result; Alex runs gitpush Checkpoint (262, test 13, s42b's files, spec, progress), which releases the db: claims. Later, a page step for the already-gone wording (RunPage.jsx). Then C2 (s24), once its gates are met (spec 14.2).
 
+s43 (spec 17.22): migration 263, remove.already_gone (queue, consume, retry and record_run_outcome: what is left closes on already_gone; record takes {removed, already_gone, test_count, id_file}, the Id file by its exact name, none when found gone); 15 and 2 statements, checks clean; one cold review, its fix in; pending file deleted; 263 queued for its dry run, action cacc6a6f-0efd-430c-bddb-9d641e6b04ba. cli-workflow 2026-11-30b copied into the repo. db:fn (queue, consume, retry, record_run_outcome) and db:migration:263 held until the Checkpoint.
+
+Next: Alex approves 263, then asks for test 14; Checkpoint (263, test 14, the skill, spec, progress) releases the db: claims. Then s43b, then C2 (s24), once its gates are met (spec 14.2).
+
+Test 14's step, after 263 is applied:
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: none
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples (test 14 with --test, undone; no db: items)
+Estimated run: 10m
+
+s43b, the runner and page step for already_gone: the runner sends remove.already_gone (the key left out when empty, never null) and id_file none with the file there when found gone; the page reads "Already gone: …" beside "Removed: …", including a file-only page; the count sentence, the delete page's count sentence and the login steps name the object as "Label (API)" like What changes:
+
+Scope of this step:
+- create: nothing
+- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner
+- SQL: none
+Estimated run: 40m
+
+s43b (spec 17.23): 263 applied (run 7b4f385e, CONFORMANT); four live md5s equal 263's bodies; test 14 queued with --test, action 5719ee92-f5e4-4d3e-a59d-cca366602417. The runner takes remove.already_gone as 263 does (the Id file by its exact name, none when found gone, the key left out when empty); a logic pre-check's rehearsal and tests checks must carry operation.class.commit, refused at the pre-check; the page reads "Already gone: …" beside "Removed: …"; the count sentences and login steps name the object "Label (API)"; cli-workflow 2026-11-30c. Scenarios: the already-gone removals (whole, file only), the refused pre-check. Runner 203, mcp 55, scripts 77, full app 4127. One cold review, its fixes in. mcp v244 and switchboard-runner v34 deployed, each answering its own 401.
+
+Next: test 14's result; Alex runs gitpush Checkpoint (263, test 14, s43b's files, spec, progress), which releases the db: claims. Then C2 (s24), once its gates are met (spec 14.2).
+
 C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
@@ -347,3 +375,5 @@ Estimated run: 20m
 | s41f | Anchors, claim the two skills (guard), edits, diffs, progress, report | 07:29:18 | 07:30:30 | 1m12s |
 | s42 | Level and md5 checks, claims, number 262, build 262 and smoke, test 13, checks, spec, cold review and fixes, write, delete pending, queue, progress, report | 07:33:19 | 07:45:00 | 11m41s |
 | s42b | md5, queue test 13, object wording, runner none, already-gone removal, scenarios, mcp, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 07:52:06 | 08:03:30 | 11m24s |
+| s43 | Level and md5 checks, claims, number 263, build 263 (four bodies) and smoke, test 14, checks, skill, spec, cold review and fix, write 263 in five parts, cmp, delete pending, queue, progress, report | 08:17:51 | 08:36:30 | 18m39s |
+| s43b | md5s, queue test 14, runner already_gone and rehearsal/tests commit, page, Label (API), skill, scenarios, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 08:46:13 | 09:03:30 | 17m17s |

@@ -338,7 +338,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /temp_code \{delete_after, from: client or request, reason \(needed when from is request\), removal_test\}/);
   assert.match(q.cfg.description, /level backup_only with at least one cannot_undo sentence, and it has no undo page/);
   assert.match(q.cfg.description, /confirm_reviewed_code, type_count, then count_search \(search\) or upload_ids \(ids\), write/);
-  assert.match(q.cfg.description, /\{check: tests, org: sandbox, count\}/);
+  assert.match(q.cfg.description, /\{check: tests, org: sandbox, count, commit: operation\.class\.commit\}/);
   assert.match(q.cfg.description, /class_kept \{name, why\} beside write/);
   // s40b: data runs' removal shape, delete_id_file, id_file, and the field edit.
   assert.match(q.cfg.description, /remove_temp_code: one production org \(role target\); operation \{kind: remove_class, object, object_label, class: \{name, test_class, files, commit\}\}; removal_of \{request_id, run_tag\}/);
@@ -348,13 +348,17 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   // s41d: data runs' points, the tests check only where run, and a refused report's outcome.
   assert.match(q.cfg.description, /id_file none on ids input only when it stopped before upload_ids \(ok true, pass false, no job\), kept as none \(262\); read still_left for what is left/);
   // s42b: the already-gone removal.
-  assert.match(q.cfg.description, /when find_kept_class finds the class or Id file already gone, the run passes with removed naming what it confirmed gone, test_count 0 and id_file deleted when the file was found already gone \(none only on a page with no delete_id_file\)\. Optional allows/);
+  // s43b (263): already_gone, and the Id file by its exact name.
+  assert.match(q.cfg.description, /write\.remove \{removed: \[names\], already_gone\?: \[names\], test_count, id_file\}: removed is what it removed; already_gone what find_kept_class found already gone \(left out when empty, never in both\)/);
+  assert.match(q.cfg.description, /the Id file by its exact name dataop-ids:<Class>:<the logic run's tag>, id_file deleted or left when the run tried to delete it, none with its name in already_gone when it was found gone, none on a page with no delete_id_file\. Optional allows/);
+  // s43b (w33): the rehearsal carries the class's commit.
+  assert.match(q.cfg.description, /its run reports the rehearsal as \{check: rehearsal, org: sandbox, commit: operation\.class\.commit\} \(a missing or other commit is refused at the pre-check\), and the sandbox tests as the check \{check: tests, org: sandbox, count, commit: operation\.class\.commit\} \(the same\)/);
   assert.match(q.cfg.description, /on a logic run also class_kept and \(ids input\) id_file left, so still_left assumes both are left until the removal page confirms/);
   assert.match(q.cfg.description, /steps by the logic run's outcome still_left \{class, id_file\}/);
   assert.match(q.cfg.description, /delete_id_file left out when no Id file is left: its write\.id_file deleted or none, search input, or a removal page deleted it/);
   assert.match(q.cfg.description, /only when its steps include run_sandbox_tests \(a records_filter correction runs none, reports none, and keeps the tests it has\)/);
   assert.match(q.cfg.description, /A write report the runner refuses keeps only \{report_refused: why\} as its outcome, and on a logic run/);
-  assert.match(q.cfg.description, /write\.remove \{removed: \[names\], test_count, id_file\}/);
+  assert.match(q.cfg.description, /write\.remove \{removed: \[names\], already_gone\?: \[names\], test_count, id_file\}/);
   assert.match(q.cfg.description, /a value, file, records or field edit is refused \(changing the fields changes the class: a code correction\)/);
   assert.doesNotMatch(q.cfg.description, /remove_temp_class|class_of|quick_deploy_removal/);
   for (const code of ["validate_class", "deploy_class", "upload_ids", "remove_class", "delete_id_file", "find_kept_class", "validate_removal", "rehearse_remove", "check_predicted"]) {

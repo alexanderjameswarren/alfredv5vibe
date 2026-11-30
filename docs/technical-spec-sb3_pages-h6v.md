@@ -3529,4 +3529,110 @@ It also noted, as above, that the page reads "Removed: …" and "Tests run in th
 
 **Deployed (s42b):** mcp v243 and switchboard-runner v33, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
 
+### 17.22 s43: migration 263, remove.already_gone (2026-11-30)
+
+The shape was agreed by the hub and data runs. Test 13 passed 37 of 37 on live 262. The worktree was level with main.
+
+Live md5s matched before the change: queue db24a3a9, consume e1fea728 and retry d8deb213 (261); record_run_outcome ee98c76f (262). number-migration printed 263. Each db:fn item was claimed on its own:
+- db:fn:switchboard_record_run_outcome;
+- db:fn:switchboard_queue_run_request;
+- db:fn:switchboard_consume_run_link;
+- db:fn:switchboard_retry_run.
+
+All four read what is left, so none of the scope's db: items was dropped.
+
+**1. What is left** (the query in queue, consume, retry and record_run_outcome alike):
+- A class is closed when an earlier removal page's remove.removed **or remove.already_gone** names it.
+- The Id file is closed when one says id_file "deleted" **or has a dataop-ids: name in already_gone**.
+- The file is matched by the prefix, as 261's file-only rule already does, since a removal page belongs to one logic run.
+- In each body, only that query changes.
+
+**2. A removal page's outcome**, in record_run_outcome: remove {removed, already_gone, test_count, id_file}.
+- **removed** is what this run removed; **already_gone** (optional) is what find_kept_class found already gone. Both are lists of non-blank names, at most 50, each at most 120 characters, and the same name is never in both.
+- An outcome without already_gone is still taken, so the runner before s43b works.
+- The checks run in steps, each its own statement, so a list is expanded only once its type is known (AND has no order).
+
+**3. The Id file:**
+- "deleted" or "left" only when this run tried to delete it;
+- "none", with the file's name in already_gone, when it was found already gone;
+- "none" on a page with no delete_id_file, which can't find a file gone (refused there).
+
+A file-only page names only the Id file in either list.
+
+**Messages:** the existing messages keep the beginnings tests 12 and 13 match: "a removal page's outcome has remove", "remove.id_file is deleted or left" and "names only the Id file". A name in both lists gets its own message ("never both").
+
+**The build:** 15 statements, no runner reasons, 190 RAISEs and 250 IF conditions clean. The arrow search finds only bracketed jsonb key removals. Each of queue, consume and retry differs from live only in the query. record_run_outcome differs in its declarations, the remove block and its two queries.
+
+**The smoke check** runs seven calls:
+- already_gone not a list;
+- a name in both lists;
+- a file found gone reported deleted;
+- everything found gone, with still_left false on both rows;
+- then queue, consume and retry each refusing by what is left.
+
+**Test 14:** seven logic runs with two removal pages each:
+- the old shape;
+- everything gone;
+- the class gone with the file deleted;
+- the class removed with the file gone;
+- the class gone with the file left (then a file-only page that finds it gone);
+- a class-only page that finds the class gone;
+- the refusals.
+
+**Cold review:** one round, by a separate agent. No bug. Its fix is in: the Id file is checked by its exact name.
+- record_run_outcome builds the name, dataop-ids:<the class>:<removal_of.run_tag>, and refuses any other dataop-ids: name in removed or already_gone. A misnamed file can then never close the real one.
+- The prefix match in what is left then stays safe.
+- Test 14 gains two refusals for it.
+
+It also noted:
+- `already_gone: null` is refused, so the runner (s43b) leaves the key out rather than sending null.
+- Three of test 14's shape refusals would pass on 262 too.
+- The runner still refuses "none" on a page with delete_id_file until s43b.
+
+**Queued (s43):** 263 for its dry run, action cacc6a6f-0efd-430c-bddb-9d641e6b04ba, 15 statements. Queued, not applied. Test 14 is queued with --test once 263 is applied and Alex asks for it.
+
+**The cli-workflow skill:** the repo copy is now 2026-11-30b. It adds one paragraph, "no CLI prompt while a message loop between threads is open", after the paragraph on prompts that wait on Alex.
+
+### 17.23 s43b: test 14, the runner and page side of already_gone, the rehearsal commit, "Label (API)" (2026-11-30)
+
+263 is applied: run 7b4f385e-a927-4039-a0e0-399ccf166be3, 15 statements, smoke check passed, CONFORMANT. The four live md5s equal 263's bodies: queue 2a867195, consume dabcaea5, retry 422733fc, record_run_outcome 3cbfa448. **Test 14 is queued with --test** as action 5719ee92-f5e4-4d3e-a59d-cca366602417.
+
+**1. The runner takes remove.already_gone, as 263 does** (runContract's removeResultProblem, which the runner uses).
+- The shape is {removed, already_gone?, test_count, id_file}, both lists of at most 50 non-blank names, never a name in both. null is refused.
+- The runner checks the Id file by its exact name, dataop-ids:<class>:<removal_of.run_tag>, and refuses any other Id file name.
+- A file found gone needs a page with delete_id_file and id_file "none".
+- A file-only page names only the file in either list.
+- The runner sends already_gone as reported, and leaves the key out when it is empty.
+
+**2. The rehearsal commit** (data runs' w33). On a logic pre-check, or a logic correction that reruns the rehearsal (both are pre-check runs on a logic request), a rehearsal check with no commit, or another commit than operation.class.commit, is refused at the pre-check. The refusal reads:
+
+> the rehearsal check must carry commit: operation.class.commit (<commit>), the reviewed class it rehearsed; it has none. Rehearse that commit and report it as {check: rehearsal, org: sandbox, commit}.
+
+Nothing is recorded, so Approve never meets it first. A non-logic pre-check is unchanged. The queue tool's description says the rehearsal check carries commit, as the tests check does.
+
+**3. The page** shows "Already gone: …" under "What the run did", beside "Removed: …", on every removal page, file-only included. It shows only when the list isn't empty.
+
+**4. "Label (API)"** (objectName) now names the object in:
+- the count sentence ("This changes 1,240 live records of Gift (Gift__c) in example-prod.");
+- the delete page's count sentence;
+- the login steps (login_can_change, login_can_write and login_can_delete, and the undelete and logic words).
+
+The rule is the API name alone without a label, and once when the label is the API name. A multi run's login step and count sentence name each step's object by its plural label the same way ("Accounts (Account)"). countSentence's step detail ("12 Accounts") keeps the plural label alone.
+
+**5. Pretend scenarios:**
+- pretend-remove-temp-code-already-gone, now already_gone with id_file "none";
+- pretend-remove-temp-code-file-already-gone (new);
+- pretend-precheck-logic-rehearsal-no-commit (new), whose page reads the runner's reason.
+
+**6. cli-workflow 2026-11-30c:** "never write a CLI prompt while waiting on another thread", and "owing an answer is different". These replace s43's paragraph.
+
+**Cold review:** one round, by a separate agent. No bug; the runner agrees with 263 on every removal case. Its fixes are in:
+- **The tests check carries operation.class.commit too.** It is refused at the pre-check otherwise, since 261's consume needs it at that commit as well, and the description says so.
+- The rule runs only when class.commit is a string.
+- New tests cover a failed_check rehearsal run, a code correction held to its new commit, and a wrong Id file name in removed.
+
+**Tests:** runner 203, mcp 55, scripts 77, full app 4127 passed (7 skipped).
+
+**Deployed (s43b):** mcp v244 and switchboard-runner v34, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+
 

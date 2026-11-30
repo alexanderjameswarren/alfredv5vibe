@@ -2913,20 +2913,24 @@ test("s38 O25: reads in any other place or shape is refused before anything is s
 // s40 (O36, O39): a logic run's sandbox tests, its write's job and input, the class it kept; the removal page
 // ---------------------------------------------------------------------------
 
-const LOGIC_OP = { kind: "logic", object: "Gift__c", fields: ["Stage__c"], class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", input: "ids" } };
+// s43b: the class's commit is the one CHECKS' rehearsal reports, as a logic pre-check's must be.
+const LOGIC_OP = { kind: "logic", object: "Gift__c", fields: ["Stage__c"], class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", input: "ids", commit: "abc1234" } };
 // s41d: a logic pre-check's own steps (run_sandbox_tests among them), as the page stores them.
 const LOGIC_PRE_STEPS = ["count_filter", "login_can_change", "list_automation", "save_backup", "confirm_sandbox_code", "run_sandbox_tests",
   "create_test", "rehearse_operation", "check_predicted", "check_search_count", "rehearse_remove", "delete_test"].map((code) => ({ code }));
 const LOGIC_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: LOGIC_OP, steps: LOGIC_PRE_STEPS } };
 const LOGIC_REQ = { ...WRITE_REQ, request: { ...WRITE_REQ.request, operation: LOGIC_OP } };
 const REMOVE_REQ = { ...REQ_ROW, page: "remove_temp_code", base_page: "remove_temp_code",
+  // s43b: removal_of names the logic run, whose tag is the Id file's run key (dataop-ids:GiftStageFixBatch:x-s4-ab12).
   request: { headline: "REMOVE", operation: { kind: "remove_class", object: "Gift__c", class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest" } },
+    removal_of: { request_id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6e", run_tag: "x-s4-ab12" },
     steps: ["find_kept_class", "validate_removal", "type_count", "remove_class", "delete_id_file", "confirm_gone", "save_results"].map((code) => ({ code })) } };
 const REMOVE_FILE_REQ = { ...REMOVE_REQ, request: { ...REMOVE_REQ.request,
   steps: ["find_kept_class", "type_count", "delete_id_file", "confirm_gone", "save_results"].map((code) => ({ code })) } };
 const REMOVE_NOFILE_REQ = { ...REMOVE_REQ, request: { ...REMOVE_REQ.request,
   steps: ["find_kept_class", "validate_removal", "type_count", "remove_class", "confirm_gone", "save_results"].map((code) => ({ code })) } };
-const TESTS = { check: "tests", org: "sandbox", count: 14, commit: "4f9c2ab" };
+// s43b: at the class's commit, as a logic pre-check's tests check must be.
+const TESTS = { check: "tests", org: "sandbox", count: 14, commit: "abc1234" };
 const KEPT_CLASS = { name: "GiftStageFixBatch", why: "the batch job stopped at batch 3 of 7 on a row error" };
 const LOGIC_WRITE = { changed: 400, job: { batches_done: 2, batches: 7, errors: 1 }, input: "ids" };
 
@@ -3015,7 +3019,7 @@ test("s40b: the removal page (remove_temp_code) runs as a write; one that succee
   for (const [over, why] of [
     [{ checks: undefined }, /a removal page's run that succeeded must report write\.remove/],
     [{ checks: undefined, write: { changed: 0 } }, /must report write\.remove/],
-    [{ checks: undefined, write: { remove: { ...REMOVED, id_file: "gone" } } }, /remove must be exactly \{removed, test_count, id_file\}/],
+    [{ checks: undefined, write: { remove: { ...REMOVED, id_file: "gone" } } }, /remove must be exactly \{removed, already_gone\?, test_count, id_file\}/],
     [{ checks: undefined, write: { remove: { ...REMOVED, test_count: -1 } } }, /remove must be exactly/],
     [{ checks: undefined, write: { remove: REMOVED, id_file: "deleted" } }, /write\.id_file is reported only by a logic run's data operation/],
   ]) {
@@ -3028,7 +3032,7 @@ test("s40b: the removal page (remove_temp_code) runs as a write; one that succee
   for (const [request, remove, why] of [
     [REMOVE_REQ, { ...REMOVED, id_file: "none" }, /write\.remove\.id_file must be deleted or left/],
     [REMOVE_NOFILE_REQ, REMOVED, /write\.remove\.id_file must be none/],
-    [REMOVE_FILE_REQ, { ...REMOVED, id_file: "deleted" }, /write\.remove\.removed may name only the Id file/],
+    [REMOVE_FILE_REQ, { ...REMOVED, id_file: "deleted" }, /write\.remove\.removed and write\.remove\.already_gone may name only the Id file/],
   ]) {
     const n = srFakes({ request });
     const res = await handle(srResult({ checks: undefined, write: { remove } }), n.deps);
@@ -3036,7 +3040,7 @@ test("s40b: the removal page (remove_temp_code) runs as a write; one that succee
     assert.match((await res.json()).error, why);
   }
   const fo = srFakes({ request: REMOVE_FILE_REQ });
-  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:GiftStageFixBatch:x"], test_count: 0, id_file: "deleted" } } }), fo.deps)).status, 200);
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:GiftStageFixBatch:x-s4-ab12"], test_count: 0, id_file: "deleted" } } }), fo.deps)).status, 200);
   const nf = srFakes({ request: REMOVE_NOFILE_REQ });
   assert.equal((await handle(srResult({ checks: undefined, write: { remove: { ...REMOVED, id_file: "none" } } }), nf.deps)).status, 200);
   // write.remove on any other run is refused.
@@ -3091,24 +3095,88 @@ test("s41d (data runs): an ids-input logic run that stopped before upload_ids re
   assert.match((await (await handle(srResult({ checks: undefined, write: { changed: 3, input: "ids" } }), m.deps)).json()).error, /must report write\.id_file: deleted or left/);
 });
 
-test("s42b (data runs): a removal that found everything already gone passes with test_count 0 and is sent as it stands", async () => {
-  const gone = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest", "dataop-ids:GiftStageFixBatch:x-s4-ab12"], test_count: 0, id_file: "deleted" };
+test("s43b (263): a removal reports what it found already gone in already_gone, the Id file none then, and sends it as reported", async () => {
+  const FILE = "dataop-ids:GiftStageFixBatch:x-s4-ab12";
+  // Everything found gone on the whole page: nothing removed, the file none with its name in already_gone.
+  const gone = { removed: [], already_gone: ["GiftStageFixBatch", "GiftStageFixBatchTest", FILE], test_count: 0, id_file: "none" };
   const a = srFakes({ request: REMOVE_REQ });
-  const res = await handle(srResult({ checks: undefined, write: { remove: gone } }), a.deps);
-  assert.equal(res.status, 200);
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: gone } }), a.deps)).status, 200);
   assert.deepEqual(a.calls.outcomes, [["run-s", { remove: gone }]]);
-  // The Id file as found on a page that deletes it: gone reads deleted; none is still refused there.
-  const b = srFakes({ request: REMOVE_REQ });
-  const rb = await handle(srResult({ checks: undefined, write: { remove: { ...gone, id_file: "none" } } }), b.deps);
-  assert.equal(rb.status, 400);
-  // A file-only page finding the file gone.
+  // The class removed, the file found gone; the old shape (no already_gone) still goes as before.
+  const m = srFakes({ request: REMOVE_REQ });
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], already_gone: [FILE], test_count: 3, id_file: "none" } } }), m.deps)).status, 200);
+  const o = srFakes({ request: REMOVE_REQ });
+  const old = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], test_count: 3, id_file: "deleted" };
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: old } }), o.deps)).status, 200);
+  assert.deepEqual(o.calls.outcomes, [["run-s", { remove: old }]]);
+  // An empty already_gone is left out of what 263 gets.
+  const e = srFakes({ request: REMOVE_REQ });
+  await handle(srResult({ checks: undefined, write: { remove: { ...old, already_gone: [] } } }), e.deps);
+  assert.deepEqual(e.calls.outcomes, [["run-s", { remove: old }]]);
+  // A file-only page finding the file gone; a class-only page finding the class gone.
   const f = srFakes({ request: REMOVE_FILE_REQ });
-  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:GiftStageFixBatch:x-s4-ab12"], test_count: 0, id_file: "deleted" } } }), f.deps)).status, 200);
-  // A class-only page (no delete_id_file) finding the class gone: id_file none (cold review).
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: [], already_gone: [FILE], test_count: 0, id_file: "none" } } }), f.deps)).status, 200);
   const c = srFakes({ request: REMOVE_NOFILE_REQ });
-  const cls = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], test_count: 0, id_file: "none" };
+  const cls = { removed: [], already_gone: ["GiftStageFixBatch", "GiftStageFixBatchTest"], test_count: 0, id_file: "none" };
   assert.equal((await handle(srResult({ checks: undefined, write: { remove: cls } }), c.deps)).status, 200);
-  assert.deepEqual(c.calls.outcomes, [["run-s", { remove: cls }]]);
+  // Refused, as 263 refuses them.
+  for (const [request, remove, why] of [
+    [REMOVE_REQ, { ...gone, id_file: "deleted" }, /id_file must be none when the Id file was found already gone/],
+    [REMOVE_REQ, { removed: [], already_gone: ["GiftStageFixBatch"], test_count: 0, id_file: "none" }, /id_file must be deleted or left: this removal page deletes the Id file \(none only with its name in already_gone/],
+    [REMOVE_REQ, { removed: ["GiftStageFixBatch"], already_gone: ["GiftStageFixBatch"], test_count: 0, id_file: "deleted" }, /never both/],
+    [REMOVE_REQ, { removed: [], already_gone: ["dataop-ids:GiftStageFixBatch:other-s1-ab12"], test_count: 0, id_file: "none" }, /names the Id file dataop-ids:GiftStageFixBatch:x-s4-ab12, the logic run's, and no other/],
+    [REMOVE_REQ, { removed: [], already_gone: null, test_count: 0, id_file: "deleted" }, /remove must be exactly/],
+    [REMOVE_REQ, { removed: [], already_gone: [" "], test_count: 0, id_file: "deleted" }, /remove must be exactly/],
+    [REMOVE_NOFILE_REQ, { removed: [], already_gone: ["GiftStageFixBatch", FILE], test_count: 0, id_file: "none" }, /already_gone names no Id file: this removal page has none to delete/],
+    [REMOVE_FILE_REQ, { removed: [], already_gone: ["GiftStageFixBatch", FILE], test_count: 0, id_file: "none" }, /may name only the Id file/],
+  ]) {
+    const n = srFakes({ request });
+    const res = await handle(srResult({ checks: undefined, write: { remove } }), n.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+});
+
+test("s43b (data runs' w33): a logic pre-check's rehearsal must carry the class's commit, refused at the pre-check", async () => {
+  for (const [rehearsal, why] of [
+    [{ check: "rehearsal", org: "sandbox" }, /the rehearsal check must carry commit: operation\.class\.commit \(abc1234\), the reviewed class it rehearsed; it has none/],
+    [{ check: "rehearsal", org: "sandbox", commit: "def5678" }, /it has def5678/],
+  ]) {
+    const n = srFakes({ request: LOGIC_PRE });
+    const res = await handle(srResult({ checks: [{ check: "count", org: "production" }, rehearsal, TESTS] }), n.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+    assert.ok(!n.order.some((o) => o.startsWith("evidence")));
+  }
+  // A logic correction that reruns the rehearsal is held to it too; a non-logic pre-check is not.
+  const corr = { ...LOGIC_PRE, page: "correction", request: { ...LOGIC_PRE.request, page: "correction", changed: { edit_kind: "records_filter" },
+    steps: ["count_filter", "save_backup", "create_test", "rehearse_operation", "check_predicted", "check_search_count", "rehearse_remove", "delete_test"].map((code) => ({ code })) } };
+  const c = srFakes({ request: corr });
+  assert.match((await (await handle(srResult({ checks: [{ check: "count", org: "production" }, { check: "rehearsal", org: "sandbox" }] }), c.deps)).json()).error, /must carry commit/);
+  const p = srFakes({ request: REQ_ROW });
+  assert.equal((await handle(srResult({ checks: [{ check: "count", org: "production" }, { check: "rehearsal", org: "sandbox" }] }), p.deps)).status, 200);
+  // Cold review: the tests check carries the class's commit too.
+  for (const [tests, why] of [[{ check: "tests", org: "sandbox", count: 14 }, /the tests check must carry commit: operation\.class\.commit \(abc1234\).*it has none/],
+    [{ ...TESTS, commit: "4f9c2ab" }, /the tests check must carry commit.*it has 4f9c2ab/]]) {
+    const t = srFakes({ request: LOGIC_PRE });
+    const r = await handle(srResult({ checks: [...CHECKS, tests] }), t.deps);
+    assert.equal(r.status, 400, String(why));
+    assert.match((await r.json()).error, why);
+  }
+  // A pre-check that failed at the rehearsal reports no rehearsal check, so the rule doesn't touch it.
+  const f = srFakes({ request: LOGIC_PRE });
+  assert.equal((await handle(srResult({ pass: false, failed_check: "rehearsal", checks: [{ check: "count", org: "production" }, TESTS] }), f.deps)).status, 200);
+  // A code correction is held to its new commit, not the old one.
+  const code = { ...LOGIC_PRE, page: "correction", request: { ...LOGIC_PRE.request, page: "correction", changed: { edit_kind: "code" },
+    operation: { ...LOGIC_OP, class: { ...LOGIC_OP.class, commit: "def5678" } } } };
+  const k = srFakes({ request: code });
+  assert.match((await (await handle(srResult({ checks: [...CHECKS, TESTS] }), k.deps)).json()).error, /operation\.class\.commit \(def5678\).*it has abc1234/);
+  const k2 = srFakes({ request: code });
+  assert.equal((await handle(srResult({ checks: [{ check: "count", org: "production" }, { check: "rehearsal", org: "sandbox", commit: "def5678" }, { ...TESTS, commit: "def5678" }] }), k2.deps)).status, 200);
+  // A wrong Id file name in removed is refused too, as 263 does.
+  const w = srFakes({ request: REMOVE_REQ });
+  assert.match((await (await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:Other:x-s4-ab12"], test_count: 0, id_file: "deleted" } } }), w.deps)).json()).error,
+    /names the Id file dataop-ids:GiftStageFixBatch:x-s4-ab12, the logic run's, and no other/);
 });
 
 test("s41d: a logic records_filter correction's passing run needs no tests check; one that runs the tests still does", async () => {
@@ -3163,5 +3231,5 @@ test("s41d: a fractional write.job is refused by the runner and 261 gets only {r
   // A removal page's refused report: ok false on the run, so 261 needs no remove.
   const r = srFakes({ request: REMOVE_REQ });
   await handle(srResult({ checks: undefined, write: { remove: { removed: ["GiftStageFixBatch"], test_count: 3, id_file: "none" } } }), r.deps);
-  assert.deepEqual(r.calls.outcomes, [["run-s", { report_refused: "write.remove.id_file must be deleted or left: this removal page deletes the Id file." }]]);
+  assert.deepEqual(r.calls.outcomes, [["run-s", { report_refused: "write.remove.id_file must be deleted or left: this removal page deletes the Id file (none only with its name in already_gone, when it was found already gone)." }]]);
 });

@@ -145,6 +145,24 @@ describe('simulation', () => {
     expect(page.outcome.still_left).toEqual({ class: false, id_file: false });
   });
 
+  test('s43b (263): the already-gone removals report already_gone with id_file none; the refused pre-check is pretend', async () => {
+    const FILE = 'dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12';
+    const whole = await simSource('pretend-remove-temp-code-already-gone').load();
+    expect(whole.outcome.remove).toEqual({ removed: [], already_gone: ['GiftStageFixBatch', 'GiftStageFixBatchTest', FILE], test_count: 0, id_file: 'none' });
+    const s = simSource('pretend-remove-temp-code-file-already-gone');
+    expect(s.kind).toBe('pretend');
+    const file = await s.load();
+    expect(requestProblems(file.request)).toEqual([]);
+    expect(file.request.steps.map((x) => x.code)).toEqual(['find_kept_class', 'type_count', 'delete_id_file', 'confirm_gone', 'save_results']);
+    expect(file.outcome.remove).toEqual({ removed: [], already_gone: [FILE], test_count: 0, id_file: 'none' });
+    const p = simSource('pretend-precheck-logic-rehearsal-no-commit');
+    expect(p.kind).toBe('pretend');
+    const pre = await p.load();
+    expect(requestProblems(pre.request)).toEqual([]);
+    expect(pre.run).toMatchObject({ status: 'failed', ok: false });
+    expect(pre.run.summary).toMatch(/^refused by the runner: the rehearsal check must carry commit: operation\.class\.commit \(4f9c2ab71d03e5c8\)/);
+  });
+
   test('s30 (16.2): every filter scenario carries its labelled queries with a fixed cutoff, never a relative date', async () => {
     const now = Date.parse('2026-11-23T12:00:00Z');
     const filters = [];

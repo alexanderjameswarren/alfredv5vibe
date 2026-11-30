@@ -132,8 +132,13 @@ const plural = (v, one, many = `${one}s`) => (v === 1 ? one : many);
 const recs = (v) => `${n(v)} ${plural(v, 'record')}`;
 /** "A, B and C". */
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-/** s38: the operation's records as people say them: "Gift records". */
-const objectWords = (r) => `${r?.operation?.object_label ?? r?.operation?.object ?? 'these'} records`;
+/** s38: the operation's records as people say them. s43b (the hub's rule): "Gift (Gift__c) records". */
+const objectWords = (r) => `${objectOr(r?.operation, 'these')} records`;
+/** s43b: objectName, or `none` when the operation names no object at all. */
+const objectOr = (o, none) => (typeof o?.object === 'string' && o.object.trim() ? objectName(o) : none);
+/** s43b: a multi step's object by the same rule, from its plural label: "Gifts (Gift__c)", or the API name alone. */
+const stepObjectName = (s) => (typeof s?.label_plural === 'string' && s.label_plural.trim() && s.label_plural.trim() !== s.object
+  ? `${s.label_plural.trim()} (${s.object ?? '?'})` : s?.object ?? '?');
 /** A step's or operation's object as people say it, plural ("Accounts"); the API name when there is none. */
 const pluralLabel = (o) => o?.label_plural ?? o?.object ?? '?';
 /**
@@ -182,15 +187,15 @@ function loginCanWrite(op) {
     (Array.isArray(op.steps) ? op.steps : []).forEach((s) => {
       const verb = LOGIN_VERBS[s?.kind] ?? 'update';
       const list = byVerb.get(verb) ?? [];
-      if (!list.includes(pluralLabel(s))) list.push(pluralLabel(s));
+      if (!list.includes(stepObjectName(s))) list.push(stepObjectName(s));
       byVerb.set(verb, list);
     });
     return `Confirm the login can still ${[...byVerb].map(([verb, objs]) => `${verb} ${andList(objs)}`).join(', and ') || 'write'}.`;
   }
-  if (op?.kind === 'logic') return `Confirm the login can still update ${fieldWords(op)} on ${op.object_label ?? op.object ?? 'these'} records.`;
+  if (op?.kind === 'logic') return `Confirm the login can still update ${fieldWords(op)} on ${objectOr(op, 'these')} records.`;
   return op?.field && (op.kind ?? 'update') === 'update'
     ? `Confirm the login can still update the ${op.field} field.`
-    : `Confirm the login can still ${LOGIN_VERBS[op?.kind] ?? 'update'} ${op?.object_label ?? op?.object ?? 'these'} records.`;
+    : `Confirm the login can still ${LOGIN_VERBS[op?.kind] ?? 'update'} ${objectOr(op, 'these')} records.`;
 }
 
 /**
@@ -357,7 +362,8 @@ function writeStatement(r) {
 export function objectName(o) {
   const api = typeof o?.object === 'string' && o.object.trim() ? o.object : '?';
   const label = typeof o?.object_label === 'string' && o.object_label.trim() ? o.object_label.trim() : null;
-  return label ? `${label} (${api})` : api;
+  // s43b: a label that is the API name says it once.
+  return label && label !== api ? `${label} (${api})` : api;
 }
 
 export function whatChanges(r) {
@@ -396,8 +402,7 @@ export function whatChanges(r) {
     case 'multi': {
       const steps = Array.isArray(o.steps) ? o.steps : [];
       // s42b (cold review): the hub's rule here too, by each step's plural label: "Gifts (Gift__c)".
-      const named = (s) => (typeof s?.label_plural === 'string' && s.label_plural.trim() ? `${s.label_plural.trim()} (${s.object ?? '?'})` : s?.object ?? '?');
-      return `Runs ${steps.length} ${plural(steps.length, 'step')} across ${andList([...new Set(steps.map(named))]) || '?'}: ${recs(c.total)} in all.`;
+      return `Runs ${steps.length} ${plural(steps.length, 'step')} across ${andList([...new Set(steps.map(stepObjectName))]) || '?'}: ${recs(c.total)} in all.`;
     }
     default: return '?';
   }
@@ -428,7 +433,7 @@ export function countSentence(r) {
   // s34 (O24): the terminal asks for the number it finds, so the delete page promises only "up to".
   if (r?.page === DELETE_TEST_PAGE) {
     const e = r.counts?.expected;
-    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')} of ${r.operation?.object_label ?? r.operation?.object ?? '?'} in ${targetOrg(r)?.alias ?? '?'}.`;
+    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')} of ${objectName(r.operation)} in ${targetOrg(r)?.alias ?? '?'}.`;
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `This removes temporary code from ${targetOrg(r)?.alias ?? '?'}. No record changes.`;
   if (!r || !['dataop', 'undo'].includes(r.page)) return null;
@@ -436,10 +441,10 @@ export function countSentence(r) {
   const live = t?.org_type === 'sandbox' ? 'sandbox' : 'live';
   const c = r.counts ?? {};
   const total = r.page === 'undo' ? c.undo_up_to ?? c.expected : c.total ?? c.expected;
-  // object_label: the object's name as people say it ("Gift"); the API name when there is none. Several objects: each.
+  // s43b (the hub's rule): "Gift (Gift__c)", the API name alone without a label. Several objects: each, by plural label.
   const obj = r.operation?.kind === 'multi'
-    ? andList([...new Set((r.operation.steps ?? []).map(pluralLabel))])
-    : r.operation?.object_label ?? r.operation?.object ?? '?';
+    ? andList([...new Set((r.operation.steps ?? []).map(stepObjectName))])
+    : objectName(r.operation);
   return `This changes ${r.page === 'undo' ? 'up to ' : ''}${n(total)} ${live} ${plural(total, 'record')} of ${obj} in ${t?.alias ?? '?'}.`;
 }
 
@@ -987,12 +992,22 @@ function classKeptProblem(k) {
   return isPlain(k) && Object.keys(k).length === 2 && typeof k.name === 'string' && APEX_NAME.test(k.name) && text(k.why) && k.why.length <= 200
     ? null : 'class_kept must be {name, why}: the class left in production and why, in at most 200 characters.';
 }
-/** s40b: why a removal page's remove {removed: [names], test_count, id_file} can't be kept, or null. */
+/**
+ * s40b: why a removal page's remove {removed: [names], test_count, id_file} can't be kept, or null. s43b (263):
+ * already_gone too, optional, the names find_kept_class found already gone, a list like removed; never a name in both.
+ */
+const nameList = (xs) => Array.isArray(xs) && xs.length <= 50 && xs.every((x) => typeof x === 'string' && x.trim() && x.length <= 120);
 function removeResultProblem(m) {
-  return isPlain(m) && Object.keys(m).length === 3 && Array.isArray(m.removed) && m.removed.length <= 50
-    && m.removed.every((x) => typeof x === 'string' && x.trim() && x.length <= 120)
-    && count0(m.test_count) && ID_FILE_STATES.includes(m.id_file)
-    ? null : 'remove must be exactly {removed, test_count, id_file}: removed the names removed (at most 50), test_count a whole number, id_file deleted, left or none.';
+  const keys = isPlain(m) ? Object.keys(m) : [];
+  const shape = isPlain(m) && ['removed', 'test_count', 'id_file'].every((k) => keys.includes(k))
+    && keys.every((k) => ['removed', 'already_gone', 'test_count', 'id_file'].includes(k))
+    && nameList(m.removed) && (m.already_gone === undefined || nameList(m.already_gone))
+    && count0(m.test_count) && ID_FILE_STATES.includes(m.id_file);
+  if (!shape) {
+    return 'remove must be exactly {removed, already_gone?, test_count, id_file}: removed the names removed and already_gone the names found already gone (each at most 50), test_count a whole number, id_file deleted, left or none.';
+  }
+  if ((m.already_gone ?? []).some((x) => m.removed.includes(x))) return 'remove names each thing once: in removed or in already_gone, never both.';
+  return null;
 }
 export { classKeptProblem, removeResultProblem };
 
@@ -1734,7 +1749,9 @@ export function outcomeView(outcome) {
   // s40b: the Id file's state on a logic write, and a removal page's remove {removed, test_count, id_file}.
   const idFile = ID_FILE_STATES.includes(outcome.id_file) ? outcome.id_file : null;
   const rm = isPlain(outcome.remove) ? outcome.remove : null;
-  const remove = rm && removeResultProblem(rm) === null ? { removed: [...rm.removed], test_count: rm.test_count, id_file: rm.id_file } : null;
+  // s43b: and what find_kept_class found already gone (263), empty when the run didn't say.
+  const remove = rm && removeResultProblem(rm) === null
+    ? { removed: [...rm.removed], already_gone: [...(rm.already_gone ?? [])], test_count: rm.test_count, id_file: rm.id_file } : null;
   if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept && !idFile && !remove) return null;
   return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept, id_file: idFile, remove };
 }
