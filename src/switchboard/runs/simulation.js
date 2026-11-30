@@ -593,9 +593,9 @@ export const SCENARIOS = {
       request: { ...logicDataop(now, 'ids').request, pretend: { scenario: 'logic_stopped_before_upload' } },
       run: { consumed_at: iso(now - 70 * MIN), picked_up_at: iso(now - 69 * MIN), finished_at: iso(now - HOUR), status: 'succeeded', ok: true, pass: false,
         summary: 'You typed 1,204, not the 1,240 the terminal found, so the run stopped before upload_ids with nothing changed.' },
-      // As 261 keeps it: the runner leaves id_file none out on ids input (no Id file), so still_left reads the class only.
+      // s42b: as 262 keeps it, id_file none (no Id file was uploaded), so still_left reads the class only.
       outcome: {
-        changed: 0, input: 'ids',
+        changed: 0, input: 'ids', id_file: 'none',
         stopped: { already_changed: 0, saved_on_pc: [`data-ops/${CODE}/2026-11-28/backup.csv`], next: 'Queue the removal of GiftStageFixBatch before anything else.' },
         class_kept: { name: 'GiftStageFixBatch', why: 'the run stopped at the typed count, after deploy_class' },
         still_left: { class: true, id_file: false },
@@ -606,6 +606,23 @@ export const SCENARIOS = {
     title: 'Pretend removal when no Id file is left (deleted, never uploaded, or search input): the class and its test class only',
     kind: 'pretend',
     build: (now) => removeTempCode(now, 'class'),
+  },
+  // s42b (data runs): find_kept_class found the class, its test class and the Id file already gone, so the run passed
+  // with nothing to validate: remove names what it confirmed gone, test_count 0, the Id file as found.
+  'pretend-remove-temp-code-already-gone': {
+    title: 'Pretend removal that found the class, its test class and the Id file already gone from production',
+    kind: 'pretend',
+    build: (now) => {
+      const s = removeTempCode(now);
+      return {
+        ...s,
+        request: { ...s.request, pretend: { scenario: 'remove_class_already_gone' } },
+        run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 18 * MIN), status: 'succeeded', ok: true, pass: true,
+          summary: 'find_kept_class found nothing left in production: the class, its test class and the Id file were already gone.' },
+        outcome: { remove: { removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest', 'dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12'], test_count: 0, id_file: 'deleted' },
+          still_left: { class: false, id_file: false } },
+      };
+    },
   },
   // s41d (data runs): a removal whose delete_id_file failed still passed; it reads "finished: PASS, Id file left".
   'pretend-remove-temp-code-id-file-left': {

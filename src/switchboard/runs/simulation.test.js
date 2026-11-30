@@ -123,7 +123,8 @@ describe('simulation', () => {
     expect(seen).toEqual(new Set(['logic_stopped_before_upload', 'remove_class_no_file_ok', 'remove_class_id_file_left', 'logic_records_filter_ok']));
     // The stop before upload_ids keeps no Id file (as 261 keeps it), so its removal is the class-only page.
     const stop = await simSource('pretend-logic-stopped-before-upload').load();
-    expect(stop.outcome.id_file).toBeUndefined();
+    // s42b: 262 keeps id_file none as it stands.
+    expect(stop.outcome.id_file).toBe('none');
     expect(stop.outcome.still_left).toEqual({ class: true, id_file: false });
     const cls = await simSource('pretend-remove-temp-code-class-only').load();
     expect(cls.request.steps.map((s) => s.code)).not.toContain('delete_id_file');
@@ -131,6 +132,17 @@ describe('simulation', () => {
     const corr = (await simSource('pretend-logic-correction-records-filter').load()).request;
     expect(corr.evidence.find((e) => e.check === 'tests').voided).toBeUndefined();
     expect(corr.evidence.filter((e) => e.voided).map((e) => e.check).sort()).toEqual(['backup', 'count', 'rehearsal', 'sample']);
+  });
+
+  test('s42b: the already-gone removal is pretend, passed, with test_count 0 and nothing left', async () => {
+    const s = simSource('pretend-remove-temp-code-already-gone', { now: Date.parse('2026-11-30T12:00:00Z') });
+    expect(s.kind).toBe('pretend');
+    const page = await s.load();
+    expect(requestProblems(page.request)).toEqual([]);
+    expect(page.request.pretend.scenario).toBe('remove_class_already_gone');
+    expect(page.run).toMatchObject({ ok: true, pass: true });
+    expect(page.outcome.remove.test_count).toBe(0);
+    expect(page.outcome.still_left).toEqual({ class: false, id_file: false });
   });
 
   test('s30 (16.2): every filter scenario carries its labelled queries with a fixed cutoff, never a relative date', async () => {

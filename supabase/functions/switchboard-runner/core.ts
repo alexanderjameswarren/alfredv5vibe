@@ -1138,15 +1138,10 @@ async function sfRunRecord(
       }
       return refused;
     }
-    const w = isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
+    // s42b: id_file none on ids input (a stop before upload_ids) goes as it stands; 262 takes it and still_left reads
+    // no Id file. (s41d left it out while 261 took none on search input only.)
+    return isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
       ? { ...(isPlain(body.write) ? body.write : {}), class_kept: body.class_kept } : body.write;
-    // s41d: id_file none on ids input (a stop before upload_ids) is the same as no Id file to 261, which takes none on
-    // search input only; it is left out, so the outcome is kept and still_left reads no file.
-    if (isPlain(w) && w.id_file === "none" && logicClassOf(request).input === "ids") {
-      const { id_file: _none, ...rest } = w;
-      return rest;
-    }
-    return w;
   };
   const outcomeOf = (): unknown => (kind === "write" ? writeOutcome()
     : kind === "check" && body.check !== undefined ? { check: body.check } : undefined);

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import RunPage from './RunPage';
 import { scenarioNames, simSource } from './simulation';
@@ -125,7 +125,7 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(screen.getByTestId('run-banner-sandbox')).toHaveTextContent('This deletes up to 7 TEST records. Nothing else changes.');
     expect(screen.getByTestId('run-phase-header')).toHaveTextContent('Delete sandbox test data');
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 7 TEST records of Gift in example-dev1.');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent(`Deletes up to 7 TEST records of Gift__c that pre-check run demo_gift_campaign-x1y-s3-ef56 kept in example-dev1.`);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent(`Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo_gift_campaign-x1y-s3-ef56 kept in example-dev1.`);
     expect(screen.getByTestId('run-selected-by')).toHaveTextContent('The TEST records pre-check run demo_gift_campaign-x1y-s3-ef56 kept, by the Ids saved on your PC.');
     expect(screen.getByTestId('run-count')).toHaveTextContent('Up to 7');
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Undo: none. Deleted TEST records are not restored; the rehearsal made them.');
@@ -222,11 +222,11 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
 describe("s39 (data runs' w24, O6, O7): the undo page worded by what it undoes, and a run across objects with links and a pause", () => {
   const what = () => screen.getByTestId('run-what-changes').textContent;
   test.each([
-    ['undo', 'Puts back up to 45 records of Gift__c from the backup of run demo_gift_campaign-x1y-s5-cd34.'],
-    ['pretend-undo-insert', 'Deletes up to 12 records of Gift__c that run demo_gift_campaign-x1y-s5-cd34 created, by the Ids it saved.'],
-    ['pretend-undo-upsert', 'Puts back up to 30 updated Gift__c records from the backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
-    ['undo-delete', 'Restores up to 8 records of Gift__c from the recycle bin, undoing run demo_gift_campaign-x1y-s5-cd34.'],
-    ['pretend-undo-undelete', 'Deletes again, to the recycle bin, up to 8 records of Gift__c that run demo_gift_campaign-x1y-s5-cd34 restored.'],
+    ['undo', 'Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.'],
+    ['pretend-undo-insert', 'Deletes up to 12 records of Gift (Gift__c) that run demo_gift_campaign-x1y-s5-cd34 created, by the Ids it saved.'],
+    ['pretend-undo-upsert', 'Puts back up to 30 updated Gift (Gift__c) records from the backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
+    ['undo-delete', 'Restores up to 8 records of Gift (Gift__c) from the recycle bin, undoing run demo_gift_campaign-x1y-s5-cd34.'],
+    ['pretend-undo-undelete', 'Deletes again, to the recycle bin, up to 8 records of Gift (Gift__c) that run demo_gift_campaign-x1y-s5-cd34 restored.'],
   ])('%s: "What changes"', async (name, text) => {
     await open(name, { desktop: ['running'] });
     expect(what()).toContain(text);
@@ -275,7 +275,7 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     const c = codes();
     expect(c.indexOf('upload_ids')).toBe(c.indexOf('type_count') + 1);
     expect(c).not.toContain('count_search');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift__c by the reviewed class GiftStageFixBatch.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
     expect(screen.getByTestId('run-class-input')).toHaveTextContent("The class is given the pre-check's 1,240 Ids.");
     expect(screen.getByTestId('run-predicted-counts')).toHaveTextContent('Predicted counts: 1,240 before the run, 1,240 at the goal after it, 310 knock-on changes.');
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Undo: backup only.');
@@ -353,13 +353,32 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     // eslint-disable-next-line no-console
     console.log(`STATUS LINE pretend-remove-temp-code-id-file-left:\n${screen.getByTestId('run-status').textContent}`);
   });
-  test('s41d: an ids-input run that stopped before upload_ids: its class kept, no Id file line', async () => {
+  test('s41d: an ids-input run that stopped before upload_ids: its class kept, no Id file left (s42b: "Id file: none")', async () => {
     await settle('pretend-logic-stopped-before-upload');
     expect(screen.getByTestId('run-class-kept')).toHaveTextContent('temporary class GiftStageFixBatch kept: the run stopped at the typed count, after deploy_class;');
     expect(screen.queryByTestId('run-id-file-left')).toBeNull();
-    expect(screen.queryByTestId('run-outcome-id-file')).toBeNull();
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: none');
     // eslint-disable-next-line no-console
     console.log(`STATUS LINE pretend-logic-stopped-before-upload:\n${screen.getByTestId('run-status').textContent}`);
+  });
+  test('s42b: a removal that found everything already gone is accepted and reads as it is today (no "already gone" wording yet)', async () => {
+    await settle('pretend-remove-temp-code-already-gone');
+    expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Remove the temporary code: finished: PASS');
+    expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+    expect(screen.getByTestId('run-outcome-remove')).toHaveTextContent('Tests run in the validation: 0');
+    // eslint-disable-next-line no-console
+    console.log(`PAGE TEXT pretend-remove-temp-code-already-gone:\n${pageText()}`);
+  });
+  test('s42b: What changes on a logic run and an update name the object as label (API name)', async () => {
+    await open('pretend-dataop-logic-ids', { desktop: ['running'] });
+    // eslint-disable-next-line no-console
+    console.log(`WHAT CHANGES pretend-dataop-logic-ids: ${screen.getByTestId('run-what-changes').textContent}`);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
+    cleanup();
+    await open('pretend-precheck', { desktop: ['running'] });
+    // eslint-disable-next-line no-console
+    console.log(`WHAT CHANGES pretend-precheck: ${screen.getByTestId('run-what-changes').textContent}`);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent(/^Sets \S+ to .+ records of Gift \(Gift__c\)\.$/);
   });
   test('s41d: a logic records_filter correction runs no sandbox tests, and the tests stay in use', async () => {
     await open('pretend-logic-correction-records-filter', { desktop: ['running'] });
@@ -387,7 +406,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // s40: a finished logic run that kept its class.
     'pretend-logic-stopped', 'pretend-logic-id-file-left',
     // s41d: a logic run that stopped before upload_ids, and a removal that left its Id file, both finished.
-    'pretend-logic-stopped-before-upload', 'pretend-remove-temp-code-id-file-left'].includes(n));
+    'pretend-logic-stopped-before-upload', 'pretend-remove-temp-code-id-file-left',
+    // s42b: a removal that found everything already gone, finished.
+    'pretend-remove-temp-code-already-gone'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -649,7 +670,7 @@ const stepText = (code) => screen.getAllByTestId('run-step').filter((s) => s.dat
 describe('screen b: the other operations', () => {
   test('insert: its file of rows and one sample row to be created', async () => {
     await open('dataop-insert');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Creates 12 records of Gift__c from gifts-to-create.csv.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Creates 12 records of Gift (Gift__c) from gifts-to-create.csv.');
     expect(stepText('write')[0]).toContain('Create 12 records from gifts-to-create.csv on your PC.');
     expect(screen.getAllByTestId('run-sample-record')).toHaveLength(1);
     expect(screen.getByTestId('run-sample-role')).toHaveTextContent('To create:');
@@ -744,7 +765,7 @@ describe('screen c: the undo page', () => {
 
   test("the undo page's What changes describes the undo, not the original run", async () => {
     await open('undo');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Puts back up to 45 records of Gift__c from the backup of run demo_gift_campaign-x1y-s5-cd34.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.');
   });
 
   test("a delete's undo whose deadline passes while the page is open approves nothing at the click", async () => {
@@ -773,7 +794,7 @@ describe('s6 fixes from Alex', () => {
     view.unmount();
     await open('undo-delete');
     expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('Undo possible until');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Restores up to 8 records of Gift__c from the recycle bin');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Restores up to 8 records of Gift (Gift__c) from the recycle bin');
   });
 
   test('the stopped-run undo selects only what that run changed', async () => {

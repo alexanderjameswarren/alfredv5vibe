@@ -346,7 +346,9 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /then delete_id_file \(ids input only: the Id file is a ContentVersion/);
   assert.match(q.cfg.description, /id_file: deleted, left or none/);
   // s41d: data runs' points, the tests check only where run, and a refused report's outcome.
-  assert.match(q.cfg.description, /id_file none on ids input only when it stopped before upload_ids \(ok true, pass false, no job\), kept with no id_file key: read still_left, not id_file/);
+  assert.match(q.cfg.description, /id_file none on ids input only when it stopped before upload_ids \(ok true, pass false, no job\), kept as none \(262\); read still_left for what is left/);
+  // s42b: the already-gone removal.
+  assert.match(q.cfg.description, /when find_kept_class finds the class or Id file already gone, the run passes with removed naming what it confirmed gone, test_count 0 and id_file deleted when the file was found already gone \(none only on a page with no delete_id_file\)\. Optional allows/);
   assert.match(q.cfg.description, /on a logic run also class_kept and \(ids input\) id_file left, so still_left assumes both are left until the removal page confirms/);
   assert.match(q.cfg.description, /steps by the logic run's outcome still_left \{class, id_file\}/);
   assert.match(q.cfg.description, /delete_id_file left out when no Id file is left: its write\.id_file deleted or none, search input, or a removal page deleted it/);

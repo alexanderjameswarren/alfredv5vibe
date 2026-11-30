@@ -3066,15 +3066,14 @@ test("s40b: a logic write's id_file is kept: deleted or left on ids input, none 
   assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1, input: "search", id_file: "none" } }), s.deps)).status, 200);
 });
 
-test("s41d (data runs): an ids-input logic run that stopped before upload_ids reports id_file none; 261 gets no id_file", async () => {
+test("s41d (data runs): an ids-input logic run that stopped before upload_ids reports id_file none; s42b: 262 gets it as it stands", async () => {
   // A wrong typed count: ok true, pass false, no batch job; the class was deployed, so it is kept.
   const stop = { changed: 0, input: "ids", id_file: "none", stopped: { already_changed: 0, next: "Queue the removal of GiftStageFixBatch." } };
   const a = srFakes({ request: LOGIC_REQ });
   const res = await handle(srResult({ pass: false, checks: undefined, write: stop, class_kept: KEPT_CLASS }), a.deps);
   assert.equal(res.status, 200);
-  // 261 takes id_file none on search input only, so it is left out: the outcome is kept and still_left reads no file.
-  const { id_file: _none, ...kept } = stop;
-  assert.deepEqual(a.calls.outcomes, [["run-s", { ...kept, class_kept: KEPT_CLASS }]]);
+  // s42b: 262 takes id_file none here, so it goes as it stands (s41d left it out for 261).
+  assert.deepEqual(a.calls.outcomes, [["run-s", { ...stop, class_kept: KEPT_CLASS }]]);
   // Not after upload_ids (a job ran), and not on a run that passed.
   for (const [over, why] of [
     [{ pass: false, write: { ...stop, job: { batches_done: 0, batches: 7, errors: 0 } }, class_kept: KEPT_CLASS }, /only when the run stopped before upload_ids/],
@@ -3090,6 +3089,26 @@ test("s41d (data runs): an ids-input logic run that stopped before upload_ids re
   // A run that never reported id_file after a success is still refused (a file left must never read clean).
   const m = srFakes({ request: LOGIC_REQ });
   assert.match((await (await handle(srResult({ checks: undefined, write: { changed: 3, input: "ids" } }), m.deps)).json()).error, /must report write\.id_file: deleted or left/);
+});
+
+test("s42b (data runs): a removal that found everything already gone passes with test_count 0 and is sent as it stands", async () => {
+  const gone = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest", "dataop-ids:GiftStageFixBatch:x-s4-ab12"], test_count: 0, id_file: "deleted" };
+  const a = srFakes({ request: REMOVE_REQ });
+  const res = await handle(srResult({ checks: undefined, write: { remove: gone } }), a.deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(a.calls.outcomes, [["run-s", { remove: gone }]]);
+  // The Id file as found on a page that deletes it: gone reads deleted; none is still refused there.
+  const b = srFakes({ request: REMOVE_REQ });
+  const rb = await handle(srResult({ checks: undefined, write: { remove: { ...gone, id_file: "none" } } }), b.deps);
+  assert.equal(rb.status, 400);
+  // A file-only page finding the file gone.
+  const f = srFakes({ request: REMOVE_FILE_REQ });
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: { removed: ["dataop-ids:GiftStageFixBatch:x-s4-ab12"], test_count: 0, id_file: "deleted" } } }), f.deps)).status, 200);
+  // A class-only page (no delete_id_file) finding the class gone: id_file none (cold review).
+  const c = srFakes({ request: REMOVE_NOFILE_REQ });
+  const cls = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], test_count: 0, id_file: "none" };
+  assert.equal((await handle(srResult({ checks: undefined, write: { remove: cls } }), c.deps)).status, 200);
+  assert.deepEqual(c.calls.outcomes, [["run-s", { remove: cls }]]);
 });
 
 test("s41d: a logic records_filter correction's passing run needs no tests check; one that runs the tests still does", async () => {
