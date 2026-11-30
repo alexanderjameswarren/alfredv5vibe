@@ -688,6 +688,76 @@ test('sf read: lines for the object list and a describe', () => {
   }
 });
 
+// --- 265 (O47): several queries in one read ---
+
+const READ_MULTI = { alias: 'cd-prod', production: true, queries: [
+  { label: 'Failed gifts', level: 'data', object: 'Contribution__c', fields: ['Id', 'Status__c'], limit: 50,
+    filters: { all: [{ field: 'Status__c', op: 'not in', value: ['Paid', 'Refunded'] },
+      { any: [{ field: 'Name', op: 'like', value: { starts: 'TEST' } }, { not: { field: 'Amount__c', op: '>', value: 100 } }] }] } },
+  { label: 'Gifts by month', level: 'ids', object: 'Contribution__c', count: true, group_by: [{ field: 'CreatedDate', by: 'month' }] },
+  { label: 'By stage and month', level: 'data', object: 'Contribution__c', count: true,
+    group_by: ['Status__c', { field: 'LastModifiedDate', by: 'month' }], filters: [{ field: 'Amount__c', op: '>=', value: 5 }] },
+] };
+const SFR_MULTI = { ...SFR, action_id: 'r3', payload: READ_MULTI,
+  headline: 'PRODUCTION FULL DATA: SF READ OF 3 QUERIES ON PRODUCTION cd-prod: "Failed gifts", "Gifts by month", "By stage and month", READ ONLY' };
+
+test('sf read, several queries: the org once, one full-data banner, each query numbered with its label, level, object, what and filters', async () => {
+  runner({ preview: reply(SFR_MULTI), approve: reply({ ok: true, action_id: 'r3', sent: true }) });
+  open();
+  const org = await screen.findByTestId('approve-sf-read-org');
+  expect(org).toHaveTextContent('Production, read only');
+  expect(org).toHaveTextContent('Org cd-prod');
+  expect(org).toHaveClass('bg-orange-400');
+  expect(screen.getAllByTestId('approve-production-full-data')).toHaveLength(1);
+  expect(screen.queryByTestId('approve-sf-read')).toBeNull();
+  const all = screen.getByTestId('approve-sf-read-queries');
+  expect(all).toHaveTextContent('3 queries, read only: GET requests, nothing written.');
+  expect(all.querySelectorAll('ol > li')).toHaveLength(3);
+  const q1 = screen.getByTestId('approve-sf-query-1');
+  expect(q1).toHaveTextContent('Failed gifts');
+  expect(q1).toHaveTextContent('Level data, Contribution__c: Id, Status__c, up to 50 rows.');
+  expect(q1).toHaveTextContent('Filters: Status__c not in ("Paid", "Refunded") and (Name starts with "TEST" or not Amount__c > 100).');
+  const q2 = screen.getByTestId('approve-sf-query-2');
+  expect(q2).toHaveTextContent('Gifts by month');
+  expect(q2).toHaveTextContent('Level ids, Contribution__c: count by CreatedDate by month.');
+  expect(q2).toHaveTextContent('Filters: none.');
+  const q3 = screen.getByTestId('approve-sf-query-3');
+  expect(q3).toHaveTextContent('Level data, Contribution__c: count by Status__c, LastModifiedDate by month.');
+  expect(q3).toHaveTextContent('Filters: Amount__c >= 5.');
+  expect(screen.getByText(/An sf read has no dry run/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^approve and run$/i }));
+  expect(await screen.findByText('Sent to the desktop helper')).toBeInTheDocument();
+  expect(screen.getByText('sf r3')).toBeInTheDocument();
+});
+
+test('sf read, several queries: a sandbox read has the sky-blue banner and no full-data banner', async () => {
+  runner({ preview: reply({ ...SFR_MULTI, payload: { ...READ_MULTI, alias: 'ab-dev', production: false } }) });
+  open();
+  const org = await screen.findByTestId('approve-sf-read-org');
+  expect(org).toHaveTextContent('Sandbox, read only');
+  expect(org).toHaveTextContent('Org ab-dev');
+  expect(org).toHaveClass('bg-sky-700');
+  expect(org).not.toHaveTextContent(/production/i);
+  expect(screen.queryByTestId('approve-production-full-data')).toBeNull();
+});
+
+test('sf read, several queries: production with no data query has no full-data banner; a single read shows no org banner', async () => {
+  const { isProductionFullData, filterWords, sfQueryLines } = jest.requireActual('./ApprovePage');
+  expect(isProductionFullData({ ...READ_MULTI, queries: [READ_MULTI.queries[1]] })).toBe(false);
+  expect(isProductionFullData(READ_MULTI)).toBe(true);
+  expect(isProductionFullData({ ...READ_MULTI, production: false })).toBe(false);
+  expect(filterWords([{ field: 'A', op: '=', value: 1 }, { field: 'B', op: 'like', value: { ends: 'x' } }])).toBe('A = 1 and B ends with "x"');
+  expect(filterWords({ not: { any: [{ field: 'A', op: 'in', value: ['x'] }, { field: 'B', op: 'like', value: { contains: 'y' } }] } }))
+    .toBe('not (A in ("x") or B contains "y")');
+  expect(sfQueryLines({ label: 'L', level: 'objects' })).toEqual(["Level objects: the org's object list."]);
+  expect(sfQueryLines({ label: 'L', level: 'metadata', objects: ['A', 'B'] })).toEqual(['Level metadata, 2 objects: A, B: the describe, no records.']);
+  runner({ preview: reply(SFR) });
+  open();
+  await screen.findByTestId('approve-sf-read');
+  expect(screen.queryByTestId('approve-sf-read-org')).toBeNull();
+  expect(screen.queryByTestId('approve-sf-read-queries')).toBeNull();
+});
+
 // --- dataops_alfred-d4x A2: a production data run (kind sf_dataop) ---
 
 const STAMP = '0123456789abcdef'.repeat(4);

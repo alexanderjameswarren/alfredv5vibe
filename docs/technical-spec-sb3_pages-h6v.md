@@ -3709,4 +3709,119 @@ The texts are approved by the hub and taken as written. They live in runContract
 
 **Deployed (s45):** mcp v245 and switchboard-runner v35, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
 
+### 17.26 s46: migration 265, several queries in one sf_read (task 5.pg1, 2026-11-30)
+
+The database side of data runs' slice 5 (O42 to O49). No deploy; 265 is queued for its dry run.
+
+**Live, read first.** The constraint switchboard_actions_sf_read_payload is exactly 240's. Under it, at level ids, filters may name any field (235); the helper limits them, and fields are only Id, CreatedDate and LastModifiedDate. switchboard_take_sf_result is 233's. 246 is the sf_datawrite Id rule and doesn't touch sf_read. 38 stored sf_read rows, the longest 547 characters.
+
+**What 265 does.**
+1. **switchboard_sf_read_payload_ok(jsonb).** Immutable; returns false and never raises. The constraint now calls it.
+   - A single read is 240's expression, unchanged, except the limit: 32,000 characters, not 8,000.
+   - {alias, production, queries}: 1 to 10 queries. Each one is checked as a single read made from its own keys plus the payload's alias and production, so each level keeps today's rules.
+   - On top of that: label (1 to 60, no control character, not blank, unique); filters as a flat list (as today) or a tree (O43); group_by (O44).
+2. **switchboard_sf_results:** query_index (0 to 9), label, ok, reason. unique (action_id, query_index) replaces unique (action_id). reason is set exactly when ok is false.
+3. **switchboard_sf_read_log:** group_by (a list, or null); filters may be a list or a tree.
+4. **switchboard_take_sf_result.**
+   - A read with queries returns {action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason when failed}]}, ordered by index, and deletes them all.
+   - Until every query has stored its row, it returns null and deletes nothing (the cold review's fix). An expired row counts as missing.
+   - A single read returns today's object, from query_index 0.
+5. A smoke block, undone, then the conformance check.
+
+**Queued (s46):** 28 statements, action 422296b1-e7ec-4c78-a990-491adc7ed75e. Not applied.
+
+**Cold review:** one round, by a separate agent, with no bug in the payload rules, the constraint swaps or the test's expected values.
+- **Fixed:** a take could return part of a read and delete it. Fixed as above, and test 16 checks it.
+- **For s47:** get_switchboard_sf_result reads only rows and row_count, so it must learn the results shape before any read with queries is queued.
+- **Kept, beyond the contract's words:**
+  - each group_by field may appear only once;
+  - a label may not be blank;
+  - "printable" means no control character.
+
+**Applied (s47):** run 15047ad0-7ce7-428c-99c2-30041a3f3b65, 28 statements, smoke check passed, CONFORMANT. The live payload and take function bodies equal 265's (md5 e4dd3f25… and 759e55a3…). Test 16 queued with --test, action 3b1d702d-61d4-4ba5-aeaf-3a6d63206198.
+
+**Test 16 fixed (s47b).**
+- **What happened:** run a7175a9b-5f87-47ec-91ad-d87c171dd65f failed to parse, with "mismatched parentheses", and no statement ran.
+- **The fault:** 32 payload cases, m_flat_eleven to m_group_by_not_list, had one extra ")" before their allowed flag (m_tree_20 and m_tree_21 had two). That closed the case's jsonb_build_array early. Each fix removes only the extra closers at the end of the case, so every case keeps its nesting and meaning.
+- **Proved two ways:**
+  - Brackets counted per statement, outside strings and comments: 0 unbalanced.
+  - Postgres 17's own parser (libpg_query, @libpg-query/parser 17.8.0) parsed the file, then the DO body as PL/pgSQL, including the SQL inside each expression: 2 statements, 1 body, 77 expressions.
+  - The check refuses a copy with the old extra bracket ("mismatched…") and one with a bad expression.
+  - 261 to 265 and tests 12 to 15 parse clean too.
+- **Requeued:** action e63df4e2-523c-4cef-8f2c-2b3173ff1c8e.
+- **Why s46's checks missed it:**
+  - The splitter treats a DO block as one opaque statement.
+  - The RAISE, IF and arrow checks match patterns; none counts brackets or parses PL/pgSQL.
+  - 265's own smoke block ran at its dry run, but test 16 doesn't run until it is queued.
+- **From now on:** every SQL file is parsed with libpg_query, bodies included, and its brackets are counted per statement, before it is queued.
+
+### 17.27 s47: the runner, tools and approve page for several queries (task 5.pg1, 2026-11-30)
+
+**O46, the runner's /sf-result.** A payload with queries takes {action_id, run_id, ok, summary, production_full_data, results}.
+- **Refused (400), nothing stored or logged:**
+  - a top-level level, object, objects, rows or count;
+  - not exactly one result per query, each index 0 to M-1 once, each label its query's;
+  - an unknown key;
+  - a ran result with a reason, or a failed one with rows;
+  - a reason other than Salesforce's status and error code (`^([0-9]{3} )?[A-Z][A-Z0-9_]{1,79}$`, e.g. "400 INVALID_FIELD");
+  - a grouped count over 200 rows, or a row that isn't exactly {<field> or <field>_year and <field>_month, count} with count whole;
+  - ok false with results.
+- **Stored:** one switchboard_sf_results row per result (query_index, label, ok, reason; a failed query has rows [] and row_count 0). It is one insert, so all or none. Rows are capped at 1000 and marked truncated.
+  - production_full_data is per query: level data and production (the payload's or the body's stamp).
+  - Then one read-log row per query, each with its own level, object, fields, filters as asked, group_by, query_text (a result's optional query), and row_count or error.
+- **ok false (refused before reading):** nothing stored, one failed log row per query. The kill switch does the same.
+- The run is untouched. A single read's body, rows and reply are unchanged; a single read that sends results is refused.
+
+**O48, the line.**
+- /result for a read with queries adds line "sf <id> done: N of M queries", N counted from the read log's ran rows (deps.sfQueriesRan), or "sf <id> failed".
+- A single read's /result reply is unchanged.
+- **The chat line itself is posted by the extension** (switchboard repo, bridge-core gitOutcomeLine and postLineShape), which today builds "sf <id> done" and refuses any other shape. Posting the new line needs a switchboard step; until then the chat still gets "sf <id> done".
+
+**O47, queue_switchboard_sf_read.**
+- sfReadPayload takes {alias, production, queries} and checks each query by today's level rules (sfReadLevel, the old body), then its label, filters (a list or a tree) and group_by. Each refusal names the query by number and label.
+- It mirrors 265's function, including the field-once and not-blank rules.
+- The length is measured as Postgres prints jsonb, at 32,000 characters, for single reads too.
+- One bad query refuses the whole read, before anything is queued.
+- The headline is "SF READ OF N QUERIES ON <org>: "a", "b", "c" AND k MORE, READ ONLY", led by PRODUCTION FULL DATA when any query is data on production.
+- One queue log row per call (level, object and filters null), so the budget counts a read of several queries once.
+- The mcp schema adds queries and makes level optional; the description gives the shapes, the limits and the line.
+
+**O47, the approve page.**
+- For a read with queries:
+  - an orange "Production, read only" or sky-blue "Sandbox, read only" banner naming the org once;
+  - one red PRODUCTION FULL DATA banner when any query is data on production;
+  - the queries numbered, each with its label, "Level <level>, <object>: <fields>, up to N rows" or "count" or "count by A, B by month", and "Filters: …" in words ("not in (…)", "starts with", "contains", "ends with", "and", "or", "not", nested groups bracketed).
+- A single read's page is unchanged.
+- Screenshot: desktop Chrome against the worktree's dev server. The runner's /preview was answered by a scratchpad script, and nothing reached Supabase or the runner.
+
+**O48, get_switchboard_sf_result.** A take with results returns {stamp?, action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason when failed}], note}. 265's action_id and production_full_data are kept. A single read is unchanged.
+
+**O50.** salesforce-workflow's reads section and version 2026-11-30a (several queries in one read). The overwatch skill is at 2026-11-30a with the two bullets.
+
+**Cold review (s47):** one round, by a separate agent. No bug in the main paths; the tool's rules match 265's function, and every row the runner writes passes 265's checks.
+- **Fixes in:**
+  - /result never fails on the count: an unreadable or impossible N gives today's "sf <id> done", and the run still closes.
+  - A failed read-log write after the results are stored is reported as log_error, not turned into an error that a retry would meet as 409.
+  - The length check prints numbers as Postgres does (1e-300 is 302 characters), so a payload short in JSON but long to the database is refused with a reason.
+  - The single read's reply test now checks the whole reply.
+- **Checked, not changed:**
+  - The review thought U+2028 and U+2029 count as control characters to the database. The live database says they don't (and that U+0085 does), which matches the tool's range.
+  - A single read that sends results is refused (400): a deliberate guard, so a helper can't mix the two bodies.
+
+**Decisions.**
+- **The single read is unchanged.** A tree, "not in", "like" and group_by are for queries only. Today's helper and runner never send them.
+- **Condition fields at ids stay as today.** The database allows any field (235), and the helper limits them. O43 says "as today", and that is today.
+- **32,000 applies to a single read too.** It is the one payload limit.
+- **The take adds two keys O48 doesn't list.** action_id at the top, and production_full_data on each result, so the PRODUCTION FULL DATA stamp is never lost.
+- **The 200-row cap on a grouped count is the runner's (s47).** A result row doesn't say whether it is grouped, so the database keeps the 1000 cap.
+- **The runner needs no change for 265.** Its plain inserts default to query_index 0, ok true, and a second store still gives 23505. Writing one result row and one log row per query is s47.
+
+**Test 16 (after 265 is applied).**
+- About 75 payload cases through the function, and every stored read allowed.
+- Queueing through the helper, with a repeated label refused.
+- Each result check refused.
+- The take's order, exact shape, delete and take-once, for both forms.
+- The log's tree and group_by.
+- Comments, grants, the unique swap, and conformance.
+
 

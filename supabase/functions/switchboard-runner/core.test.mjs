@@ -1146,6 +1146,163 @@ test("result: an sf_read's run keeps its summary and never the window's output",
   assert.equal(res.status, 200);
   assert.deepEqual(calls.finished[0].result, { ok: true, exit_code: 0 });
   assert.deepEqual(calls.status, [{ id: "rd-1", status: "succeeded" }]);
+  const single = readFakes();
+  single.deps.sfQueriesRan = async () => { throw new Error("a single read never counts"); };
+  const again = await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: true, summary: "again" }), single.deps);
+  assert.equal(again.status, 200);
+  assert.deepEqual(await again.json(), { ok: true, action_id: "rd-1", run_id: "run-r", status: "succeeded" }, "a single read's reply is unchanged");
+});
+
+// --- 265 (O46, O48): several queries in one read ---
+
+const MULTI_PAYLOAD = { alias: "cd-prod", production: true, queries: [
+  { label: "Failed gifts", level: "data", object: "Contribution__c", fields: ["Id", "Status__c"], limit: 50,
+    filters: { any: [{ field: "Status__c", op: "=", value: "Failed" }, { not: { field: "Name", op: "like", value: { starts: "TEST" } } }] } },
+  { label: "By month", level: "ids", object: "Contribution__c", count: true, group_by: [{ field: "CreatedDate", by: "month" }] },
+  { label: "By stage", level: "data", object: "Contribution__c", count: true, group_by: ["Status__c"] },
+] };
+const multiBody = (over = {}) => ({ action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read of 3 queries on cd-prod",
+  production_full_data: true, results: [
+    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ Id: "a0B000000000001AAA", Status__c: "Failed" }], truncated: false,
+      query: "SELECT Id, Status__c FROM Contribution__c WHERE (Status__c = 'Failed' OR (NOT Name LIKE 'TEST%')) LIMIT 50" },
+    { index: 1, label: "By month", ok: true, count: 7, rows: [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }], truncated: false },
+    { index: 2, label: "By stage", ok: false, reason: "400 INVALID_FIELD" },
+  ], ...over });
+
+test("sf-result, several queries: one result row and one log row per query, each its own; the run untouched", async () => {
+  const { deps, calls } = readFakes({ payload: MULTI_PAYLOAD });
+  const res = await handle(helper("sf-result", multiBody()), deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: true, queries: 3, ran: 2 });
+  assert.equal(deps.stored.length, 1, "one insert, all or none");
+  const [stored] = deps.stored;
+  assert.deepEqual(stored.map((s) => [s.query_index, s.label, s.ok, s.reason, s.row_count, s.production_full_data]), [
+    [0, "Failed gifts", true, null, 1, true], [1, "By month", true, null, 7, false], [2, "By stage", false, "400 INVALID_FIELD", 0, true]]);
+  assert.deepEqual(stored[2].rows, []);
+  assert.deepEqual(stored[1].rows, [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }]);
+  const [logged] = deps.logged;
+  assert.deepEqual(logged.map((l) => [l.stage, l.level, l.row_count, l.error]), [
+    ["ran", "data", 1, null], ["ran", "ids", 7, null], ["failed", "data", null, "400 INVALID_FIELD"]]);
+  assert.deepEqual(logged[0].filters, MULTI_PAYLOAD.queries[0].filters, "the tree as asked");
+  assert.equal(logged[0].group_by, null);
+  assert.deepEqual(logged[1].group_by, [{ field: "CreatedDate", by: "month" }]);
+  assert.match(logged[0].query_text, /^SELECT Id/);
+  assert.equal(logged[1].query_text, null);
+  assert.equal(JSON.stringify(logged).includes("a0B000000000001AAA"), false, "never rows");
+  assert.equal(calls.finished, undefined);
+  assert.deepEqual(calls.status, []);
+});
+
+test("sf-result, several queries: results in any order are stored by index; over 1000 rows capped and truncated", async () => {
+  const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+  const rows = Array.from({ length: 1003 }, (_, i) => ({ Id: `r${i}` }));
+  const results = multiBody().results.slice().reverse();
+  results[2] = { ...results[2], rows, count: 1003 };
+  await handle(helper("sf-result", multiBody({ results })), deps);
+  assert.deepEqual(deps.stored[0].map((s) => s.query_index), [0, 1, 2]);
+  assert.equal(deps.stored[0][0].rows.length, 1000);
+  assert.equal(deps.stored[0][0].truncated, true);
+});
+
+test("sf-result, several queries: a grouped count over 200 groups, or rows of the wrong shape, is refused", async () => {
+  const many = Array.from({ length: 201 }, (_, i) => ({ Status__c: `s${i}`, count: 1 }));
+  for (const [what, result] of [
+    ["201 groups", { index: 2, label: "By stage", ok: true, count: 201, rows: many }],
+    ["a missing key", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ count: 1 }] }],
+    ["an extra key", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ Status__c: "x", Name: "y", count: 1 }] }],
+    ["count not whole", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ Status__c: "x", count: 1.5 }] }],
+  ]) {
+    const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+    const results = multiBody().results.slice(0, 2).concat(result);
+    const res = await handle(helper("sf-result", multiBody({ results })), deps);
+    assert.equal(res.status, 400, what);
+    assert.equal(deps.stored, undefined, what);
+  }
+  const ok = readFakes({ payload: MULTI_PAYLOAD });
+  const two00 = many.slice(0, 200);
+  const results = multiBody().results.slice(0, 2).concat({ index: 2, label: "By stage", ok: true, count: 200, rows: two00 });
+  assert.equal((await handle(helper("sf-result", multiBody({ results })), ok.deps)).status, 200, "200 groups is the most");
+});
+
+test("sf-result, several queries: a reason is only Salesforce's status and error code, never its message", async () => {
+  for (const reason of ["400 INVALID_FIELD", "INVALID_FIELD", "MALFORMED_QUERY", "500 UNKNOWN_EXCEPTION"]) {
+    const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+    const results = multiBody().results.slice(0, 2).concat({ index: 2, label: "By stage", ok: false, reason });
+    assert.equal((await handle(helper("sf-result", multiBody({ results })), deps)).status, 200, reason);
+  }
+  for (const reason of ["INVALID_FIELD: No such column 'Foo' on Contribution__c", "400 INVALID_FIELD Status__c", "invalid_field", "", undefined]) {
+    const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+    const results = multiBody().results.slice(0, 2).concat({ index: 2, label: "By stage", ok: false, reason });
+    assert.equal((await handle(helper("sf-result", multiBody({ results })), deps)).status, 400, String(reason));
+  }
+});
+
+test("sf-result, several queries: the body must match the payload's queries", async () => {
+  const r = multiBody().results;
+  for (const [what, over] of [
+    ["a top-level level", { level: "data" }], ["a top-level object", { object: "Contribution__c" }], ["top-level rows", { rows: [] }],
+    ["no results", { results: undefined }], ["too few", { results: r.slice(0, 2) }],
+    ["an index twice", { results: [r[0], r[1], { ...r[2], index: 1 }] }], ["an index past the end", { results: [r[0], r[1], { ...r[2], index: 3 }] }],
+    ["a wrong label", { results: [{ ...r[0], label: "Other" }, r[1], r[2]] }], ["an unknown key", { results: [{ ...r[0], soql: "x" }, r[1], r[2]] }],
+    ["a ran query with a reason", { results: [{ ...r[0], reason: "400 X_Y" }, r[1], r[2]] }],
+    ["a failed query with rows", { results: [r[0], r[1], { ...r[2], rows: [{ Id: "x" }] }] }],
+    ["refused before reading, with results", { ok: false, reason: "org mismatch" }],
+  ]) {
+    const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+    assert.equal((await handle(helper("sf-result", multiBody(over)), deps)).status, 400, what);
+    assert.equal(deps.stored, undefined, what);
+    assert.equal(deps.logged, undefined, what);
+  }
+  const single = readFakes();
+  assert.equal((await handle(helper("sf-result", rowsBody({ results: r })), single.deps)).status, 400, "a single read sends rows");
+});
+
+test("sf-result, several queries: refused before reading stores nothing and logs each query failed; the kill switch too", async () => {
+  const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+  const res = await handle(helper("sf-result", multiBody({ ok: false, results: undefined, reason: "org 00D5e000000AbCdEAB is not production" })), deps);
+  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: false });
+  assert.equal(deps.stored, undefined);
+  assert.deepEqual(deps.logged[0].map((l) => [l.stage, l.error]), Array(3).fill(["failed", "org [id] is not production"]));
+  const off = readFakes({ payload: MULTI_PAYLOAD, enabled: false });
+  assert.equal((await handle(helper("sf-result", multiBody()), off.deps)).status, 409);
+  assert.equal(off.deps.stored, undefined);
+  assert.equal(off.deps.logged[0].length, 3);
+  const twice = readFakes({ payload: MULTI_PAYLOAD, conflict: true });
+  assert.equal((await handle(helper("sf-result", multiBody()), twice.deps)).status, 409);
+  assert.equal(twice.deps.logged, undefined);
+});
+
+test("result, several queries: the line reads done: N of M queries, or failed", async () => {
+  const { deps, calls } = readFakes({ payload: MULTI_PAYLOAD });
+  deps.sfQueriesRan = async (id) => (id === "rd-1" ? 2 : -1);
+  const done = await (await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read of 3 queries" }), deps)).json();
+  assert.equal(done.line, "sf rd-1 done: 2 of 3 queries");
+  assert.deepEqual(calls.status, [{ id: "rd-1", status: "succeeded" }]);
+  const failed = readFakes({ payload: MULTI_PAYLOAD });
+  failed.deps.sfQueriesRan = async () => { throw new Error("not read when the read failed"); };
+  const out = await (await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: false, summary: "refused: org mismatch" }), failed.deps)).json();
+  assert.equal(out.line, "sf rd-1 failed");
+  assert.equal(out.status, "failed");
+  // A count that can't be read, or makes no sense, never holds up the run: today's line instead.
+  for (const count of [async () => { throw new Error("log down"); }, async () => 4]) {
+    const odd = readFakes({ payload: MULTI_PAYLOAD });
+    odd.deps.sfQueriesRan = count;
+    const res = await (await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read of 3 queries" }), odd.deps)).json();
+    assert.equal(res.line, "sf rd-1 done");
+    assert.equal(res.status, "succeeded");
+    assert.equal(odd.calls.finished.length, 1);
+  }
+});
+
+test("sf-result, several queries: a failed log write after the results are stored is reported, not an error", async () => {
+  const { deps } = readFakes({ payload: MULTI_PAYLOAD });
+  deps.logSfRead = async () => { throw new Error("log insert failed for 00D5e000000AbCdEAB"); };
+  const res = await handle(helper("sf-result", multiBody()), deps);
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.stored, true);
+  assert.equal(out.log_error, "log insert failed for [id]");
+  assert.equal(deps.stored[0].length, 3);
 });
 
 test("sf_read link: preview has kind and payload; approve only spends the link", async () => {

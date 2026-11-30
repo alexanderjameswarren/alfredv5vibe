@@ -1175,6 +1175,140 @@ test("sf result: takes once through switchboard_take_sf_result; a stamped result
   assert.equal(plain.stamp, undefined);
 });
 
+// --- 265 (O42 to O44, O47, O48): several queries in one read ---
+
+const Q_DATA = { label: "Failed gifts", level: "data", object: "Contribution__c", fields: ["Id", "Status__c"], limit: 50,
+  filters: { all: [{ field: "Status__c", op: "not in", value: ["Paid", "Refunded"] },
+    { any: [{ field: "Name", op: "like", value: { starts: "TEST" } }, { not: { field: "Amount__c", op: ">", value: 100 } }] }] } };
+const Q_MONTH = { label: "By month", level: "ids", object: "Contribution__c", count: true, group_by: [{ field: "CreatedDate", by: "month" }] };
+const Q_STAGE = { label: "By stage", level: "data", object: "Contribution__c", count: true, group_by: ["Status__c", { field: "LastModifiedDate", by: "month" }] };
+const MULTI = { alias: "cd-prod", production: true, queries: [Q_DATA, Q_MONTH, Q_STAGE] };
+const multi = (queries, over = {}) => ({ alias: "ab-dev", production: false, queries, ...over });
+const COND = { field: "Status__c", op: "=", value: "x" };
+
+test("sf_read, several queries: accepted shapes", () => {
+  for (const p of [
+    MULTI,
+    multi([{ label: "Objects", level: "objects" }, { label: "Describe", level: "metadata", objects: ["Account", "Contact"] }]),
+    multi([{ ...COUNT_READ, alias: undefined, production: undefined, label: "Flat", filters: [COND] }].map(({ alias: _a, production: _p, ...q }) => q)),
+    multi([{ label: "Ids by email", level: "ids", object: "Contact", count: true, filters: { field: "Email", op: "=", value: "x" } }]),
+    multi([{ label: "Twenty", level: "data", object: "Contact", count: true, filters: { all: Array(20).fill(COND) } }]),
+    multi([{ label: "Two levels", level: "data", object: "Contact", count: true, filters: { all: [{ any: [{ not: COND }] }] } }]),
+    multi(Array.from({ length: 10 }, (_, i) => ({ label: `Q${i}`, level: "ids", object: "Contact", count: true }))),
+    multi([{ label: "x".repeat(60), level: "objects" }]),
+    multi([{ label: "Contains", level: "data", object: "Contact", count: true, filters: [{ field: "Name", op: "like", value: { contains: "x".repeat(100) } }] }]),
+  ]) {
+    assert.deepEqual(m.sfReadPayload({ ...p, chat_url: "x" }), { payload: p }, JSON.stringify(p));
+  }
+});
+
+test("sf_read, several queries: refused shapes say which query and why", () => {
+  const data = (over) => ({ label: "Q", level: "data", object: "Contact", count: true, ...over });
+  const bad = [
+    [{ ...MULTI, level: "data" }, /takes only alias, production and queries; level belongs in each query/],
+    [multi([]), /1 to 10 queries/],
+    [multi(Array.from({ length: 11 }, (_, i) => ({ label: `Q${i}`, level: "objects" }))), /1 to 10 queries/],
+    [multi([{ level: "objects" }]), /query 1 needs a label/],
+    [multi([{ label: "", level: "objects" }]), /needs a label/],
+    [multi([{ label: "   ", level: "objects" }]), /needs a label/],
+    [multi([{ label: "a\tb", level: "objects" }]), /needs a label/],
+    [multi([{ label: "x".repeat(61), level: "objects" }]), /needs a label/],
+    [multi([{ label: "A", level: "objects" }, { label: "A", level: "objects" }]), /two queries are labelled "A"/],
+    [multi([{ label: "A", level: "objects", soql: "x" }]), /query 1 does not take soql.*Never SOQL text/],
+    [multi([{ label: "A", level: "objects", alias: "x" }]), /does not take alias/],
+    [multi([{ label: "A", level: "objects" }, { label: "B", level: "ids", object: "Contact", fields: ["Email"], limit: 5 }]), /^query 2 \(B\): ids returns only/],
+    [multi([{ label: "A", level: "metadata", object: "Contact", filters: [COND] }]), /filters are for levels ids and data/],
+    [multi([data({ filters: [] })]), /1 to 10 filters/],
+    [multi([data({ filters: Array(11).fill(COND) })]), /1 to 10 filters/],
+    [multi([data({ filters: { all: Array(21).fill(COND) } })]), /at most 20 conditions/],
+    [multi([data({ filters: { all: [{ any: [{ not: { all: [COND] } }] }] } })]), /at most 2 levels/],
+    [multi([data({ filters: { all: [] } })]), /all needs a list/],
+    [multi([data({ filters: { all: [COND], any: [COND] } })]), /takes all, any or not on its own/],
+    [multi([data({ filters: { not: [COND] } })]), /each node of `filters`/],
+    [multi([data({ filters: "x" })]), /`filters` must be a list/],
+    [multi([data({ filters: [{ field: "Name", op: "not in", value: [] }] })]), /not in on Name needs a list of 1 to 100/],
+    [multi([data({ filters: [{ field: "Name", op: "like", value: "A%" }] })]), /like on Name needs exactly one of/],
+    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "A", ends: "B" } }] })]), /exactly one of/],
+    [multi([data({ filters: [{ field: "Name", op: "like", value: { matches: "A" } }] })]), /exactly one of/],
+    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "" } }] })]), /1 to 100 characters/],
+    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "x".repeat(101) } }] })]), /1 to 100 characters/],
+    [multi([data({ filters: [{ field: "Name", op: "~", value: "x" }] })]), /one of =, !=, <, <=, >, >=, in, not in or like/],
+    [multi([{ label: "Q", level: "data", object: "Contact", fields: ["Id"], limit: 5, group_by: ["Status__c"] }]), /`group_by` is for a count/],
+    [multi([data({ group_by: [] })]), /one or two entries/],
+    [multi([data({ group_by: ["A", "B", "C"] })]), /one or two entries/],
+    [multi([data({ group_by: ["A", "A"] })]), /A is in `group_by` twice/],
+    [multi([data({ group_by: [{ field: "CreatedDate", by: "week" }] })]), /field name or \{field, by: "month"\}/],
+    [multi([data({ group_by: ["Account.Name"] })]), /one API name/],
+    [multi([data({ level: "ids", group_by: ["Status__c"] })]), /needs level data/],
+    [multi([data({ level: "ids", group_by: [{ field: "CloseDate", by: "month" }] })]), /at level ids, `group_by` takes only/],
+    [multi([{ label: "Q", level: "metadata", object: "Contact", group_by: ["Name"] }]), /group_by` is for a count|takes no/],
+    [multi([data({ filters: { all: Array(20).fill({ field: "Name", op: "in", value: Array(100).fill("x".repeat(20)) }) } })]), /too long/],
+    // A single read keeps today's rules: none of the new shapes.
+    [{ ...PROD_READ, filters: { all: [COND] } }, /`filters` must list 1 to 10/],
+    [{ ...PROD_READ, filters: [{ field: "Name", op: "not in", value: ["x"] }] }, /`op` must be one of = != < <= > >= in/],
+    [{ ...COUNT_READ, group_by: ["Name"] }, /does not take group_by/],
+    [{ ...COUNT_READ, label: "x" }, /does not take label/],
+  ];
+  for (const [p, why] of bad) {
+    const r = m.sfReadPayload(p);
+    assert.ok("refused" in r, JSON.stringify(p).slice(0, 200));
+    assert.match(r.refused, why, JSON.stringify(p).slice(0, 200));
+  }
+});
+
+test("sf_read, several queries: the limit is 32,000 characters as the database counts them, single reads too", () => {
+  const pad = (n) => ({ ...PROD_READ, filters: [{ field: "Name", op: "in", value: Array(100).fill("x".repeat(n)) }] });
+  assert.ok("payload" in m.sfReadPayload(pad(250)), "about 25,000 characters, over the old 8,000");
+  assert.ok("refused" in m.sfReadPayload(pad(330)));
+  // Postgres prints 1e-300 as 0.000…1 (302 characters), so a short-looking payload can be long to the database.
+  const tiny = { ...PROD_READ, filters: Array(2).fill({ field: "Amount__c", op: "in", value: Array(100).fill(1e-300) }) };
+  assert.ok(JSON.stringify(tiny).length < 2000);
+  assert.match(m.sfReadPayload(tiny).refused ?? "", /too long/);
+  assert.ok("payload" in m.sfReadPayload({ ...PROD_READ, filters: [{ field: "Amount__c", op: "in", value: Array(100).fill(1e-7) }] }));
+});
+
+test("sf_read, several queries: the headline counts them, names the first three, and leads with production full data", () => {
+  assert.equal(m.sfReadHeadline(MULTI),
+    'PRODUCTION FULL DATA: SF READ OF 3 QUERIES ON PRODUCTION cd-prod: "Failed gifts", "By month", "By stage", READ ONLY');
+  assert.equal(m.sfReadHeadline(multi([Q_MONTH])), 'SF READ OF 1 QUERY ON SANDBOX ab-dev: "By month", READ ONLY');
+  assert.equal(m.sfReadHeadline({ ...MULTI, production: false }).startsWith("SF READ OF 3"), true);
+  assert.equal(m.sfReadHeadline({ ...MULTI, queries: [Q_MONTH, Q_MONTH, Q_MONTH, Q_MONTH, Q_MONTH].map((q, i) => ({ ...q, label: `L${i}` })) }),
+    'SF READ OF 5 QUERIES ON PRODUCTION cd-prod: "L0", "L1", "L2" AND 2 MORE, READ ONLY');
+});
+
+test("sf_read queue, several queries: queued whole, logged once as one call, and next names the line", async () => {
+  const { out, db } = await queueRead(MULTI);
+  const q = db.calls.find((c) => c[0] === "rpc" && c[1] === "switchboard_queue_helper")[2];
+  assert.deepEqual(q.p_payload, MULTI);
+  assert.equal(q.p_headline, m.sfReadHeadline(MULTI));
+  assert.match(out.next, /done: N of 3 queries/);
+  assert.match(out.next, /every query's result comes back at once/);
+  const rows = logged(db);
+  assert.equal(rows.length, 1, "one queue attempt, one budget count");
+  assert.deepEqual([rows[0].stage, rows[0].level, rows[0].object, rows[0].filters], ["queued", null, null, null]);
+  const refused = readQueueDb();
+  await assert.rejects(queueRead(multi([{ label: "A", level: "objects" }, { label: "A", level: "objects" }]), refused), /refused: two queries/);
+  assert.equal(refused.calls.some((c) => c[1] === "switchboard_queue_helper"), false, "one bad query refuses the whole read before anything runs");
+});
+
+test("sf result, several queries: every query's result at once, in order, then gone", async () => {
+  const results = [
+    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ Id: "a0B1" }], truncated: false, production_full_data: true },
+    { index: 1, label: "By month", ok: true, count: 7, rows: [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }], truncated: false, production_full_data: false },
+    { index: 2, label: "By stage", ok: false, count: 0, rows: [], truncated: false, production_full_data: true, reason: "400 INVALID_FIELD" },
+  ];
+  const db = takeDb({ take: ok({ action_id: ACTION_ID, results }) });
+  const out = await take(db);
+  assert.deepEqual(db.calls, [["rpc", "switchboard_take_sf_result", { p_action_id: ACTION_ID }]]);
+  assert.equal(Object.keys(out)[0], "stamp");
+  assert.equal(out.action_id, ACTION_ID);
+  assert.deepEqual(out.results, results);
+  assert.equal("reason" in out.results[0], false);
+  assert.match(out.note, /deleted from Alfred.*by label/);
+  const sandbox = await take(takeDb({ take: ok({ action_id: ACTION_ID, results: results.map((x) => ({ ...x, production_full_data: false })) }) }));
+  assert.equal(sandbox.stamp, undefined);
+});
+
 test("sf result: with nothing to take, says not finished, failed, cancelled or gone", async () => {
   const cases = [
     [{ action: ok({ id: ACTION_ID, kind: "sf_read", status: "link_issued" }), run: ok(null) }, "not finished"],

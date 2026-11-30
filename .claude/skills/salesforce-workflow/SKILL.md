@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-11-20
+Skill version: 2026-11-30a (several queries in one read)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -700,13 +700,41 @@ tools and `sf data` in every CLI session.
   `in` with a list). No relationship fields. Values are typed from the object's
   describe, so dates work (`CreatedDate >= "2026-01-01"`), and an unknown field is
   refused before anything is sent.
+- **Several queries under one click:** pass `alias`, `production` and `queries`
+  (1 to 10) instead of `level` and the rest. Each query is a single read's keys
+  plus a `label` (1 to 60 characters, unique in the read), which names its result.
+  The org and production are the read's, once. One query the rules refuse refuses
+  the whole read before anything is read.
+- **A query's filters may be a tree:** the flat list as above, or one node: a
+  condition `{field, op, value}`, `{all: [nodes]}`, `{any: [nodes]}` or
+  `{not: node}`. At most two levels of all/any/not below the top, and 20
+  conditions in all. A single read keeps the flat list.
+- **A query's ops add `not in`** (a list of 1 to 100, like `in`) **and `like`**,
+  whose value is exactly one of `{starts: text}`, `{contains: text}` or
+  `{ends: text}`, the text 1 to 100 characters. Never a `%` pattern.
+- **`group_by` on a count:** one or two entries, each a field name or
+  `{field, by: "month"}`. A plain field needs level `data`. At level `ids` only
+  `{field: "CreatedDate"}` or `{field: "LastModifiedDate"}` by month. Each group
+  comes back as a row `{<field>: value, count}`, or `<field>_year` and
+  `<field>_month` for a month.
+- **The limits:** 10 queries in a read, 1000 rows a query, 200 groups a grouped
+  count (more is refused), two filter levels and 20 conditions, and 32,000
+  characters for the whole read.
 - **Every read is approved by Alex's click.** The page shows the org, production or
   sandbox, level, object, fields, filters and limit, and a large PRODUCTION FULL
-  DATA banner for `data` on production.
+  DATA banner for `data` on production. For several queries it shows the org and
+  its banner once, then each query numbered with its label, what it asks and its
+  filters in words, and one PRODUCTION FULL DATA banner when any query is `data`
+  on production.
 - **Results live in Alfred for at most 10 minutes** and come back once: fetch on
-  the "sf <id> done" line, then it's gone. The read log keeps the query and row
-  count, never rows.
-- **Ask the least that answers the question:** a count first, then Ids with dates,
+  the "sf <id> done" line, then it's gone. For several queries the line is
+  "sf <id> done: N of M queries" (N ran) once the extension posts it, plain
+  "sf <id> done" until then, and `get_switchboard_sf_result` returns
+  every query's result at once, by index and label. A failed query carries only
+  Salesforce's status and error code. The read log keeps each query, its row
+  count and any error, never rows.
+- **Ask the least that answers the question, and put the queries a hypothesis
+  needs in one read:** a count first, then Ids with dates,
   then only the fields a hypothesis needs. Whatever Claude reads stays in the chat
   history, so summarise rather than repeat rows, and for names, emails or amounts
   ask whether Alex would rather run that query himself.

@@ -5,7 +5,7 @@ description: "Overwatch, Alex's view across every Alfred app: what he did, is do
 
 # Overwatch
 
-Skill version: 2026-11-27a
+Skill version: 2026-11-30a
 
 Overwatch keeps Alex aware of his whole life in Alfred: what got done, what is moving,
 what is stalled, what is waiting on him, which apps have gone quiet, and what has drifted.
@@ -154,6 +154,8 @@ totals match what Alfred records; never state a figure Alfred doesn't hold.
   thread's columns: task id, task, steps, status, waits on.
 - **Task ids are phase.thread-code plus a number that restarts per thread**: 1.pg2, 1.dr3.
   The id is a name, not an order.
+- **Each task shows its CLI step numbers** in the thread's own numbering: the actual range for a done task (s21–s29), the range so far for one in progress (s33–), and the expected range for one to do, counted on from the thread's last step and the task's estimate (≈s34–s38). Each thread's column total and the phase total carry the same range per thread. Take actual numbers from the run tags (get_recent_clips with run_tag_prefix); write "—" where they can't be found rather than guess.
+- **A phase is a build unit inside the one slice.** Say "phase", never "slice", for these units, even where an older design doc numbers them as slices.
 - **Dependencies are at the task level**: "Waits on" names task ids, and outside waits in
   words (Fix D, a reinstall).
 - **Rows show order**: a task sits one row below its thread's previous task and one row
