@@ -3446,4 +3446,87 @@ The runner's refused report (3) is covered by core.test.mjs, since the page show
 
 **Deployed (s41d):** mcp v242 and switchboard-runner v32, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
 
+### 17.20 s42: migration 262, two follow-ups to 261 in switchboard_record_run_outcome (2026-11-30)
+
+The worktree was level with main. Live switchboard_record_run_outcome was 261's body (md5 66bb54fc…). number-migration printed 262. db:fn:switchboard_record_run_outcome was claimed on its own.
+
+**1. id_file "none" on ids input.**
+- It is taken when the run row says ok true and pass false, and the outcome has no job: the run stopped before upload_ids. still_left then reads no Id file, since a file counts as left only on "left".
+- It is still refused with a job, on a failed run (ok false), on a run with no pass, and on a run that passed.
+- Search input takes "none" only, as before.
+- The message keeps 261's opening, "id_file is deleted or left on ids input", so test 12's check still matches.
+
+**2. The job's counts.** Each step is its own statement:
+- the object check;
+- the keys and the whole-number regex on each count;
+- only then the `::bigint` comparison.
+
+A fraction, a string, a negative, ten digits or a null count therefore gets 261's own message (22023).
+
+It is not done with a CASE. In a custom plan the outcome can be a constant, and the planner may fold a CASE's THEN cast before its WHEN is tested, which would raise the cast error anyway.
+
+**3. {report_refused: why}** (the runner's, s41d) needs no change. Test 13 shows 261's checks take it on all four writing pages, and still_left on a logic run reads the class and, on ids input, the Id file as left.
+
+**Everything else in the function is unchanged**, including its grants. Its comment gains one "262:" sentence.
+
+**The build:** 6 statements, no runner reasons, 31 RAISEs and 42 IF conditions clean. The smoke check covers both items in seven calls.
+
+**Test 13:** 2 statements, 1 RAISE, 8 IF conditions. The arrow search finds one line, 261's unchanged `a.payload->>'link_id' = …`, which is left as it is: `->>` binds tighter than `=`.
+
+The runner sends id_file "none" as it stands once 262 is live (the runner step).
+
+**Cold review:** one round, by a separate agent. No bug. It confirmed that no cast error is possible: the cast's statement runs only after the whole-number one. Its fixes are in test 13:
+- ids_left_accepted is renamed, since that call returns already;
+- the header says eleven digits;
+- search input sending "left" is refused.
+
+It also noted, as existing behaviour not from 262: a resend's outcome replaces the earlier one whole, so a run that left its Id file, resent and stopped before upload_ids, would then read no Id file. **For later:** keep an earlier "left" when the same link's outcome is replaced.
+
+**Queued (s42):** 262 for its dry run, action 613bfabb-f070-4757-b87e-274e17fd3b15, 6 statements. Queued, not applied. Test 13 is queued with --test once 262 is applied and Alex asks for it.
+
+### 17.21 s42b: test 13, the runner's id_file none, the object wording, already-gone removals (2026-11-30)
+
+262 is applied: run 53d29b42-93d3-47e1-a9a0-48f6484aa7fc, 6 statements, smoke check passed, CONFORMANT. Live switchboard_record_run_outcome is 262's body (md5 ee98c76f…). **Test 13 is queued with --test** as action 21f90115-a90c-40a8-af60-2b8cd98ea3bc.
+
+**1. The runner sends id_file "none" as it stands** on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job), and 262 takes it. Its acceptance rule (logicWriteProblem) is unchanged and is the same as 262's.
+- **Not done (optional):** retrying a transient error on a refused report's outcome call. It doesn't fit cleanly:
+  - final() has already closed the run when the call is made;
+  - a retry of a finished run answers 400 before any outcome call;
+  - so a retry needs the finished-run path to record a pending refused outcome, which is a change to how retries work.
+
+**2. What changes** (whatChanges) names the object through objectName(operation):
+- "Pledge (Pledge__c)" with operation.object_label;
+- "Pledge__c" without a label, or with a blank one.
+
+It covers every kind (update, insert, upsert, delete, undelete, logic), every undo wording and the delete page's sentence. A multi run names each step's object the same way, by its plural label: "Gifts (Gift__c)", or the API name without one (cold review). The removal page names the class, not the object.
+
+**Other page texts that name the object use the label alone, or the API name without one** (the hub's rule isn't applied to them in this step):
+- countSentence, "live records of Gift" (the delete page's: "TEST records of Gift");
+- the login steps (login_can_change, login_can_write, login_can_delete, the undelete and logic login words);
+- the steps' "Gift records".
+
+Today's /approve/ pages don't use runContract.
+
+**3. A removal that finds the class or Id file already gone** passes (ok true, pass true) with remove {removed: [names confirmed gone], test_count: 0, id_file as found: "deleted" when gone}. The runner and 262 take it on the whole, class-only and file-only pages, and "none" is still refused on a page with delete_id_file.
+- **What the page shows:** "Remove the temporary code: finished: PASS", then under "What the run did": "Removed: …", "Tests run in the validation: 0", "Id file: deleted".
+- **It does not yet say "already gone".** That wording lives in RunPage.jsx, which isn't in this step's scope.
+- **The only signal** is test_count 0 on a page with remove_class. On a file-only page, test_count is always 0, so "already gone" and "deleted" can't be told apart from the outcome alone. A later step would need RunPage.jsx and, for file-only pages, a field from data runs (which 262's remove shape would refuse today).
+
+**4. Pretend scenarios:**
+- pretend-logic-stopped-before-upload now shows "Id file: none";
+- new: pretend-remove-temp-code-already-gone.
+
+The queue tool's description says both. It also says that a file found already gone is reported "deleted" (and "none" only on a page with no delete_id_file), since 262's still_left counts the file gone only on "deleted".
+
+**Tests:** runner 202, mcp 55, scripts 77, full app 4117 passed (7 skipped).
+
+**Cold review:** one round, by a separate agent. Its fixes are in:
+- the description's missing space and its "as found" wording;
+- a class-only already-gone test;
+- the rule on multi steps.
+
+It also noted, as above, that the page reads "Removed: …" and "Tests run in the validation: 0" for an already-gone removal, until RunPage.jsx is in a step's scope.
+
+**Deployed (s42b):** mcp v243 and switchboard-runner v33, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+
 

@@ -280,6 +280,24 @@ describe('built text', () => {
     expect(whatChanges(dataop({ operation: { kind: 'multi', steps: [{ object: 'Gift' }, { object: 'Allocation' }] }, counts: { total: 90 } })))
       .toBe('Runs 2 steps across Gift and Allocation: 90 records in all.');
   });
+  test('s42b (the hub\'s rule): What changes names the object as its label with the API name once in brackets, on every kind', () => {
+    const lab = { object: 'Pledge__c', object_label: 'Pledge' };
+    const op = (o, counts = { expected: 4, total: 4 }) => dataop({ operation: { ...lab, ...o }, counts });
+    expect(whatChanges(op({ kind: 'update', field: 'Stage__c', value: 'Paid' }))).toBe('Sets Stage__c to "Paid" on 4 records of Pledge (Pledge__c).');
+    expect(whatChanges(op({ kind: 'insert', file: 'p.csv' }))).toBe('Creates 4 records of Pledge (Pledge__c) from p.csv.');
+    expect(whatChanges(op({ kind: 'upsert', external_id: 'Ref__c' }, { update: 3, create: 1, total: 4 }))).toBe('Updates 3 and creates 1 record of Pledge (Pledge__c), matched by Ref__c.');
+    expect(whatChanges(op({ kind: 'delete' }))).toBe('Deletes 4 records of Pledge (Pledge__c) to the recycle bin.');
+    expect(whatChanges(op({ kind: 'undelete' }))).toBe('Restores 4 records of Pledge (Pledge__c) from the recycle bin.');
+    expect(whatChanges(op({ kind: 'logic', fields: ['Stage__c'], class: { name: 'PledgeFix' } }))).toBe('Sets Stage__c on up to 4 records of Pledge (Pledge__c) by the reviewed class PledgeFix.');
+    expect(whatChanges({ ...op({ kind: 'update', field: 'Stage__c', value: 'Paid' }), page: 'undo', undo_of: { run_tag: 'x-s1-ab12' }, counts: { expected: 4, undo_up_to: 4 } }))
+      .toBe('Puts back up to 4 records of Pledge (Pledge__c) from the backup of run x-s1-ab12.');
+    // A multi run names each step's object by its plural label the same way (cold review).
+    expect(whatChanges(dataop({ operation: { kind: 'multi', steps: [{ object: 'Gift__c', label_plural: 'Gifts' }, { object: 'Allocation__c' }] }, counts: { total: 90 } })))
+      .toBe('Runs 2 steps across Gifts (Gift__c) and Allocation__c: 90 records in all.');
+    // Without a label, the API name alone; a blank label counts as none.
+    expect(whatChanges(dataop({ operation: { kind: 'delete', object: 'Pledge__c' } }))).toBe('Deletes 45 records of Pledge__c to the recycle bin.');
+    expect(whatChanges(dataop({ operation: { kind: 'delete', object: 'Pledge__c', object_label: '  ' } }))).toBe('Deletes 45 records of Pledge__c to the recycle bin.');
+  });
   test('the count sentence is only on pages that write', () => {
     expect(countSentence(precheck())).toBeNull();
     expect(countSentence(dataop())).toBe('This changes 45 live records of Gift in example-prod.');
@@ -638,7 +656,7 @@ describe('s34 (O24): the delete sandbox test data page', () => {
     expect(countSentence(del())).toBe('This deletes up to 7 TEST records of Gift in example-dev1.');
     expect(approveLabel(del())).toBe('Delete the TEST records in SANDBOX');
     expect(undoLine(del())).toBe('Undo: none. Deleted TEST records are not restored; the rehearsal made them.');
-    expect(whatChanges(del())).toBe('Deletes up to 7 TEST records of Gift__c that pre-check run demo-x1y-s3-ef56 kept in example-dev1.');
+    expect(whatChanges(del())).toBe('Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo-x1y-s3-ef56 kept in example-dev1.');
     expect(selectedByText(del())).toBe('The TEST records pre-check run demo-x1y-s3-ef56 kept, by the Ids saved on your PC.');
     expect(PHASE_HEADERS.delete_test_data).toBe('Delete sandbox test data');
     expect(afterApproveLines(del())[1]).toMatch(/asks you to type the number it finds\. Anything else stops it with nothing deleted\.$/);
@@ -983,7 +1001,7 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     for (const r of [pre(), op('ids'), op('search'), rem()]) expect(requestProblems(r)).toEqual([]);
   });
   test('O31: what changes, in the agreed words', () => {
-    expect(whatChanges(op())).toBe('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift__c by the reviewed class GiftStageFixBatch.');
+    expect(whatChanges(op())).toBe('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
   });
   test('O31: a filter only; ids or file refused', () => {
     expect(requestProblems({ ...pre(), selected_by: { kind: 'ids', text: 'x' } }))

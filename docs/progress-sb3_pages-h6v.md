@@ -146,6 +146,34 @@ s41f: two skill changes already in Alex's claude.ai account copied into the repo
 
 Next: Alex runs gitpush Checkpoint of s41f. Then C2 (s24), once its gates are met (spec 14.2).
 
+s42 (spec 17.20): 262_logic_fixes.sql (switchboard_record_run_outcome only: id_file none before upload_ids on ids input; the job's counts checked before any cast, in separate statements) and test 13; 6 and 2 statements, splitter, RAISE, IF and arrow checks clean; one cold review, its three test fixes in; pending file deleted; 262 queued for its dry run, action 613bfabb-f070-4757-b87e-274e17fd3b15. db:fn:switchboard_record_run_outcome and db:migration:262 held until the Checkpoint.
+
+Next: Alex approves 262, then asks for test 13; Checkpoint (262, test 13, spec, progress) releases the db: claims. Then the runner step, then C2 (s24), once its gates are met (spec 14.2).
+
+Test 13's step, after 262 is applied:
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: none
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples (test 13 with --test, undone; no db: items)
+Estimated run: 10m
+
+The runner step, once 262 is live: the runner sends id_file "none" as it stands (no longer strips it on ids input); optionally, a transient error on a refused report's outcome call is retried rather than only noted:
+
+Scope of this step:
+- create: nothing
+- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner
+- SQL: none
+Estimated run: 30m
+
+s42b (spec 17.21): 262 applied (run 53d29b42, CONFORMANT); live md5 equals 262's body; test 13 queued with --test, action 21f90115-a90c-40a8-af60-2b8cd98ea3bc. The runner sends id_file none as it stands (the optional outcome retry not done: it doesn't fit cleanly). What changes names the object "Label (API)" on every kind, multi included. An already-gone removal (test_count 0) is accepted by the runner and 262; the page still reads "Removed: …" (RunPage.jsx not in scope). Scenarios: stop-before-upload shows id_file none; new already-gone removal. Runner 202, mcp 55, scripts 77, full app 4117. One cold review, its fixes in. mcp v243 and switchboard-runner v33 deployed, each answering its own 401.
+
+Next: test 13's result; Alex runs gitpush Checkpoint (262, test 13, s42b's files, spec, progress), which releases the db: claims. Later, a page step for the already-gone wording (RunPage.jsx). Then C2 (s24), once its gates are met (spec 14.2).
+
 C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
@@ -317,3 +345,5 @@ Estimated run: 20m
 | s41e | Confirm 261's cast refusal, trace the runner, fix test 12's check, requeue, spec, progress, report | 07:01:44 | 07:03:40 | 1m56s |
 | s41d | Read, contract, runner, mcp, scenarios, tests, spec, cold review and fixes, full suites (three runs), deploy both, startup, progress, report | 07:06:46 | 07:25:00 | 18m14s |
 | s41f | Anchors, claim the two skills (guard), edits, diffs, progress, report | 07:29:18 | 07:30:30 | 1m12s |
+| s42 | Level and md5 checks, claims, number 262, build 262 and smoke, test 13, checks, spec, cold review and fixes, write, delete pending, queue, progress, report | 07:33:19 | 07:45:00 | 11m41s |
+| s42b | md5, queue test 13, object wording, runner none, already-gone removal, scenarios, mcp, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 07:52:06 | 08:03:30 | 11m24s |

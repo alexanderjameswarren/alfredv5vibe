@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-30 06:52, through migration 261 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-11-30 08:17, through migration 262 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -12415,6 +12415,9 @@ declare
   v_rm_id  uuid;
   v_left_cls boolean;
   v_left_file boolean;
+  -- 262: the job check in steps, and the Id file states a logic run may report.
+  v_job_ok  boolean;
+  v_id_files text[];
 begin
   if p_outcome is null or jsonb_typeof(p_outcome) <> 'object' then
     raise exception 'switchboard_record_run_outcome: the outcome must be a JSON object.' using errcode = '22023';
@@ -12486,25 +12489,42 @@ begin
     raise exception 'switchboard_record_run_outcome: job, class_kept and id_file are a logic run''s only. Nothing was recorded.' using errcode = '22023';
   end if;
   if v_logic then
-    if (p_outcome ? 'job')
-       and not coalesce(case when jsonb_typeof(p_outcome->'job') = 'object'
-                             then ((p_outcome->'job') - array['batches_done', 'batches', 'errors']) = '{}'::jsonb
-                                  and ((p_outcome->'job') ?& array['batches_done', 'batches', 'errors'])
-                                  and not exists (select 1 from unnest(array['batches_done', 'batches', 'errors']) k
-                                                   where jsonb_typeof(p_outcome->'job'->k) is distinct from 'number'
-                                                      or (p_outcome->'job'->k)::text !~ '^[0-9]{1,9}$')
-                                  and ((p_outcome->'job'->>'batches_done')::bigint <= (p_outcome->'job'->>'batches')::bigint)
-                             else false end, false) then
+    -- 262 (17.18's note): the counts are checked in steps, each its own statement, and cast only once they are whole
+    -- numbers, so a fraction or a string gets this message, never Postgres's cast error. Not a CASE: with the outcome
+    -- planned as a constant, a CASE's cast could still be folded, and fail, before its condition is tested.
+    if (p_outcome ? 'job') then
+      v_job_ok := jsonb_typeof(p_outcome->'job') = 'object';
+      if coalesce(v_job_ok, false) then
+        v_job_ok := ((p_outcome->'job') - array['batches_done', 'batches', 'errors']) = '{}'::jsonb
+                    and ((p_outcome->'job') ?& array['batches_done', 'batches', 'errors'])
+                    and not exists (select 1 from unnest(array['batches_done', 'batches', 'errors']) k
+                                     where jsonb_typeof(p_outcome->'job'->k) is distinct from 'number'
+                                        or (p_outcome->'job'->k)::text !~ '^[0-9]{1,9}$');
+      end if;
+      if coalesce(v_job_ok, false) then
+        v_job_ok := ((p_outcome->'job'->>'batches_done')::bigint <= (p_outcome->'job'->>'batches')::bigint);
+      end if;
+    end if;
+    if (p_outcome ? 'job') and not coalesce(v_job_ok, false) then
       raise exception 'switchboard_record_run_outcome: a logic run''s job is exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches. Nothing was recorded.'
         using errcode = '22023';
     end if;
     if (p_outcome ? 'input') and (p_outcome->>'input') is distinct from v_input then
       raise exception 'switchboard_record_run_outcome: input must be the logic run''s class input, %. Nothing was recorded.', coalesce(v_input, 'none') using errcode = '22023';
     end if;
-    if (p_outcome ? 'id_file')
-       and (jsonb_typeof(p_outcome->'id_file') is distinct from 'string'
-            or (p_outcome->>'id_file') <> all ((case when v_input = 'ids' then array['deleted', 'left'] else array['none'] end))) then
-      raise exception 'switchboard_record_run_outcome: id_file is deleted or left on ids input, none on search. Nothing was recorded.' using errcode = '22023';
+    -- 262 (17.19's note, data runs): an ids-input run that stopped before upload_ids (ok true, pass false, no job)
+    -- uploaded no Id file and reports none; still_left then reads no Id file. A run with a job, or a failed run (which may
+    -- have died inside upload_ids), never reports none on ids input.
+    if (p_outcome ? 'id_file') then
+      v_id_files := case when v_input = 'ids' then array['deleted', 'left'] else array['none'] end;
+      if v_input = 'ids' and not (p_outcome ? 'job')
+         and coalesce((v_run.result->'ok') = 'true'::jsonb, false) and coalesce((v_run.result->'pass') = 'false'::jsonb, false) then
+        v_id_files := v_id_files || 'none'::text;
+      end if;
+      if jsonb_typeof(p_outcome->'id_file') is distinct from 'string' or (p_outcome->>'id_file') <> all (v_id_files) then
+        raise exception 'switchboard_record_run_outcome: id_file is deleted or left on ids input (none only when the run stopped before upload_ids: ok true, pass false, no job), and none on search. Nothing was recorded.'
+          using errcode = '22023';
+      end if;
     end if;
     if (p_outcome ? 'class_kept')
        and not coalesce(case when jsonb_typeof(p_outcome->'class_kept') = 'object'
@@ -12640,7 +12660,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message.';
 
 
 

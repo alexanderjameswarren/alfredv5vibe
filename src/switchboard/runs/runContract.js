@@ -353,10 +353,19 @@ function writeStatement(r) {
 }
 
 /** "What changes", built from the request's operation, never typed. */
+/** s42b: an object as an approval page names it: "Pledge (Pledge__c)" with its label, "Pledge__c" without one. */
+export function objectName(o) {
+  const api = typeof o?.object === 'string' && o.object.trim() ? o.object : '?';
+  const label = typeof o?.object_label === 'string' && o.object_label.trim() ? o.object_label.trim() : null;
+  return label ? `${label} (${api})` : api;
+}
+
 export function whatChanges(r) {
   const o = r?.operation ?? {};
   const c = r?.counts ?? {};
-  const obj = o.object ?? '?';
+  // s42b (the hub's rule): the label with the API name once in brackets, "Pledge (Pledge__c)", since two objects can
+  // share a label; the API name alone without a label.
+  const obj = objectName(o);
   // The undo page changes the records back, whatever the original operation did.
   if (r?.page === 'undo') {
     const up = c.undo_up_to ?? c.expected;
@@ -386,7 +395,9 @@ export function whatChanges(r) {
     case 'logic': return `Sets ${fieldWords(o)} on up to ${recs(c.expected)} of ${obj} by the reviewed class ${className(r)}.`;
     case 'multi': {
       const steps = Array.isArray(o.steps) ? o.steps : [];
-      return `Runs ${steps.length} ${plural(steps.length, 'step')} across ${andList([...new Set(steps.map(pluralLabel))]) || '?'}: ${recs(c.total)} in all.`;
+      // s42b (cold review): the hub's rule here too, by each step's plural label: "Gifts (Gift__c)".
+      const named = (s) => (typeof s?.label_plural === 'string' && s.label_plural.trim() ? `${s.label_plural.trim()} (${s.object ?? '?'})` : s?.object ?? '?');
+      return `Runs ${steps.length} ${plural(steps.length, 'step')} across ${andList([...new Set(steps.map(named))]) || '?'}: ${recs(c.total)} in all.`;
     }
     default: return '?';
   }
