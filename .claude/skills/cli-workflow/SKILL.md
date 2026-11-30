@@ -5,7 +5,7 @@ description: "Runs both halves of the CLI loop for Alex's personal projects. Use
 
 # CLI Workflow
 
-Skill version: 2026-11-20b
+Skill version: 2026-11-30a (SQL link labels: "Approve" only when the link needs approval)
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
@@ -36,8 +36,10 @@ proposal a tool returned, a summary, the wording a screen should show) goes in a
 plain quote (`>`), not a copy box. A reply word he must send ("yes", "approve")
 is something he types, so it gets its own copy box.
 
-**Links he clicks (the SQL approve link, Send to CLI) are labelled markdown links
+**Links he clicks (a SQL link, Send to CLI) are labelled markdown links
 on their own line**: never in a copy box and never a bare URL.
+
+**A link's label and its step say what the click does.** "Approve" appears only when the click is Alex approving something (the tile shows red). A SQL link whose kind needs no approval, such as a test run, is labelled "Run SQL" (or "Run SQL test"), and its step says run, not approve.
 
 ## The step format
 
@@ -1018,8 +1020,7 @@ deliberate final error. The rules are in alfred-v5's `CLAUDE.md`.
 3. Call `issue_switchboard_link` with the fingerprint you reviewed. One link is live
    at a time per thread (project code), and it lasts 30 minutes, so issue it when he
    can click.
-4. In chat, show the headline, the description and the approve link, as a
-   labelled markdown link on its own line with its URL whole: the `kind` and `exp` on the end drive his tile. Only that link: never a
+4. In chat, show the headline, the description and the link, as a labelled markdown link on its own line with its URL whole. Label it by what the click does: "Approve SQL" for a change Alex approves, "Run SQL" for a link that needs no approval (no red tile): the `kind` and `exp` on the end drive his tile. Only that link: never a
    link to the action as an Alfred record.
 5. **For anything where the dry run must be checked first** (platform changes,
    coverage lists), tell him to open the link and wait for the dry run before

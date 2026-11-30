@@ -5,7 +5,7 @@ description: "Overwatch, Alex's view across every Alfred app: what he did, is do
 
 # Overwatch
 
-Skill version: 2026-11-23a
+Skill version: 2026-11-27a
 
 Overwatch keeps Alex aware of his whole life in Alfred: what got done, what is moving,
 what is stalled, what is waiting on him, which apps have gone quiet, and what has drifted.
@@ -134,6 +134,36 @@ Where his alert came from, by case:
   and attach: `create_inbox_item` with `suggest_item: true`, `suggested_item_text`,
   `suggested_item_description`, `suggested_item_elements`, `suggested_context_id` and
   `source_app` when known. The nightly note lists Projects that are still empty.
+
+#### "Project update" (the status report format)
+
+When Alex asks for a project update or status, answer with this report, drawn inline
+(Visualizer) until the Overwatch tab shows it. Read `get_project_estimates` first so the
+totals match what Alfred records; never state a figure Alfred doesn't hold.
+
+- **Slice callout at the top**: portfolio, lane, slice name, the phases it covers and its
+  status; then the Project code, the phase now in progress, the current estimate and the
+  first estimate. Then a legend: done, in progress, waiting, to do, and "a blank cell means
+  that thread is waiting".
+- **One card per phase, every phase shown**, none collapsed, even one with a single task.
+  The phase in progress gets the accent border. **Only one phase is in progress at a
+  time**: a task left open when its phase closes moves to a later phase; work built early
+  is marked done inside its own phase.
+- **Inside a phase, one column group per thread, side by side**, in alphabetical order by
+  thread code (for example dr data runs, hb hub, nb new build, pg pages, pl plumbing). Each
+  thread's columns: task id, task, steps, status, waits on.
+- **Task ids are phase.thread-code plus a number that restarts per thread**: 1.pg2, 1.dr3.
+  The id is a name, not an order.
+- **Dependencies are at the task level**: "Waits on" names task ids, and outside waits in
+  words (Fix D, a reinstall).
+- **Rows show order**: a task sits one row below its thread's previous task and one row
+  below every task it waits on in the same phase, so a thread that is waiting shows a
+  blank cell. Tasks on the same row can run at once. Rows show order, not time.
+- **Totals**: tasks and steps under each thread's column, a phase total (tasks, steps), and
+  a Project total; say plainly when the task total differs from the recorded estimate and
+  why (rounding to whole steps).
+- **CLI hours** (estimated and actual per task) are added once turns store their sent and
+  reported times; until then, steps only, and say so.
 
 ### Portfolio plans (the order Alex means to work in)
 
