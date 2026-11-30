@@ -918,6 +918,22 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     if (!testsRun && body.checks.some((c) => isPlain(c) && c.check === "tests")) {
       return "the tests check comes only from a run whose steps include run_sandbox_tests; this one's don't.";
     }
+    // s43b (data runs' w33): a logic run's rehearsal names the commit it rehearsed, the class's, as the tests check
+    // does; Approve (261's consume) needs the rehearsal at operation.class.commit, so a wrong or missing one is refused
+    // here, at the pre-check (or the correction that reruns it), never first at Approve.
+    // Cold review: the tests check too, for the same reason (consume needs it at class.commit as well).
+    const want = logicClassOf(request).commit;
+    if (kind === "pre-check" && isLogicRequest(request) && typeof want === "string") {
+      const of = (name: string) => (body.checks as unknown[]).find((c) => isPlain(c) && c.check === name) as Record<string, unknown> | undefined;
+      const rh = of("rehearsal");
+      if (rh && rh.commit !== want) {
+        return `the rehearsal check must carry commit: operation.class.commit (${want}), the reviewed class it rehearsed; it has ${rh.commit === undefined ? "none" : String(rh.commit)}. Rehearse that commit and report it as {check: rehearsal, org: sandbox, commit}.`;
+      }
+      const ts = of("tests");
+      if (ts && ts.commit !== want) {
+        return `the tests check must carry commit: operation.class.commit (${want}), the reviewed class its tests ran on; it has ${ts.commit === undefined ? "none" : String(ts.commit)}. Run the tests on that commit and report it as {check: tests, org: sandbox, count, commit}.`;
+      }
+    }
   }
   if (body.sample !== undefined) {
     const records = isPlain(body.sample) ? body.sample.records : undefined;
@@ -977,11 +993,26 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     const steps = isPlain(request?.request) && Array.isArray(request!.request.steps)
       ? (request!.request.steps as unknown[]).map((s) => (isPlain(s) ? s.code : undefined)) : null;
     if (steps) {
-      const idFile = (rm as Record<string, unknown>).id_file;
-      if (!steps.includes("delete_id_file") && idFile !== "none") return "write.remove.id_file must be none: this removal page has no Id file to delete.";
-      if (steps.includes("delete_id_file") && idFile === "none") return "write.remove.id_file must be deleted or left: this removal page deletes the Id file.";
-      if (!steps.includes("remove_class") && (rm as Record<string, unknown[]>).removed.some((x) => !String(x).startsWith("dataop-ids:"))) {
-        return "write.remove.removed may name only the Id file: with only the Id file left, this page removes no class.";
+      const r = rm as Record<string, unknown>;
+      const idFile = r.id_file;
+      const removed = r.removed as string[];
+      const gone = (Array.isArray(r.already_gone) ? r.already_gone : []) as string[];
+      // s43b (263): the Id file by its exact name, the logic run's; found already gone, it is none and in already_gone.
+      const req = request!.request as Record<string, unknown>;
+      const cls = isPlain(req.operation) && isPlain(req.operation.class) ? req.operation.class.name : undefined;
+      const fileName = `dataop-ids:${String(cls ?? "?")}:${String(isPlain(req.removal_of) ? req.removal_of.run_tag ?? "?" : "?")}`;
+      if ([...removed, ...gone].some((x) => x.startsWith("dataop-ids:") && x !== fileName)) {
+        return `write.remove names the Id file ${fileName}, the logic run's, and no other Id file.`;
+      }
+      const fileGone = gone.includes(fileName);
+      if (fileGone && !steps.includes("delete_id_file")) return "write.remove.already_gone names no Id file: this removal page has none to delete.";
+      if (fileGone && idFile !== "none") return "write.remove.id_file must be none when the Id file was found already gone (its name in already_gone).";
+      if (!fileGone && !steps.includes("delete_id_file") && idFile !== "none") return "write.remove.id_file must be none: this removal page has no Id file to delete.";
+      if (!fileGone && steps.includes("delete_id_file") && idFile === "none") {
+        return "write.remove.id_file must be deleted or left: this removal page deletes the Id file (none only with its name in already_gone, when it was found already gone).";
+      }
+      if (!steps.includes("remove_class") && [...removed, ...gone].some((x) => !x.startsWith("dataop-ids:"))) {
+        return "write.remove.removed and write.remove.already_gone may name only the Id file: with only the Id file left, this page removes no class.";
       }
     }
   }
@@ -1140,8 +1171,14 @@ async function sfRunRecord(
     }
     // s42b: id_file none on ids input (a stop before upload_ids) goes as it stands; 262 takes it and still_left reads
     // no Id file. (s41d left it out while 261 took none on search input only.)
-    return isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
+    const w = isPlain(body.class_kept) && sfRunReportProblem(body, kind, request) === null
       ? { ...(isPlain(body.write) ? body.write : {}), class_kept: body.class_kept } : body.write;
+    // s43b (263): remove.already_gone goes as reported, the key left out when it is empty.
+    if (isPlain(w) && isPlain(w.remove) && Array.isArray(w.remove.already_gone) && w.remove.already_gone.length === 0) {
+      const { already_gone: _empty, ...remove } = w.remove;
+      return { ...w, remove };
+    }
+    return w;
   };
   const outcomeOf = (): unknown => (kind === "write" ? writeOutcome()
     : kind === "check" && body.check !== undefined ? { check: body.check } : undefined);

@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-30 08:17, through migration 262 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-11-30 10:12, through migration 263 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -9645,13 +9645,17 @@ begin
              and not exists (select 1 from public.switchboard_run_requests x
                               where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                                 and (x.request->'removal_of'->>'request_id') = d.id::text
-                                and jsonb_typeof(x.outcome->'remove'->'removed') = 'array'
-                                and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name'))),
+                                and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                     -- 263: or found already gone by an earlier removal page.
+                                     or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
              d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
              and not exists (select 1 from public.switchboard_run_requests x
                               where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                                 and (x.request->'removal_of'->>'request_id') = d.id::text
-                                and (x.outcome->'remove'->>'id_file') = 'deleted')
+                                and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                     -- 263: or the Id file found already gone (its name in already_gone).
+                                     or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                                 where g like 'dataop-ids:%')))
         into v_left_cls, v_left_file
         from public.switchboard_run_requests d where d.id = (v_row.request->'removal_of'->>'request_id')::uuid;
       v_want := case when v_left_cls and v_left_file then array['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'delete_id_file', 'confirm_gone', 'save_results']
@@ -9804,7 +9808,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") IS 'Switchboard 3: Approve (p_mode approve) or "Run the pre-check and rehearsal again" (rerun) on a run page. Approves only when the link is the caller''s, not voided and (approve) unused, no other link of the same request version was used, the request is at the link''s version with the fingerprint the page showed, no check is dated in the future, the checks are within 24 hours of the oldest in use, copied ones included (not for an undo; a delete''s undo before its deadline), a data operation has every pre-check check (count, login, automation, backup, rehearsal) passed and in use, p_count equals the request''s count (dataop, undo, and s35 a delete page), the code (if any) was rehearsed (rehearsal evidence carrying its commit) and reviewed at that commit, p_desktop says running with panel and helper up, no link or run is live for the project (Q10, under the same advisory lock as switchboard_issue_link), (s12b) the pre-check whose checks it copied backs no other approved write, and (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished. Locks the request, then the link, then (a delete page) its pre-check. Rerun only on expired checks, not while the last rerun is approved and unfinished, and on a used link only when its run never started (s6b), which fails the stale action and frees the link. A correction page''s Approve (s12) is recorded like a rerun (rerun_at, rerun_action_id; refused while one is approved and unfinished), so the link stays unused and approves the write once the reruns pass. A plain simulation spends the link and creates nothing else (Q7). Otherwise inserts an sf_run with payload {link_id}, plus pretend: true for a pretend request (s26), which the guard stores consumed (248); a pretend action''s expired run is mode pretend. Returns {consumed, simulated, link_id, mode, action_id, as_rerun}, and pretend when an action was made (simulated is true for a pretend request). Called by switchboard-run-pages with Alex''s JWT. 261: a logic data operation needs tests and code_review in use, every commit-bearing check at operation.class.commit and its code review still reviewed; a removal page approves only while what its logic run left is what it removes and no other removal page for it runs.';
+COMMENT ON FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") IS 'Switchboard 3: Approve (p_mode approve) or "Run the pre-check and rehearsal again" (rerun) on a run page. Approves only when the link is the caller''s, not voided and (approve) unused, no other link of the same request version was used, the request is at the link''s version with the fingerprint the page showed, no check is dated in the future, the checks are within 24 hours of the oldest in use, copied ones included (not for an undo; a delete''s undo before its deadline), a data operation has every pre-check check (count, login, automation, backup, rehearsal) passed and in use, p_count equals the request''s count (dataop, undo, and s35 a delete page), the code (if any) was rehearsed (rehearsal evidence carrying its commit) and reviewed at that commit, p_desktop says running with panel and helper up, no link or run is live for the project (Q10, under the same advisory lock as switchboard_issue_link), (s12b) the pre-check whose checks it copied backs no other approved write, and (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished. Locks the request, then the link, then (a delete page) its pre-check. Rerun only on expired checks, not while the last rerun is approved and unfinished, and on a used link only when its run never started (s6b), which fails the stale action and frees the link. A correction page''s Approve (s12) is recorded like a rerun (rerun_at, rerun_action_id; refused while one is approved and unfinished), so the link stays unused and approves the write once the reruns pass. A plain simulation spends the link and creates nothing else (Q7). Otherwise inserts an sf_run with payload {link_id}, plus pretend: true for a pretend request (s26), which the guard stores consumed (248); a pretend action''s expired run is mode pretend. Returns {consumed, simulated, link_id, mode, action_id, as_rerun}, and pretend when an action was made (simulated is true for a pretend request). Called by switchboard-run-pages with Alex''s JWT. 261: a logic data operation needs tests and code_review in use, every commit-bearing check at operation.class.commit and its code review still reviewed; a removal page approves only while what its logic run left is what it removes and no other removal page for it runs. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there).';
 
 
 
@@ -11678,13 +11682,17 @@ begin
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and jsonb_typeof(x.outcome->'remove'->'removed') = 'array'
-                              and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name'))),
+                              and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                   -- 263: or found already gone by an earlier removal page.
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and (x.outcome->'remove'->>'id_file') = 'deleted')
+                              and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                   -- 263: or the Id file found already gone (its name in already_gone).
+                                   or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                               where g like 'dataop-ids:%')))
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = (p_request->'removal_of'->>'request_id')::uuid;
     if not coalesce(v_left_cls, false) and not coalesce(v_left_file, false) then
@@ -12066,7 +12074,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal but, from 260, a delete''s knock-on counts children, links_blanked and links_blocking), field, value, file, other operation details (from 260, not an undelete''s operation.days_left), sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3). 261: takes operation.kind logic (a filter only; operation.fields and class; class.input ids up to 50,000 records, else search; temp_code; predicted; undo backup_only with cannot_undo; the agreed steps; code_review of class.commit, reviewed, written as code_review evidence on a data operation, which also needs the pre-check''s tests) and page remove_temp_code (operation remove_class, removal_of naming a logic data operation whose class, commit and removal test it must carry, its steps following what that run left, refused when nothing is left or another removal page runs); refuses an undo of a logic run.';
+COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal but, from 260, a delete''s knock-on counts children, links_blanked and links_blocking), field, value, file, other operation details (from 260, not an undelete''s operation.days_left), sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3). 261: takes operation.kind logic (a filter only; operation.fields and class; class.input ids up to 50,000 records, else search; temp_code; predicted; undo backup_only with cannot_undo; the agreed steps; code_review of class.commit, reviewed, written as code_review evidence on a data operation, which also needs the pre-check''s tests) and page remove_temp_code (operation remove_class, removal_of naming a logic data operation whose class, commit and removal test it must carry, its steps following what that run left, refused when nothing is left or another removal page runs); refuses an undo of a logic run. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there).';
 
 
 
@@ -12418,6 +12426,13 @@ declare
   -- 262: the job check in steps, and the Id file states a logic run may report.
   v_job_ok  boolean;
   v_id_files text[];
+  -- 263: the removal page's remove, checked in steps; already_gone.
+  v_rm_ok   boolean;
+  v_removed jsonb;
+  v_gone    jsonb;
+  v_file_gone boolean;
+  v_file_name text;
+  v_idf_ok  boolean;
 begin
   if p_outcome is null or jsonb_typeof(p_outcome) <> 'object' then
     raise exception 'switchboard_record_run_outcome: the outcome must be a JSON object.' using errcode = '22023';
@@ -12543,27 +12558,58 @@ begin
   if v_row.base_page = 'remove_temp_code' and ((v_run.result->'ok') = 'true'::jsonb or (p_outcome ? 'remove')) then
     select array_remove(coalesce(array_agg(s->>'code'), '{}'), null) into v_steps
       from jsonb_array_elements(case when jsonb_typeof(v_row.request->'steps') = 'array' then v_row.request->'steps' else '[]'::jsonb end) s;
-    if not coalesce(case when jsonb_typeof(p_outcome->'remove') = 'object'
-                         then ((p_outcome->'remove') - array['removed', 'test_count', 'id_file']) = '{}'::jsonb
-                              and ((p_outcome->'remove') ?& array['removed', 'test_count', 'id_file'])
-                              and jsonb_typeof(p_outcome->'remove'->'removed') = 'array'
-                              and jsonb_array_length(p_outcome->'remove'->'removed') <= 50
-                              and not exists (select 1 from jsonb_array_elements(p_outcome->'remove'->'removed') x
-                                               where jsonb_typeof(x) <> 'string' or btrim(x #>> '{}') = '' or length(x #>> '{}') > 120)
-                              and jsonb_typeof(p_outcome->'remove'->'test_count') = 'number'
-                              and (p_outcome->'remove'->'test_count')::text ~ '^[0-9]{1,9}$'
-                              and (p_outcome->'remove'->>'id_file') in ('deleted', 'left', 'none')
-                         else false end, false) then
-      raise exception 'switchboard_record_run_outcome: a removal page''s outcome has remove {removed (the names removed, at most 50), test_count (a whole number), id_file (deleted, left or none)}. Nothing was recorded.'
+    -- 263 (the hub and data runs): remove {removed, already_gone, test_count, id_file}. removed is what this run removed
+    -- from production; already_gone (optional, so the runner before s43b still works) is what find_kept_class found
+    -- already gone; each a list of names, at most 50, checked alike, never both naming one thing. The checks run in
+    -- steps, each its own statement, so a list is read as one only after its type is known.
+    v_rm_ok := jsonb_typeof(p_outcome->'remove') = 'object';
+    if coalesce(v_rm_ok, false) then
+      v_rm_ok := ((p_outcome->'remove') - array['removed', 'already_gone', 'test_count', 'id_file']) = '{}'::jsonb
+                 and ((p_outcome->'remove') ?& array['removed', 'test_count', 'id_file'])
+                 and jsonb_typeof(p_outcome->'remove'->'removed') = 'array'
+                 and jsonb_typeof(coalesce(p_outcome->'remove'->'already_gone', '[]'::jsonb)) = 'array'
+                 and jsonb_typeof(p_outcome->'remove'->'test_count') = 'number'
+                 and (p_outcome->'remove'->'test_count')::text ~ '^[0-9]{1,9}$'
+                 and (p_outcome->'remove'->>'id_file') in ('deleted', 'left', 'none');
+    end if;
+    if coalesce(v_rm_ok, false) then
+      v_removed := p_outcome->'remove'->'removed';
+      v_gone := coalesce(p_outcome->'remove'->'already_gone', '[]'::jsonb);
+      v_rm_ok := jsonb_array_length(v_removed) <= 50 and jsonb_array_length(v_gone) <= 50
+                 and not exists (select 1 from jsonb_array_elements(v_removed || v_gone) x
+                                  where jsonb_typeof(x) <> 'string' or btrim(x #>> '{}') = '' or length(x #>> '{}') > 120);
+    end if;
+    if not coalesce(v_rm_ok, false) then
+      raise exception 'switchboard_record_run_outcome: a removal page''s outcome has remove {removed (the names removed, at most 50), already_gone (optional: the names found already gone, at most 50), test_count (a whole number), id_file (deleted, left or none)}. Nothing was recorded.'
         using errcode = '22023';
     end if;
-    if ('delete_id_file' = any(v_steps)) <> ((p_outcome->'remove'->>'id_file') in ('deleted', 'left')) then
-      raise exception 'switchboard_record_run_outcome: remove.id_file is deleted or left on a removal page that deletes the Id file, and none on one that has none to delete. Nothing was recorded.'
+    if exists (select 1 from jsonb_array_elements_text(v_removed) a join jsonb_array_elements_text(v_gone) b on a = b) then
+      raise exception 'switchboard_record_run_outcome: a name is in remove.removed or in remove.already_gone, never both. Nothing was recorded.' using errcode = '22023';
+    end if;
+    -- The Id file: deleted or left only when this run tried to delete it; none, with its name in already_gone, when it
+    -- was found already gone; none on a page with no Id file to delete, which finds no file gone. Its name is the logic
+    -- run's, dataop-ids:<Class>:<run key> (cold review): any other Id file name is refused, so what is left, which
+    -- matches the prefix, can close only this file.
+    v_file_name := 'dataop-ids:' || coalesce(v_row.request->'operation'->'class'->>'name', '?') || ':' || coalesce(v_row.request->'removal_of'->>'run_tag', '?');
+    if exists (select 1 from jsonb_array_elements_text(v_removed || v_gone) x where x like 'dataop-ids:%' and x <> v_file_name) then
+      raise exception 'switchboard_record_run_outcome: the Id file is named %, the logic run''s; remove names no other Id file. Nothing was recorded.', v_file_name
+        using errcode = '22023';
+    end if;
+    v_file_gone := v_gone ? v_file_name;
+    if v_file_gone then
+      v_idf_ok := 'delete_id_file' = any(v_steps) and (p_outcome->'remove'->>'id_file') = 'none';
+    elsif 'delete_id_file' = any(v_steps) then
+      v_idf_ok := (p_outcome->'remove'->>'id_file') in ('deleted', 'left');
+    else
+      v_idf_ok := (p_outcome->'remove'->>'id_file') = 'none';
+    end if;
+    if not coalesce(v_idf_ok, false) then
+      raise exception 'switchboard_record_run_outcome: remove.id_file is deleted or left on a removal page that deletes the Id file (none when the file was found already gone, its name in already_gone), and none on one that has none to delete. Nothing was recorded.'
         using errcode = '22023';
     end if;
     if not ('remove_class' = any(v_steps))
-       and exists (select 1 from jsonb_array_elements(p_outcome->'remove'->'removed') x where (x #>> '{}') not like 'dataop-ids:%') then
-      raise exception 'switchboard_record_run_outcome: with only the Id file left, remove.removed names only the Id file. Nothing was recorded.' using errcode = '22023';
+       and exists (select 1 from jsonb_array_elements_text(v_removed || v_gone) x where x not like 'dataop-ids:%') then
+      raise exception 'switchboard_record_run_outcome: with only the Id file left, remove.removed (and remove.already_gone) names only the Id file. Nothing was recorded.' using errcode = '22023';
     end if;
   end if;
   if v_row.simulation and not v_row.pretend then
@@ -12613,13 +12659,17 @@ begin
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and jsonb_typeof(x.outcome->'remove'->'removed') = 'array'
-                              and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name'))),
+                              and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                   -- 263: or found already gone by an earlier removal page.
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and (x.outcome->'remove'->>'id_file') = 'deleted')
+                              and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                   -- 263: or the Id file found already gone (its name in already_gone).
+                                   or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                               where g like 'dataop-ids:%')))
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = v_row.id;
     update public.switchboard_run_requests
@@ -12634,13 +12684,17 @@ begin
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and jsonb_typeof(x.outcome->'remove'->'removed') = 'array'
-                              and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name'))),
+                              and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                   -- 263: or found already gone by an earlier removal page.
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and (x.outcome->'remove'->>'id_file') = 'deleted')
+                              and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                   -- 263: or the Id file found already gone (its name in already_gone).
+                                   or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                               where g like 'dataop-ids:%')))
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = v_rm_id;
     update public.switchboard_run_requests
@@ -12660,7 +12714,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list.';
 
 
 
@@ -12753,13 +12807,17 @@ begin
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and jsonb_typeof(x.outcome->'remove'->'removed') = 'array'
-                              and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name'))),
+                              and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                   -- 263: or found already gone by an earlier removal page.
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
-                              and (x.outcome->'remove'->>'id_file') = 'deleted')
+                              and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                   -- 263: or the Id file found already gone (its name in already_gone).
+                                   or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                               where g like 'dataop-ids:%')))
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = (v_row.request->'removal_of'->>'request_id')::uuid;
     v_want := case when v_left_cls and v_left_file then array['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'delete_id_file', 'confirm_gone', 'save_results']
@@ -12849,7 +12907,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") IS 'Switchboard 3: "Try again: resend this run". Only when the newest sf_run for the link never started (failed expired_not_picked_up, or consumed, never picked up, over 15 minutes old), the request is unchanged, the checks are valid (not for an undo), (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are still exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished, the desktop is ready and nothing else is live for the project (Q10). Fails a still-consumed stale action (consumed -> failed, with its run, mode pretend for a pretend action, s26) in the same step, then inserts the same sf_run again with the same payload, pretend included, so the same link id (4.5 points 2, 3). Returns {resent, link_id, action_id, replaces}. Called by switchboard-run-pages with Alex''s JWT. 261: a removal page is resent only while what its logic run left is still what it removes.';
+COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") IS 'Switchboard 3: "Try again: resend this run". Only when the newest sf_run for the link never started (failed expired_not_picked_up, or consumed, never picked up, over 15 minutes old), the request is unchanged, the checks are valid (not for an undo), (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are still exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished, the desktop is ready and nothing else is live for the project (Q10). Fails a still-consumed stale action (consumed -> failed, with its run, mode pretend for a pretend action, s26) in the same step, then inserts the same sf_run again with the same payload, pretend included, so the same link id (4.5 points 2, 3). Returns {resent, link_id, action_id, replaces}. Called by switchboard-run-pages with Alex''s JWT. 261: a removal page is resent only while what its logic run left is still what it removes. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there).';
 
 
 

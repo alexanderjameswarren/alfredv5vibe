@@ -5,7 +5,7 @@ description: "Runs both halves of the CLI loop for Alex's personal projects. Use
 
 # CLI Workflow
 
-Skill version: 2026-11-30a (SQL link labels: "Approve" only when the link needs approval)
+Skill version: 2026-11-30c (no CLI prompt while waiting on another thread; owing an answer that needs the CLI is allowed)
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
@@ -279,6 +279,10 @@ SQL results, a test outcome, a git command's result, an answer to a question.
 Ask for the thing, end the reply, and write the prompt only after the answer
 comes back. A prompt written before the answer assumes the answer, and he will
 paste it whatever the answer turns out to be.
+
+**Never write a CLI prompt while waiting on another thread.** When threads talk to each other, this thread is waiting if it sent a message marked "Response required" that hasn't been answered, or has been told a reply or note is coming. While it waits, a reply that answers a message does only that: it answers, gives Alex the message to pass on, and ends, with no prompt. The prompt comes in a later reply, once nothing it is waiting on could change it. A prompt written mid-loop goes stale at the next answer, and Alex ends up with a fresh prompt after every message.
+
+**Owing an answer is different.** When this thread received a "Response required" message and the answer needs the CLI (a bug to find, a fix to make), it may write that prompt, as long as it isn't also waiting on another thread. Its reply says the answer will follow that step, and gives no message to pass on until the report is in.
 
 **Never put more than one CLI prompt in a reply.** One reply, at most one
 prompt, and it is the last thing in the reply (next section).

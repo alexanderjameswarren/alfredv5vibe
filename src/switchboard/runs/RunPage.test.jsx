@@ -34,7 +34,7 @@ describe('the run page, on sample data', () => {
       expect(nodes[i].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
     expect(screen.getByLabelText('Reason for not running (optional)')).toBeInTheDocument();
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 45 live records of Gift in example-prod.');
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 45 live records of Gift (Gift__c) in example-prod.');
     expect(screen.getByTestId('run-banner-production')).toHaveTextContent('This changes 45 live records.');
     expect(screen.queryByTestId('run-banner-sandbox')).toBeNull();
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on PRODUCTION');
@@ -124,7 +124,7 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(screen.queryByTestId('run-banner-production')).toBeNull();
     expect(screen.getByTestId('run-banner-sandbox')).toHaveTextContent('This deletes up to 7 TEST records. Nothing else changes.');
     expect(screen.getByTestId('run-phase-header')).toHaveTextContent('Delete sandbox test data');
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 7 TEST records of Gift in example-dev1.');
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent(`Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo_gift_campaign-x1y-s3-ef56 kept in example-dev1.`);
     expect(screen.getByTestId('run-selected-by')).toHaveTextContent('The TEST records pre-check run demo_gift_campaign-x1y-s3-ef56 kept, by the Ids saved on your PC.');
     expect(screen.getByTestId('run-count')).toHaveTextContent('Up to 7');
@@ -174,7 +174,7 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
     expect(steps.map((s) => s.dataset.code)).toEqual(['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
       'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
     expect(steps[1]).toHaveTextContent('Count the child records that would be deleted with the 8 records.');
-    expect(steps[4]).toHaveTextContent('Check the login doing the delete may delete Gift records.');
+    expect(steps[4]).toHaveTextContent('Check the login doing the delete may delete Gift (Gift__c) records.');
     expect(steps[8]).toHaveTextContent('Run the same delete and confirm each one is in the recycle bin.');
     expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
     const cu = screen.getByTestId('run-cannot-undo');
@@ -188,7 +188,7 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
     const steps = screen.getAllByTestId('run-step');
     // s39: check_in_bin is an undelete's count, so no count_listed.
     expect(steps.map((s) => s.dataset.code).slice(0, 4)).toEqual(['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change']);
-    expect(steps[3]).toHaveTextContent('Check the login doing the restore may restore Gift records from the recycle bin.');
+    expect(steps[3]).toHaveTextContent('Check the login doing the restore may restore Gift (Gift__c) records from the recycle bin.');
     expect(steps[6]).toHaveTextContent('Create 3 TEST records like the sample, and delete them to the recycle bin.');
     expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
     expect(screen.queryByTestId('run-cannot-undo')).toBeNull();
@@ -361,13 +361,40 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     // eslint-disable-next-line no-console
     console.log(`STATUS LINE pretend-logic-stopped-before-upload:\n${screen.getByTestId('run-status').textContent}`);
   });
-  test('s42b: a removal that found everything already gone is accepted and reads as it is today (no "already gone" wording yet)', async () => {
+  test('s43b: a removal that found everything already gone reads "Already gone: …" beside "Removed: nothing"', async () => {
     await settle('pretend-remove-temp-code-already-gone');
     expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Remove the temporary code: finished: PASS');
     expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+    expect(screen.getByTestId('run-outcome-remove')).toHaveTextContent('Removed: nothing');
+    expect(screen.getByTestId('run-outcome-already-gone')).toHaveTextContent(
+      'Already gone: GiftStageFixBatch, GiftStageFixBatchTest, dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12');
     expect(screen.getByTestId('run-outcome-remove')).toHaveTextContent('Tests run in the validation: 0');
+    expect(screen.getByTestId('run-outcome-remove')).toHaveTextContent('Id file: none');
+    // eslint-disable-next-line no-console, testing-library/no-node-access
+    console.log(`WHAT THE RUN DID pretend-remove-temp-code-already-gone:\n${[...screen.getByTestId('run-outcome').querySelectorAll('h2, li')].map((e) => e.textContent).join('\n')}`);
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-remove-temp-code-already-gone:\n${pageText()}`);
+  });
+  test('s43b: a file-only removal that found the file gone reads "Already gone" and no file left; a removal that removed reads no Already gone', async () => {
+    await settle('pretend-remove-temp-code-file-already-gone');
+    expect(screen.getByTestId('run-outcome-remove')).toHaveTextContent('Removed: nothing');
+    expect(screen.getByTestId('run-outcome-already-gone')).toHaveTextContent('Already gone: dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12');
+    expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+    cleanup();
+    await settle('pretend-remove-temp-code-id-file-left');
+    expect(screen.queryByTestId('run-outcome-already-gone')).toBeNull();
+  });
+  test('s43b (w33): a logic pre-check refused for its rehearsal commit shows the runner\'s reason', async () => {
+    await settle('pretend-precheck-logic-rehearsal-no-commit');
+    expect(screen.getByTestId('run-end-reason')).toHaveTextContent('the rehearsal check must carry commit: operation.class.commit (4f9c2ab71d03e5c8)');
+    // eslint-disable-next-line no-console
+    console.log(`REFUSAL pretend-precheck-logic-rehearsal-no-commit: ${screen.getByTestId('run-end-reason').textContent}`);
+  });
+  test('s43b: the count sentence, the delete page\'s and the login steps name the object as label (API name)', async () => {
+    await open('pretend-dataop-logic-ids', { desktop: ['running'] });
+    // eslint-disable-next-line no-console
+    console.log(`COUNT SENTENCE pretend-dataop-logic-ids: ${screen.getByTestId('run-count-sentence').textContent}`);
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 1,240 live records of Gift (Gift__c) in example-prod.');
   });
   test('s42b: What changes on a logic run and an update name the object as label (API name)', async () => {
     await open('pretend-dataop-logic-ids', { desktop: ['running'] });
@@ -408,7 +435,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // s41d: a logic run that stopped before upload_ids, and a removal that left its Id file, both finished.
     'pretend-logic-stopped-before-upload', 'pretend-remove-temp-code-id-file-left',
     // s42b: a removal that found everything already gone, finished.
-    'pretend-remove-temp-code-already-gone'].includes(n));
+    'pretend-remove-temp-code-already-gone',
+    // s43b: a file-only removal that found the file gone, and a pre-check the runner refused, both finished.
+    'pretend-remove-temp-code-file-already-gone', 'pretend-precheck-logic-rehearsal-no-commit'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -674,8 +703,8 @@ describe('screen b: the other operations', () => {
     expect(stepText('write')[0]).toContain('Create 12 records from gifts-to-create.csv on your PC.');
     expect(screen.getAllByTestId('run-sample-record')).toHaveLength(1);
     expect(screen.getByTestId('run-sample-role')).toHaveTextContent('To create:');
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 12 live records of Gift in example-prod.');
-    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Gift records.');
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 12 live records of Gift (Gift__c) in example-prod.');
+    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Gift (Gift__c) records.');
   });
 
   test('upsert: the update and create split, one sample of each, the total typed', async () => {
@@ -711,10 +740,10 @@ describe('screen b: the other operations', () => {
       'Production Contacts: create 35 records. A failed row stops the run before the next step.',
       'Production Pause before this: you type its count, 35, before it runs. Opportunities: create 35 records.',
     ]);
-    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Accounts, Contacts and Opportunities.');
+    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Accounts (Account), Contacts (Contact) and Opportunities (Opportunity).');
     expect(stepText('type_count')[0]).toContain('You type the count, 90, in the terminal');
     expect(screen.getByTestId('run-count')).toHaveTextContent('90 in all: 20 Accounts, 35 Contacts, 35 Opportunities');
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 90 live records of Accounts, Contacts and Opportunities in example-prod.');
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 90 live records of Accounts (Account), Contacts (Contact) and Opportunities (Opportunity) in example-prod.');
     expect(screen.getByTestId('run-undo')).toHaveTextContent(/^Undo: backup only\./);
   });
 });
@@ -723,7 +752,7 @@ describe('screen c: the undo page', () => {
   test('Approve this UNDO, up to N, the count typed after skips, an undo has no undo', async () => {
     await open('undo');
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this UNDO on PRODUCTION');
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes up to 45 live records of Gift in example-prod.');
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes up to 45 live records of Gift (Gift__c) in example-prod.');
     expect(screen.getByTestId('run-count')).toHaveTextContent('Up to 45');
     expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('Records edited since the run are skipped and listed with who changed them and when.');
     expect(stepText('skip_edited')[0]).toContain('Skip any record edited since the run');
@@ -1091,7 +1120,7 @@ describe('A7 fixes', () => {
 
   test("a delete's undo: the login check is to restore", async () => {
     await open('undo-delete');
-    expect(stepText('login_can_write')[0]).toBe('Production Confirm the login can still restore Gift records.');
+    expect(stepText('login_can_write')[0]).toBe('Production Confirm the login can still restore Gift (Gift__c) records.');
   });
 
   test.each([['run-picked-up', 'running', 'Data operation: running, picked up'], ['run-finished', 'finished', 'Data operation: finished, ']])(
@@ -1129,7 +1158,7 @@ describe('A7 fixes', () => {
 
   test("an upsert's undo: the login check is to delete and update", () => {
     expect(STEPS_TEXT('login_can_write', { page: 'undo', operation: { kind: 'upsert', object: 'Gift__c', object_label: 'Gift', external_id: 'Ref__c' } }))
-      .toBe('Confirm the login can still delete and update Gift records.');
+      .toBe('Confirm the login can still delete and update Gift (Gift__c) records.');
   });
 
   test('check what happened: no "nothing expires" line', async () => {

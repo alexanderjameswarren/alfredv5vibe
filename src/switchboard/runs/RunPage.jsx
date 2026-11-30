@@ -251,6 +251,8 @@ function Outcome({ r, outcome, used }) {
       {view.remove && (
         <ul data-testid="run-outcome-remove" className="list-disc pl-6 m-0 mb-2 break-words">
           <li>Removed: {view.remove.removed.length ? view.remove.removed.join(', ') : 'nothing'}</li>
+          {/* s43b (263): what find_kept_class found already gone, beside what this run removed. */}
+          {view.remove.already_gone.length > 0 && <li data-testid="run-outcome-already-gone">Already gone: {view.remove.already_gone.join(', ')}</li>}
           <li>Tests run in the validation: {view.remove.test_count.toLocaleString('en-US')}</li>
           <li>Id file: {view.remove.id_file}</li>
         </ul>

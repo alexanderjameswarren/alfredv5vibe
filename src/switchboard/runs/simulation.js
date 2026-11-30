@@ -619,8 +619,39 @@ export const SCENARIOS = {
         request: { ...s.request, pretend: { scenario: 'remove_class_already_gone' } },
         run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 18 * MIN), status: 'succeeded', ok: true, pass: true,
           summary: 'find_kept_class found nothing left in production: the class, its test class and the Id file were already gone.' },
-        outcome: { remove: { removed: ['GiftStageFixBatch', 'GiftStageFixBatchTest', 'dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12'], test_count: 0, id_file: 'deleted' },
+        // s43b (263): nothing removed; what was found gone in already_gone; the Id file none, its name there.
+        outcome: { remove: { removed: [], already_gone: ['GiftStageFixBatch', 'GiftStageFixBatchTest', 'dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12'], test_count: 0, id_file: 'none' },
           still_left: { class: false, id_file: false } },
+      };
+    },
+  },
+  // s43b: the page with only the Id file left, which find_kept_class found already gone.
+  'pretend-remove-temp-code-file-already-gone': {
+    title: 'Pretend removal when only the Id file was left, and it was found already gone',
+    kind: 'pretend',
+    build: (now) => {
+      const s = removeTempCode(now, 'file');
+      return {
+        ...s,
+        request: { ...s.request, pretend: { scenario: 'remove_id_file_already_gone' } },
+        run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 18 * MIN), status: 'succeeded', ok: true, pass: true },
+        outcome: { remove: { removed: [], already_gone: ['dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12'], test_count: 0, id_file: 'none' },
+          still_left: { class: false, id_file: false } },
+      };
+    },
+  },
+  // s43b (data runs' w33): a logic pre-check whose rehearsal check carried no commit, refused by the runner at the
+  // pre-check, so the write is never refused first at Approve.
+  'pretend-precheck-logic-rehearsal-no-commit': {
+    title: 'Pretend logic pre-check refused: its rehearsal check carried no commit',
+    kind: 'pretend',
+    build: (now) => {
+      const s = logicPrecheck(now);
+      return {
+        ...s,
+        request: { ...s.request, pretend: { scenario: 'logic_precheck_rehearsal_no_commit' } },
+        run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 12 * MIN), status: 'failed', ok: false,
+          summary: `refused by the runner: the rehearsal check must carry commit: operation.class.commit (${LOGIC_COMMIT}), the reviewed class it rehearsed; it has none. Rehearse that commit and report it as {check: rehearsal, org: sandbox, commit}.` },
       };
     },
   },
