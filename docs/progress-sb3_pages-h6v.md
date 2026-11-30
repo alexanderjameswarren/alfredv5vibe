@@ -142,6 +142,10 @@ s41d (spec 17.19): data runs' four points (id_file none before upload_ids, kept 
 
 Next: Alex runs gitpush Checkpoint of s41d. Later, a migration: 261's outcome takes id_file none on ids input, guards the fractional-job cast, and a SQL test of {report_refused} on the four writing pages. Then C2 (s24), once its gates are met (spec 14.2).
 
+s41f: two skill changes already in Alex's claude.ai account copied into the repo. cli-workflow 2026-11-30a: SQL link labels, "Approve" only when the link needs approval. overwatch 2026-11-27a: the "Project update" report format. Nothing else changed in either file.
+
+Next: Alex runs gitpush Checkpoint of s41f. Then C2 (s24), once its gates are met (spec 14.2).
+
 C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
@@ -312,3 +316,4 @@ Estimated run: 20m
 | s41c | md5s against 261, queue test 12, spec, progress, report | 06:47:28 | 06:48:30 | 1m02s |
 | s41e | Confirm 261's cast refusal, trace the runner, fix test 12's check, requeue, spec, progress, report | 07:01:44 | 07:03:40 | 1m56s |
 | s41d | Read, contract, runner, mcp, scenarios, tests, spec, cold review and fixes, full suites (three runs), deploy both, startup, progress, report | 07:06:46 | 07:25:00 | 18m14s |
+| s41f | Anchors, claim the two skills (guard), edits, diffs, progress, report | 07:29:18 | 07:30:30 | 1m12s |
