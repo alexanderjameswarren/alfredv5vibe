@@ -1821,7 +1821,8 @@ test("sf_run write: a refused report still drops the write's sample", async () =
   const res = await handle(srResult({ pass: "yes" }), deps);
   assert.equal(res.status, 400);
   assert.equal((await res.json()).sample_dropped, 1);
-  assert.deepEqual(order, [...READS, `drop ${REQ_ID}`, "finish", "status failed"]);
+  // s41d: the refused report's outcome is only {report_refused}, so the write that may have run is still noted.
+  assert.deepEqual(order, [...READS, `drop ${REQ_ID}`, "finish", "outcome run-s", "status failed"]);
 });
 
 test("sf_run result: a run or status write that throws is retried (503), never a bare 500", async () => {
@@ -2364,11 +2365,12 @@ test("sf_run write outcome: any other error keeps the 503 retry, and the retry r
   assert.deepEqual(again.order, [...READS, "outcome run-s", `drop ${REQ_ID}`, "status succeeded"]);
 });
 
-test("sf_run write outcome: a refused write report still records the write's outcome after closing the run", async () => {
+test("sf_run write outcome: a refused write report records only {report_refused} after closing the run (s41d)", async () => {
   const { deps, calls, order } = srFakes({ request: WRITE_REQ });
   const res = await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps);
   assert.equal(res.status, 400);
-  assert.deepEqual(calls.outcomes, [["run-s", WRITE_OUT]]);
+  // Never the write as it stands: its shape was refused.
+  assert.deepEqual(calls.outcomes, [["run-s", { report_refused: "pass must be true or false." }]]);
   assert.deepEqual(order, [...READS, `drop ${REQ_ID}`, "finish", "outcome run-s", "status failed"]);
   assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
 });
@@ -2661,7 +2663,8 @@ test("s32 item e: a check in the wrong shape is refused before anything is store
     const res = await handle(srResult({ check: CHECK }), deps);
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /check is reported only by a check page's run/);
-    assert.equal(calls.outcomes, undefined);
+    // s41d: a write's refused report keeps only {report_refused}; a pre-check has no outcome.
+    assert.deepEqual(calls.outcomes, request === WRITE_REQ ? [["run-s", { report_refused: "check is reported only by a check page's run." }]] : undefined);
   }
 });
 
@@ -2911,7 +2914,10 @@ test("s38 O25: reads in any other place or shape is refused before anything is s
 // ---------------------------------------------------------------------------
 
 const LOGIC_OP = { kind: "logic", object: "Gift__c", fields: ["Stage__c"], class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", input: "ids" } };
-const LOGIC_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: LOGIC_OP } };
+// s41d: a logic pre-check's own steps (run_sandbox_tests among them), as the page stores them.
+const LOGIC_PRE_STEPS = ["count_filter", "login_can_change", "list_automation", "save_backup", "confirm_sandbox_code", "run_sandbox_tests",
+  "create_test", "rehearse_operation", "check_predicted", "check_search_count", "rehearse_remove", "delete_test"].map((code) => ({ code }));
+const LOGIC_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: LOGIC_OP, steps: LOGIC_PRE_STEPS } };
 const LOGIC_REQ = { ...WRITE_REQ, request: { ...WRITE_REQ.request, operation: LOGIC_OP } };
 const REMOVE_REQ = { ...REQ_ROW, page: "remove_temp_code", base_page: "remove_temp_code",
   request: { headline: "REMOVE", operation: { kind: "remove_class", object: "Gift__c", class: { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest" } },
@@ -3045,7 +3051,9 @@ test("s40b: a logic write's id_file is kept: deleted or left on ids input, none 
   assert.deepEqual(ok.calls.outcomes, [["run-s", { ...LOGIC_WRITE, id_file: "left" }]]);
   const search = { ...LOGIC_REQ, request: { ...LOGIC_REQ.request, operation: { ...LOGIC_OP, class: { ...LOGIC_OP.class, input: "search" } } } };
   for (const [request, write, why] of [
-    [LOGIC_REQ, { ...LOGIC_WRITE, id_file: "none" }, /write\.id_file must be deleted or left on ids input/],
+    [LOGIC_REQ, { ...LOGIC_WRITE, id_file: "gone" }, /write\.id_file must be deleted or left on ids input/],
+    // s41d: none on ids input only before upload_ids: a batch job ran, so the file was uploaded.
+    [LOGIC_REQ, { ...LOGIC_WRITE, id_file: "none" }, /write\.id_file is none on ids input only when the run stopped before upload_ids/],
     [search, { changed: 1, input: "search", id_file: "deleted" }, /write\.id_file must be none on search input/],
     [WRITE_REQ, { changed: 1, id_file: "left" }, /write\.id_file is reported only by a logic run's data operation/],
   ]) {
@@ -3056,4 +3064,85 @@ test("s40b: a logic write's id_file is kept: deleted or left on ids input, none 
   }
   const s = srFakes({ request: search });
   assert.equal((await handle(srResult({ checks: undefined, write: { changed: 1, input: "search", id_file: "none" } }), s.deps)).status, 200);
+});
+
+test("s41d (data runs): an ids-input logic run that stopped before upload_ids reports id_file none; 261 gets no id_file", async () => {
+  // A wrong typed count: ok true, pass false, no batch job; the class was deployed, so it is kept.
+  const stop = { changed: 0, input: "ids", id_file: "none", stopped: { already_changed: 0, next: "Queue the removal of GiftStageFixBatch." } };
+  const a = srFakes({ request: LOGIC_REQ });
+  const res = await handle(srResult({ pass: false, checks: undefined, write: stop, class_kept: KEPT_CLASS }), a.deps);
+  assert.equal(res.status, 200);
+  // 261 takes id_file none on search input only, so it is left out: the outcome is kept and still_left reads no file.
+  const { id_file: _none, ...kept } = stop;
+  assert.deepEqual(a.calls.outcomes, [["run-s", { ...kept, class_kept: KEPT_CLASS }]]);
+  // Not after upload_ids (a job ran), and not on a run that passed.
+  for (const [over, why] of [
+    [{ pass: false, write: { ...stop, job: { batches_done: 0, batches: 7, errors: 0 } }, class_kept: KEPT_CLASS }, /only when the run stopped before upload_ids/],
+    [{ pass: true, write: { changed: 0, input: "ids", id_file: "none" } }, /only when the run stopped before upload_ids/],
+    // Cold review: a failed run may have died inside upload_ids, so its file is never taken as none.
+    [{ ok: false, pass: undefined, write: stop, class_kept: KEPT_CLASS }, /only when the run stopped before upload_ids/],
+  ]) {
+    const n = srFakes({ request: LOGIC_REQ });
+    const r = await handle(srResult({ checks: undefined, ...over }), n.deps);
+    assert.equal(r.status, 400, String(why));
+    assert.match((await r.json()).error, why);
+  }
+  // A run that never reported id_file after a success is still refused (a file left must never read clean).
+  const m = srFakes({ request: LOGIC_REQ });
+  assert.match((await (await handle(srResult({ checks: undefined, write: { changed: 3, input: "ids" } }), m.deps)).json()).error, /must report write\.id_file: deleted or left/);
+});
+
+test("s41d: a logic records_filter correction's passing run needs no tests check; one that runs the tests still does", async () => {
+  // The correction page lists only what its edit runs again: no confirm_sandbox_code or run_sandbox_tests.
+  const filterSteps = ["count_filter", "save_backup", "create_test", "rehearse_operation", "check_predicted", "check_search_count", "rehearse_remove", "delete_test"]
+    .map((code) => ({ code }));
+  const corr = { ...LOGIC_PRE, page: "correction", request: { ...LOGIC_PRE.request, page: "correction", changed: { edit_kind: "records_filter" }, steps: filterSteps } };
+  const a = srFakes({ request: corr });
+  const res = await handle(srResult({ checks: CHECKS }), a.deps);
+  assert.equal(res.status, 200);
+  assert.ok(a.order.includes("evidence run-s"));
+  // It runs no tests, so it reports none.
+  const b = srFakes({ request: corr });
+  const rb = await handle(srResult({ checks: [...CHECKS, TESTS] }), b.deps);
+  assert.equal(rb.status, 400);
+  assert.match((await rb.json()).error, /the tests check comes only from a run whose steps include run_sandbox_tests/);
+  assert.ok(!b.order.some((o) => o.startsWith("evidence")));
+  // A code correction runs the tests again, so its passing run must report them.
+  const codeSteps = [...LOGIC_PRE_STEPS.filter((s) => ["confirm_sandbox_code", "run_sandbox_tests"].includes(s.code)), ...filterSteps.slice(2)];
+  const code = { ...corr, request: { ...corr.request, changed: { edit_kind: "code" }, steps: codeSteps } };
+  const c = srFakes({ request: code });
+  assert.match((await (await handle(srResult({ checks: CHECKS }), c.deps)).json()).error, /must report the tests check/);
+  // A logic pre-check with no steps listed keeps the old rule: it needs the tests check.
+  const bare = { ...LOGIC_PRE, request: { ...LOGIC_PRE.request, steps: undefined } };
+  const d = srFakes({ request: bare });
+  assert.match((await (await handle(srResult({ checks: CHECKS }), d.deps)).json()).error, /must report the tests check/);
+});
+
+test("s41d: a fractional write.job is refused by the runner and 261 gets only {report_refused}, never the job", async () => {
+  const f = srFakes({ request: LOGIC_REQ });
+  const res = await handle(srResult({ checks: undefined, write: { changed: 1, job: { batches_done: 1.5, batches: 7, errors: 0 }, input: "ids", id_file: "deleted" } }), f.deps);
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.match(body.error, /write\.job must be exactly/);
+  // Cold review: what a logic run left is unknown, so 261's still_left reads the class and the Id file left.
+  assert.deepEqual(f.calls.outcomes, [["run-s", { report_refused: "write.job must be exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches.",
+    class_kept: { name: "GiftStageFixBatch", why: "the runner refused this run's report, so what it left is unknown; confirm in production" }, id_file: "left" }]]);
+  assert.equal(f.calls.finished[0].result.ok, false);
+  // On search input there is no Id file to assume.
+  const search = { ...LOGIC_REQ, request: { ...LOGIC_REQ.request, operation: { ...LOGIC_OP, class: { ...LOGIC_OP.class, input: "search" } } } };
+  const sf = srFakes({ request: search });
+  await handle(srResult({ checks: undefined, write: { changed: 1, job: { batches_done: 1.5, batches: 7, errors: 0 }, input: "search", id_file: "none" } }), sf.deps);
+  assert.equal(sf.calls.outcomes[0][1].id_file, undefined);
+  assert.equal(sf.calls.outcomes[0][1].class_kept.name, "GiftStageFixBatch");
+  // An undo and a delete page: only {report_refused}, which 261 takes there (shape-free; a failed delete marks nothing).
+  for (const base_page of ["undo", "delete_test_data"]) {
+    const u = srFakes({ request: { ...WRITE_REQ, page: base_page, base_page } });
+    const ru = await handle(srResult({ write: WRITE_OUT, pass: "yes" }), u.deps);
+    assert.equal(ru.status, 400, base_page);
+    assert.deepEqual(u.calls.outcomes, [["run-s", { report_refused: "pass must be true or false." }]], base_page);
+  }
+  // A removal page's refused report: ok false on the run, so 261 needs no remove.
+  const r = srFakes({ request: REMOVE_REQ });
+  await handle(srResult({ checks: undefined, write: { remove: { removed: ["GiftStageFixBatch"], test_count: 3, id_file: "none" } } }), r.deps);
+  assert.deepEqual(r.calls.outcomes, [["run-s", { report_refused: "write.remove.id_file must be deleted or left: this removal page deletes the Id file." }]]);
 });

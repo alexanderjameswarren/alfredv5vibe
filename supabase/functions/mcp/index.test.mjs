@@ -345,6 +345,13 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /with only the Id file left find_kept_class, type_count, delete_id_file, confirm_gone, save_results and no temp_code/);
   assert.match(q.cfg.description, /then delete_id_file \(ids input only: the Id file is a ContentVersion/);
   assert.match(q.cfg.description, /id_file: deleted, left or none/);
+  // s41d: data runs' points, the tests check only where run, and a refused report's outcome.
+  assert.match(q.cfg.description, /id_file none on ids input only when it stopped before upload_ids \(ok true, pass false, no job\), kept with no id_file key: read still_left, not id_file/);
+  assert.match(q.cfg.description, /on a logic run also class_kept and \(ids input\) id_file left, so still_left assumes both are left until the removal page confirms/);
+  assert.match(q.cfg.description, /steps by the logic run's outcome still_left \{class, id_file\}/);
+  assert.match(q.cfg.description, /delete_id_file left out when no Id file is left: its write\.id_file deleted or none, search input, or a removal page deleted it/);
+  assert.match(q.cfg.description, /only when its steps include run_sandbox_tests \(a records_filter correction runs none, reports none, and keeps the tests it has\)/);
+  assert.match(q.cfg.description, /A write report the runner refuses keeps only \{report_refused: why\} as its outcome, and on a logic run/);
   assert.match(q.cfg.description, /write\.remove \{removed: \[names\], test_count, id_file\}/);
   assert.match(q.cfg.description, /a value, file, records or field edit is refused \(changing the fields changes the class: a code correction\)/);
   assert.doesNotMatch(q.cfg.description, /remove_temp_class|class_of|quick_deploy_removal/);

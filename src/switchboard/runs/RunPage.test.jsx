@@ -327,6 +327,45 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-remove-temp-code-file-only:\n${pageText()}`);
   });
+  // s41d (data runs): find_kept_class starts "Confirm …" and names only what is left, on each of the three pages.
+  test.each([
+    ['pretend-remove-temp-code', 'Confirm the class, its test class and the Id file are still in production, at the reviewed commit.'],
+    ['pretend-remove-temp-code-class-only', 'Confirm the class and its test class are still in production, at the reviewed commit.'],
+    ['pretend-remove-temp-code-file-only', 'Confirm the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production.'],
+  ])('s41d: %s\'s find_kept_class', async (name, words) => {
+    await open(name, { desktop: ['running'] });
+    expect(screen.getAllByTestId('run-step')[0]).toHaveTextContent(words);
+    // eslint-disable-next-line no-console
+    console.log(`FIND_KEPT_CLASS ${name}: ${screen.getAllByTestId('run-step')[0].textContent}`);
+  });
+  test('s41d: the removal page with no Id file left has no delete_id_file', async () => {
+    await open('pretend-remove-temp-code-class-only', { desktop: ['running'] });
+    expect(codes()).toEqual(['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'confirm_gone', 'save_results']);
+    expect(document.body.textContent).not.toMatch(/dataop-ids:/);
+  });
+  test('s41d: a removal whose delete_id_file failed reads "finished: PASS, Id file left", with the left-file line', async () => {
+    await settle('pretend-remove-temp-code-id-file-left');
+    expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Remove the temporary code: finished: PASS, Id file left');
+    expect(screen.getByTestId('run-id-file-left')).toHaveTextContent(
+      'the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
+    expect(screen.queryByTestId('run-class-kept')).toBeNull();
+    expect(document.querySelector('[data-action]')).toBeNull();
+    // eslint-disable-next-line no-console
+    console.log(`STATUS LINE pretend-remove-temp-code-id-file-left:\n${screen.getByTestId('run-status').textContent}`);
+  });
+  test('s41d: an ids-input run that stopped before upload_ids: its class kept, no Id file line', async () => {
+    await settle('pretend-logic-stopped-before-upload');
+    expect(screen.getByTestId('run-class-kept')).toHaveTextContent('temporary class GiftStageFixBatch kept: the run stopped at the typed count, after deploy_class;');
+    expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+    expect(screen.queryByTestId('run-outcome-id-file')).toBeNull();
+    // eslint-disable-next-line no-console
+    console.log(`STATUS LINE pretend-logic-stopped-before-upload:\n${screen.getByTestId('run-status').textContent}`);
+  });
+  test('s41d: a logic records_filter correction runs no sandbox tests, and the tests stay in use', async () => {
+    await open('pretend-logic-correction-records-filter', { desktop: ['running'] });
+    expect(codes()).toEqual(['count_filter', 'save_backup', 'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test']);
+    expect(codes()).not.toContain('run_sandbox_tests');
+  });
   test('a removal page naming a sandbox is not drawn', async () => {
     const source = simSource('pretend-remove-temp-code');
     const page = await source.load();
@@ -346,7 +385,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // s38: finished pretend pre-checks, like the keep-test ones.
     'pretend-precheck-delete', 'pretend-precheck-undelete',
     // s40: a finished logic run that kept its class.
-    'pretend-logic-stopped', 'pretend-logic-id-file-left'].includes(n));
+    'pretend-logic-stopped', 'pretend-logic-id-file-left',
+    // s41d: a logic run that stopped before upload_ids, and a removal that left its Id file, both finished.
+    'pretend-logic-stopped-before-upload', 'pretend-remove-temp-code-id-file-left'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
