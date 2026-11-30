@@ -3283,3 +3283,96 @@ Kept as departures: the third step list (no delete_id_file, for a search run), a
 
 **Deployed (s40b):** mcp v241 and switchboard-runner v31, holding db:deploy for the two deploys only. Each answered its own 401.
 
+### 17.18 s41: migration 261, the logic kind's and remove_temp_code's database side (2026-11-29; queued, not applied)
+
+**Drift check.** The seven live bodies' md5s match their migrations:
+
+| Function | md5 | Migration |
+|---|---|---|
+| queue | c81e209e | 260 |
+| correct | 68ae1d04 | 260 |
+| preview | 72ae369f | 260 |
+| record_run_evidence | 5548ba77 | 258 |
+| consume | 6817a1b0 | 259 |
+| retry | 3e73b331 | 259 |
+| record_run_outcome | 5a4197b7 | 259 |
+
+261 is built from those bodies: the build script applies each edit exactly once, or fails.
+
+**What 261 does** (17.16's items):
+- **Table.** switchboard_run_requests' page and base_page checks take remove_temp_code.
+- **Item 1, queue.**
+  - A logic pre-check and data operation are refused for:
+    - a selection other than a filter;
+    - operation.fields that aren't one or more API names, each once;
+    - an update's keys on the operation;
+    - an operation.class that isn't {name, test_class (not the class), files (repo paths, no "..", none absolute), commit, input};
+    - a second count, or input that doesn't follow the count (ids up to 50,000, else search);
+    - a temp_code that isn't whole: reason needed from a request and at most 200 characters, removal_test never the class or its test class;
+    - no predicted;
+    - an undo that isn't backup_only with cannot_undo;
+    - steps other than the agreed ones, in order;
+    - code on the request.
+  - A check page for a logic run is accepted. Its other pages (undo, delete) are refused.
+  - code_review is required on a data operation: the caller's review, reviewed, of class.commit, in the same project.
+  - The data operation keeps it as evidence {check: code_review, org: production, passed_at: now, commit, review_id}. It also needs the pre-check's tests in use, and compares predicted and temp_code with its pre-check.
+  - code_review, predicted and temp_code are refused on any other run. undo_of naming a logic run is refused. remove_class goes on the removal page only.
+- **Item 2, the removal page.**
+  - Its shape is the page's: one production org, no record parts, operation.object_label required.
+  - removal_of names the caller's logic data operation: same project, run tag, target org, simulation and pretend.
+  - Its object and class (less input) and its removal test must be that run's.
+  - What is left comes from that run's outcome, less what earlier removal pages' outcomes removed:
+    - the class, when the outcome has class_kept or the setting keeps the class (delete_after false);
+    - the Id file, when the outcome's id_file is "left".
+  - The steps must be the list for that: whole, class only, or file only (no temp_code).
+  - It is refused:
+    - with no recorded outcome;
+    - when nothing is left;
+    - while another removal page for that run is running.
+- **Item 3.** No undo page for a logic run.
+- **Item 4, evidence.**
+  - tests is {check: tests, org: sandbox, count 1 to 999,999,999, commit?}. It comes from a logic run only, and its count is kept.
+  - Every check on a logic run is at the class's commit.
+  - A logic data operation's correction returns once tests and code_review are in use too.
+- **Item 5, consume.**
+  - A logic write needs tests and code_review in use, every commit-bearing check at class.commit, and its review still reviewed.
+  - A removal page re-checks what is left, and that no other removal page for that run is running. **Retry** re-checks what is left too.
+- **Item 6, correct.**
+  - A logic run refuses value, file, records and field edits.
+  - Its code edit:
+    - reruns rehearsal, code_review and tests;
+    - takes the class's commit and files, code_review and predicted out of the comparison;
+    - needs a reviewed code_review of the new commit, in the same project;
+    - brings that review in as evidence on a data operation;
+    - supersedes the request's reviews of other commits, and its old named review.
+  - A removal page takes wording and allows only, and is refused once its write ran.
+- **Item 7, outcome.**
+  - A logic data operation's outcome is checked: job {batches_done ≤ batches, errors}, input (the class's), id_file (deleted or left on ids, none on search) and class_kept {name: the class's, why ≤ 200}.
+  - job, class_kept and id_file are refused on any other write.
+  - A removal page's outcome needs remove {removed (≤ 50 names), test_count, id_file}, its id_file following its steps; a file-only page removes only dataop-ids:… names.
+  - Both outcomes get still_left {class, id_file}.
+- **Item 8, preview:** unchanged.
+- **Item 9, reader:** no new column.
+
+**Built-in smoke check (section 8):** about 50 calls past every changed line, undone by a sentinel. **Test 12:** about 125 checks over items 0 to 10, queued only after 261 is applied.
+
+**Decisions.**
+- **The code_review evidence's passed_at is the queue's now()**, the moment the database checked the review. The review's own time would start the 24 hours early, often already expired.
+- **A code correction needs its new review already reviewed.** Nothing else can bring code_review evidence back into use: the review page's function isn't 261's.
+
+**s41b (2026-11-29):**
+- 261_logic_runs.sql and test 12 were written from s41's reviewed build, byte for byte (cmp), with no change beyond the build. The pending file is deleted.
+- The checks were rerun on both files:
+  - the runner's splitter: 25 statements and 2, with no reasons;
+  - RAISE: 282 and 1, none mismatched;
+  - IF: 364 and 14, none cut short;
+  - the arrow check finds only the two `->'…' ? 'request_id'` lines from the live bodies, which are fine because `->` and `?` share a precedence and group left.
+- 261 is queued for its dry run as action e6714f56-b004-4824-a54b-691db286f4f1. Queued, not applied.
+- Test 12 is queued with --test only once 261 is applied and Alex asks for it.
+
+**s41c (2026-11-30):**
+- 261 is applied as run 50f1ad4c-69d5-490a-9d42-8218c935f670: 25 statements, CONFORMANT.
+- The seven live functions' md5s equal 261's bodies; preview is unchanged at 72ae369f….
+- Test 12 is queued with --test as action e26d7567-82e8-4196-8a76-49cace7dbc72. Its result is not in yet.
+
+

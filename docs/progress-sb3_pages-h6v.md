@@ -80,17 +80,49 @@ s40 (spec 17.16): data runs' slice 4, the logic kind (O31 to O40) and the remove
 
 s40b (spec 17.17): the removal page to data runs' shape (remove_temp_code, operation remove_class, removal_of, temp_code {removal_test}, seven steps or the Id file's five), delete_id_file and id_file, the prediction beside its step, the field edit refused. Full app 4086 (7 skipped), runner 198, mcp, tables and queue tool 78, scripts 77. One cold review, six fixes in. mcp v241 and switchboard-runner v31 deployed, both answering their own 401. 261's items updated in 17.16.
 
-Next: Alex runs gitpush Checkpoint of s40b. Then s41, migration 261 (spec 17.16, as updated at s40b), numbered first. Later C2 (s24), once its gates are met (spec 14.2).
+Next: Alex runs gitpush Checkpoint of s40b. Then s41, migration 261 (spec 17.16, as updated at s40b), numbered first.
 
-s41, migration 261 (the logic kind's and remove_temp_code's database side, spec 17.16 as updated at s40b):
+s41 (spec 17.18): no drift (seven live md5s match); numbered 261 (db:migration:261 held); 261 and test 12 built in the scratchpad from the live bodies (25 and 2 statements, splitter, RAISE, IF and arrow checks clean), one cold review with its nine fixes in. Stopped at the plan guard: the scope's create line names only the pending file, so supabase/migrations/261_logic_runs.sql can't be written. db:table and db:fn claims released; the pending file holds one comment line.
+
+Next: s41b writes 261_logic_runs.sql and 12_logic_runs_test.sql from the scratchpad build, deletes the pending file, queues 261 for its dry run. Later C2 (s24), once its gates are met (spec 14.2).
+
+s41b, write 261 and test 12 from s41's build, and queue 261 (spec 17.18):
 
 Scope of this step:
-- create: supabase/migrations/_pending_sb3_pages-h6v_logic_runs.sql (numbered first with claims.cmd number-migration, so it becomes supabase/migrations/261_logic_runs.sql or the number it prints), supabase/tests/sb3_pages-h6v/12_logic_runs_test.sql
+- create: supabase/migrations/261_logic_runs.sql, supabase/tests/sb3_pages-h6v/12_logic_runs_test.sql
 - update: docs/technical-spec-sb3_pages-h6v.md
-- delete: supabase/migrations/_pending_sb3_pages-h6v_logic_runs.sql (once numbered)
-- deploy: nothing
-- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews; db:migration:<the number printed>, db:table:switchboard_run_requests, db:table:switchboard_run_links, db:table:switchboard_runs, db:table:switchboard_actions, db:table:switchboard_code_reviews, db:fn:switchboard_queue_run_request, db:fn:switchboard_correct_run_request, db:fn:switchboard_record_run_evidence, db:fn:switchboard_consume_run_link, db:fn:switchboard_record_run_outcome, db:fn:switchboard_run_preview
-Estimated run: 60m
+- delete: supabase/migrations/_pending_sb3_pages-h6v_logic_runs.sql
+- deploy: none
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples, db:table:switchboard_run_requests, db:fn:switchboard_queue_run_request, db:fn:switchboard_correct_run_request, db:fn:switchboard_record_run_evidence, db:fn:switchboard_consume_run_link, db:fn:switchboard_retry_run, db:fn:switchboard_record_run_outcome, db:fn:switchboard_run_preview, db:migration:261
+Estimated run: 25m
+
+s41b (spec 17.18): 261_logic_runs.sql and 12_logic_runs_test.sql written from s41's build, byte for byte; pending file deleted; splitter (25 and 2 statements), RAISE, IF and arrow checks clean; 261 queued for its dry run, action e6714f56-b004-4824-a54b-691db286f4f1. db: claims held until the Checkpoint.
+
+Next: Alex approves 261, then runs gitpush Checkpoint of s41b (261_logic_runs.sql, 12_logic_runs_test.sql, the spec, this file). Then test 12's step, then the next page step (find_kept_class wording, the runner's tests-check gap). Later C2 (s24), once its gates are met (spec 14.2).
+
+s41c (spec 17.18): 261 applied (run 50f1ad4c-69d5-490a-9d42-8218c935f670, 25 statements, CONFORMANT); seven live md5s equal 261's bodies; test 12 queued with --test, action e26d7567-82e8-4196-8a76-49cace7dbc72.
+
+Next: test 12's result; Alex runs gitpush Checkpoint (261, test 12, spec, progress), which releases the db: claims; then the next page step below.
+
+Test 12's step (done at s41c), after 261 is applied:
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: none
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples (test 12 with --test, undone; no db: items)
+Estimated run: 10m
+
+The next page step: find_kept_class names only what is left, in data runs' words ("Confirm the class, its test class and the Id file are still in production, at the reviewed commit."; "Confirm the Id file dataop-ids:<Class>:<run key> is still in production." when only the file is left; no Id file on a search-input run); and the runner's tests-check gap (a logic records_filter correction reruns no run_sandbox_tests, so a passing rerun must not need a tests check):
+
+Scope of this step:
+- create: nothing
+- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner
+- SQL: none
+Estimated run: 30m
 
 C2 (s24), once its gates are met (spec 14.2):
 
@@ -257,3 +289,6 @@ Estimated run: 20m
 | s39b | Two fixtures, queue tool and full suites, deploy both, startup, spec, progress, report | 10:04:55 | 10:07:30 | 2m35s |
 | s40 | Read, build contract, page, scenarios, runner, mcp, tests; cold review and fixes; full suites; deploy both (the session paused overnight before the claim); spec, progress, report | 11:20:13 (28 Nov) | 06:01:30 (29 Nov) | 19m active, 18h40m on the clock |
 | s40b | Removal page to data runs' shape, delete_id_file and id_file, prediction on its step, field edit; tests; cold review and fixes; full suites; deploy both; spec, progress, report | 06:26:52 | 06:44:00 | 17m08s |
+| s41 | Drift check, number 261, claims, build 261 and test 12, checks, cold review and fixes; stopped at the plan guard; spec, progress, report | 06:46:37 | 07:20:30 | 33m53s |
+| s41b | md5s, claims, write 261 and test 12 in parts, cmp, checks, delete pending, queue 261, spec, progress, report | 07:41:28 | 07:59:30 | 18m02s |
+| s41c | md5s against 261, queue test 12, spec, progress, report | 06:47:28 | 06:48:30 | 1m02s |
