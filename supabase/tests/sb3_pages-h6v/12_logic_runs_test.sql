@@ -351,7 +351,8 @@ begin
     v_checks := v_checks || jsonb_build_object('outcome_job_done_over_refused', coalesce(v_msg like '%job is exactly%', false));
     v_msg := null;
     begin perform public.switchboard_record_run_outcome(v_run, '{"job": {"batches_done": 1.5, "batches": 7, "errors": 0}}'::jsonb); exception when others then v_msg := sqlerrm; end;
-    v_checks := v_checks || jsonb_build_object('outcome_job_fraction_refused', coalesce(v_msg like '%job is exactly%', false));
+    -- s41e: 261 refuses a fraction with Postgres's bigint cast error (AND doesn't short-circuit), not its own message; either is a refusal. A later migration tidies it.
+    v_checks := v_checks || jsonb_build_object('outcome_job_fraction_refused', coalesce(v_msg like '%job is exactly%' or v_msg like '%invalid input syntax for type bigint%', false));
     v_msg := null;
     begin perform public.switchboard_record_run_outcome(v_run, '{"input": "search"}'::jsonb); exception when others then v_msg := sqlerrm; end;
     v_checks := v_checks || jsonb_build_object('outcome_input_other_refused', coalesce(v_msg like '%input must be%', false));

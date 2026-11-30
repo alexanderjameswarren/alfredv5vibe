@@ -3375,4 +3375,17 @@ Kept as departures: the third step list (no delete_id_file, for a search run), a
 - The seven live functions' md5s equal 261's bodies; preview is unchanged at 72ae369f….
 - Test 12 is queued with --test as action e26d7567-82e8-4196-8a76-49cace7dbc72. Its result is not in yet.
 
+**s41e (2026-11-30):**
+- Test 12's run 16ba52b7-62a1-444e-9887-c5ca421e0d2f failed one check of 160: outcome_job_fraction_refused.
+- **The outcome function's message for a fractional job is Postgres's**, not 261's own.
+  - switchboard_record_run_outcome refuses job {batches_done: 1.5} with `invalid input syntax for type bigint: "1.5"` (22P02), not "job is exactly …" (22023).
+  - The cause: AND doesn't short-circuit, so the `::bigint` comparison is cast beside the whole-number regex.
+  - Nothing is recorded: the shape check comes before any write in the function. The live function is unchanged (md5 66bb54fc…).
+  - **For a later migration to tidy:** guard the cast with a CASE, so 261's own message and 22023 come back.
+- **The runner (v31) does not stop a fractional write.job before the outcome function.**
+  - logicWriteProblem refuses the report and fails the run.
+  - But `final()` still sends body.write to switchboard_record_run_outcome, because the write may have run. 22P02 isn't among OUTCOME_FINAL_SQLSTATES, so the call is noted as "outcome not recorded (22P02)" and not retried.
+  - Safe, but untidy: named for s41d.
+- **The test change:** test 12's check now accepts either message, with a comment saying why. Requeued with --test as action e434abfa-ceb2-4d04-8b4b-288db4709370.
+
 
