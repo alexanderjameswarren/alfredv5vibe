@@ -329,6 +329,71 @@ const PAGE_STEPS = {
 /** A step code's definition on a page: the page's own where it has one, else the shared one. */
 export const stepDef = (code, page) => PAGE_STEPS[page]?.[code] ?? STEPS[code];
 
+/**
+ * s45 (data runs, approved by the hub): a step's words for one kind on one page, where the shared words are an
+ * update's and misstate the run. Keyed kind -> page -> code; "precheck" also covers a correction page (its steps are
+ * the pre-check's reruns), and the rerun of expired checks (rerunRequest's page is precheck). Every other kind, page and code keeps its shared words; the group and org never change.
+ */
+const KIND_STEP_TEXTS = {
+  multi: {
+    precheck: {
+      count_listed: () => "Read each step's file of rows: well formed, no byte order mark, every reference to an earlier step's row; and count how many rows already exist.",
+      login_can_change: () => 'Check that the login may create the records of every step.',
+      list_automation: () => "List the triggers and flows that fire on save, for every step's object.",
+      save_backup: () => "Copy each step's file into the run folder on your PC, and send one sample to Alfred covering the whole chain.",
+      create_test: () => 'Make TEST rows from the first rows of every step, their references kept.',
+      rehearse_operation: () => 'Create them in the sandbox, step by step through the Id map, and confirm each one.',
+      rehearse_undo: () => 'Delete them, last step first, and confirm each one is gone.',
+      delete_test: () => 'Confirm no TEST record is left.',
+    },
+    dataop: {
+      automation_unchanged: () => "Confirm the triggers and flows of every step's object are unchanged.",
+    },
+  },
+  delete: {
+    precheck: {
+      save_backup: () => 'Save a full copy of every record and its children to your PC, read how long the recycle bin keeps them, and send one sample record to Alfred.',
+    },
+    undo: {
+      skip_edited: () => 'Skip any record no longer in the recycle bin, or whose parent is gone, and list it.',
+    },
+  },
+  insert: {
+    precheck: {
+      count_listed: () => 'Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.',
+      login_can_change: (s, r) => `Check the login doing the insert may create ${objectName(r.operation)} records.`,
+      save_backup: () => 'Copy the file into the run folder on your PC, and send one sample row to Alfred.',
+      create_test: () => "Make 3 TEST rows from the file's first rows.",
+      rehearse_operation: () => "Create them in the sandbox and confirm each one holds the file's values.",
+      rehearse_undo: () => 'Delete them by the Ids the rehearsal saved, and confirm each one is gone.',
+      delete_test: () => 'Confirm no TEST record is left.',
+    },
+  },
+  undelete: {
+    precheck: {
+      save_backup: () => 'Save a copy of each record as the recycle bin holds it, with who deleted it and when, and send one sample record to Alfred.',
+      delete_test: () => "Confirm the TEST records are in the recycle bin, and delete any that aren't.",
+    },
+  },
+  upsert: {
+    precheck: {
+      count_listed: () => 'Read the file of rows: well formed, with no byte order mark; confirm the external Id is unique in the file and in the org; and count how many rows update and how many create.',
+      login_can_change: (s, r) => `Check the login doing the upsert may create and update ${objectName(r.operation)} records.`,
+      save_backup: () => 'Copy the file into the run folder, back up the records it updates, and send one update and one create to Alfred.',
+      create_test: () => "Create 3 TEST records like the sample's update.",
+      rehearse_operation: () => 'Upsert 4 TEST rows, 3 that update those and 1 that creates, and confirm each one.',
+      rehearse_undo: () => 'Put the 3 back and delete the 1 created, and confirm each one.',
+    },
+  },
+};
+/** s45: a step's words on this request: its kind's own for this page when it has them, else the shared ones. */
+export function stepText(s, r) {
+  const page = r?.page === 'correction' ? 'precheck' : r?.page;
+  const own = KIND_STEP_TEXTS[r?.operation?.kind]?.[page]?.[s?.code];
+  if (own) return own(s, r);
+  return stepDef(s?.code, r?.page)?.text(s, r);
+}
+
 const isFilter = (r) => r?.selected_by?.kind === 'filter';
 
 /** The Write group's statement for the operation. */
@@ -1033,7 +1098,8 @@ export function groupedSteps(r) {
   const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => {
     const def = stepDef(s?.code, r.page);
     // The org comes from the step code alone, so a rehearsal step can never show a Production pill.
-    return def ? { code: s.code, group: def.group, org: def.org, text: def.text(s, r) } : null;
+    // s45: the kind's own words where it has them (stepText), the group and org always the code's.
+    return def ? { code: s.code, group: def.group, org: def.org, text: stepText(s, r) } : null;
   }).filter(Boolean);
   return groups.map((group) => ({ group, steps: steps.filter((s) => s.group === group) })).filter((g) => g.steps.length);
 }

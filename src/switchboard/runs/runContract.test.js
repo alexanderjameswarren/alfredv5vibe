@@ -7,7 +7,7 @@ import {
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, undoClosedReason, undoLine, validUntil, whatChanges,
   WRITE_CHECKS, outcomeView, filterQueryProblem, CHECK_JOBS, checkOutcomeView, checkResultProblem,
   DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
-  DELETE_PRECHECK_STEPS, UNDELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
+  DELETE_PRECHECK_STEPS, UNDELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest, stepText,
 } from './runContract';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
 import {
@@ -268,6 +268,52 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
     expect(runLine(ID)).toBe(`run ${ID}`);
     expect(runLine(ID, false)).toBe(`run ${ID}`);
     expect(runLine('sim-x')).toBe('SIMULATION run sim-x');
+  });
+});
+
+describe('s45: data runs\' step texts by kind', () => {
+  const R = (kind, page, extra = {}) => ({ page, operation: { kind, object: 'Gift__c', object_label: 'Gift', ...extra }, counts: { expected: 12 } });
+  const T = (code, r) => stepText({ code }, r);
+  test.each([
+    ['multi', 'precheck', 'count_listed', "Read each step's file of rows: well formed, no byte order mark, every reference to an earlier step's row; and count how many rows already exist."],
+    ['multi', 'precheck', 'login_can_change', 'Check that the login may create the records of every step.'],
+    ['multi', 'precheck', 'list_automation', "List the triggers and flows that fire on save, for every step's object."],
+    ['multi', 'precheck', 'save_backup', "Copy each step's file into the run folder on your PC, and send one sample to Alfred covering the whole chain."],
+    ['multi', 'precheck', 'create_test', 'Make TEST rows from the first rows of every step, their references kept.'],
+    ['multi', 'precheck', 'rehearse_operation', 'Create them in the sandbox, step by step through the Id map, and confirm each one.'],
+    ['multi', 'precheck', 'rehearse_undo', 'Delete them, last step first, and confirm each one is gone.'],
+    ['multi', 'precheck', 'delete_test', 'Confirm no TEST record is left.'],
+    ['multi', 'dataop', 'automation_unchanged', "Confirm the triggers and flows of every step's object are unchanged."],
+    ['delete', 'precheck', 'save_backup', 'Save a full copy of every record and its children to your PC, read how long the recycle bin keeps them, and send one sample record to Alfred.'],
+    ['delete', 'undo', 'skip_edited', 'Skip any record no longer in the recycle bin, or whose parent is gone, and list it.'],
+    ['insert', 'precheck', 'count_listed', 'Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.'],
+    ['insert', 'precheck', 'login_can_change', 'Check the login doing the insert may create Gift (Gift__c) records.'],
+    ['insert', 'precheck', 'save_backup', 'Copy the file into the run folder on your PC, and send one sample row to Alfred.'],
+    ['insert', 'precheck', 'create_test', "Make 3 TEST rows from the file's first rows."],
+    ['insert', 'precheck', 'rehearse_operation', "Create them in the sandbox and confirm each one holds the file's values."],
+    ['insert', 'precheck', 'rehearse_undo', 'Delete them by the Ids the rehearsal saved, and confirm each one is gone.'],
+    ['insert', 'precheck', 'delete_test', 'Confirm no TEST record is left.'],
+    ['undelete', 'precheck', 'save_backup', 'Save a copy of each record as the recycle bin holds it, with who deleted it and when, and send one sample record to Alfred.'],
+    ['undelete', 'precheck', 'delete_test', "Confirm the TEST records are in the recycle bin, and delete any that aren't."],
+    ['upsert', 'precheck', 'count_listed', 'Read the file of rows: well formed, with no byte order mark; confirm the external Id is unique in the file and in the org; and count how many rows update and how many create.'],
+    ['upsert', 'precheck', 'login_can_change', 'Check the login doing the upsert may create and update Gift (Gift__c) records.'],
+    ['upsert', 'precheck', 'save_backup', 'Copy the file into the run folder, back up the records it updates, and send one update and one create to Alfred.'],
+    ['upsert', 'precheck', 'create_test', "Create 3 TEST records like the sample's update."],
+    ['upsert', 'precheck', 'rehearse_operation', 'Upsert 4 TEST rows, 3 that update those and 1 that creates, and confirm each one.'],
+    ['upsert', 'precheck', 'rehearse_undo', 'Put the 3 back and delete the 1 created, and confirm each one.'],
+  ])('%s %s %s', (kind, page, code, words) => {
+    expect(T(code, R(kind, page))).toBe(words);
+  });
+  test('a correction page takes the pre-check\'s words; other kinds, pages and codes keep the shared words', () => {
+    expect(T('save_backup', R('insert', 'correction'))).toBe('Copy the file into the run folder on your PC, and send one sample row to Alfred.');
+    expect(T('save_backup', R('update', 'precheck'))).toBe(STEPS.save_backup.text({}, R('update', 'precheck')));
+    expect(T('automation_unchanged', R('insert', 'dataop'))).toBe(STEPS.automation_unchanged.text({}, R('insert', 'dataop')));
+    expect(T('skip_edited', R('update', 'undo'))).toBe('Skip any record edited since the run, and list who changed it and when.');
+    // Without a label, the API name alone.
+    expect(T('login_can_change', { page: 'precheck', operation: { kind: 'insert', object: 'Gift__c' } })).toBe('Check the login doing the insert may create Gift__c records.');
+    // groupedSteps uses them, the group and org unchanged.
+    const g = groupedSteps({ ...R('upsert', 'precheck'), steps: [{ code: 'create_test' }] });
+    expect(g[0].steps[0]).toEqual({ code: 'create_test', group: 'Sandbox rehearsal', org: 'sandbox', text: "Create 3 TEST records like the sample's update." });
   });
 });
 
@@ -972,6 +1018,8 @@ describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of
     const need = "Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes.";
     expect(requestProblems(undo(op, { expected: 45, undo_up_to: 45, update: 30 }))).toEqual([need]);
     expect(requestProblems(undo(op, { expected: 45, undo_up_to: 45, create: 15 }))).toEqual([need]);
+    // s45 (data runs' w27 shape): only counts.expected and undo_up_to is refused too.
+    expect(requestProblems(undo(op, { expected: 5, undo_up_to: 5 }))).toEqual([need]);
     // After a stopped run each is still an upper bound, so they may add up to more than undo_up_to (cold review).
     expect(requestProblems(undo(op, { expected: 45, undo_up_to: 20, update: 30, create: 15 }))).toEqual([]);
   });

@@ -696,6 +696,64 @@ describe('the desktop states', () => {
 
 const stepText = (code) => screen.getAllByTestId('run-step').filter((s) => s.dataset.code === code).map((s) => s.textContent.trim());
 
+describe('s45: each kind\'s pre-check steps in its own words', () => {
+  // eslint-disable-next-line testing-library/no-node-access
+  const steps = () => screen.getAllByTestId('run-step').map((s) => s.textContent.trim());
+  test('an insert\'s pre-check', async () => {
+    await open('pretend-precheck-insert', { desktop: ['running'] });
+    // eslint-disable-next-line no-console
+    console.log(`STEPS pretend-precheck-insert:\n${steps().join('\n')}`);
+    expect(stepText('count_listed')[0]).toContain('Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.');
+    expect(stepText('login_can_change')[0]).toContain('Check the login doing the insert may create Gift (Gift__c) records.');
+    expect(stepText('save_backup')[0]).toContain('Copy the file into the run folder on your PC, and send one sample row to Alfred.');
+    expect(stepText('create_test')[0]).toContain("Make 3 TEST rows from the file's first rows.");
+    expect(stepText('rehearse_undo')[0]).toContain('Delete them by the Ids the rehearsal saved, and confirm each one is gone.');
+    expect(stepText('delete_test')[0]).toContain('Confirm no TEST record is left.');
+  });
+  test('an upsert\'s pre-check', async () => {
+    await open('pretend-precheck-upsert', { desktop: ['running'] });
+    // eslint-disable-next-line no-console
+    console.log(`STEPS pretend-precheck-upsert:\n${steps().join('\n')}`);
+    expect(stepText('count_listed')[0]).toContain('confirm the external Id is unique in the file and in the org');
+    expect(stepText('login_can_change')[0]).toContain('Check the login doing the upsert may create and update Gift (Gift__c) records.');
+    expect(stepText('rehearse_operation')[0]).toContain('Upsert 4 TEST rows, 3 that update those and 1 that creates, and confirm each one.');
+    expect(stepText('rehearse_undo')[0]).toContain('Put the 3 back and delete the 1 created, and confirm each one.');
+  });
+  test('a multi\'s pre-check and data operation', async () => {
+    await open('pretend-precheck-multi', { desktop: ['running'] });
+    expect(stepText('count_listed')[0]).toContain("every reference to an earlier step's row");
+    expect(stepText('rehearse_operation')[0]).toContain('step by step through the Id map');
+    expect(stepText('rehearse_undo')[0]).toContain('Delete them, last step first, and confirm each one is gone.');
+    cleanup();
+    await open('dataop-multi', { desktop: ['running'] });
+    expect(stepText('automation_unchanged')[0]).toContain("Confirm the triggers and flows of every step's object are unchanged.");
+  });
+  test('a delete\'s and an undelete\'s pre-check, and a delete\'s undo', async () => {
+    await open('precheck-delete', { desktop: ['running'] });
+    expect(stepText('save_backup')[0]).toContain('read how long the recycle bin keeps them');
+    cleanup();
+    await open('precheck-undelete', { desktop: ['running'] });
+    expect(stepText('save_backup')[0]).toContain('with who deleted it and when');
+    expect(stepText('delete_test')[0]).toContain("Confirm the TEST records are in the recycle bin, and delete any that aren't.");
+    cleanup();
+    await open('undo-delete', { desktop: ['running'] });
+    expect(stepText('skip_edited')[0]).toContain('Skip any record no longer in the recycle bin, or whose parent is gone, and list it.');
+  });
+  test('cold review: the rerun of an insert\'s expired checks lists the insert\'s own words', async () => {
+    const source = simSource('dataop-insert', { desktop: ['running'] });
+    const page = await source.load();
+    const old = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+    render(<RunPage source={{ ...source, load: async () => ({ ...page, request: { ...page.request, evidence: page.request.evidence.map((e) => ({ ...e, passed_at: old })) } }) }} />);
+    const will = await screen.findByTestId('run-rerun-will');
+    expect(will).toHaveTextContent('Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.');
+    expect(will).toHaveTextContent('Check the login doing the insert may create Gift (Gift__c) records.');
+  });
+  test('an update keeps the shared words', async () => {
+    await open('precheck-ids', { desktop: ['running'] });
+    expect(stepText('save_backup')[0]).toContain("Save the records' current values to your PC as the backup");
+  });
+});
+
 describe('screen b: the other operations', () => {
   test('insert: its file of rows and one sample row to be created', async () => {
     await open('dataop-insert');

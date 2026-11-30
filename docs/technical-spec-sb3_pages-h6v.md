@@ -3681,4 +3681,32 @@ What the new run left itself counts as before, so a resend may record that it le
 - "CLAUDE THREAD" is used for other actions in a thread.
 - The old phrase remains only inside the version line that names the change.
 
+### 17.25 s45: data runs' step texts by kind (2026-11-30)
+
+The texts are approved by the hub and taken as written. They live in runContract's KIND_STEP_TEXTS, keyed kind, then page, then step code, and are read by stepText(s, r). groupedSteps uses stepText; the group and org stay the code's.
+- **Pages:** "precheck" covers the pre-check page and a correction page, whose steps are the pre-check's reruns. A rerun request is a pre-check page. "dataop" is the data operation; "undo" is the undo page.
+- **Kinds:**
+  - multi: eight pre-check steps, and automation_unchanged on the data operation;
+  - delete: save_backup, and skip_edited on the undo;
+  - insert: seven pre-check steps;
+  - undelete: save_backup and delete_test;
+  - upsert: six pre-check steps.
+- The insert and upsert login steps name the object "Label (API)".
+- Every other kind, page and code keeps the shared words. For example, an upsert's delete_test still reads "Delete the TEST records.", since no upsert text was given for it.
+- **No clash with a contract rule:** the contract lists no steps per kind apart from the logic, delete and undelete codes, so every text applies wherever its kind lists the step.
+- **Only the run page shows these words** (groupedSteps). The queue tool, the runner and the mcp description quote none of them, so the mcp description is unchanged.
+- **Pretend scenarios** (new): pretend-precheck-insert, pretend-precheck-upsert and pretend-precheck-multi, each made from its data operation scenario. The existing delete and undelete pre-checks, the multi data operation and the delete undo show their new words.
+
+**Item 2, the upsert undo (data runs' w27).**
+- requestProblems has refused an upsert undo without counts.update and counts.create since s39 (commit 7ad90a9, 2026-11-28 10:07 PST, deployed as mcp v239). Both the queue tool and the correct tool run it first. Test: only counts.expected and undo_up_to is refused.
+- **Read only:** project sb3_walk-m2p has two w27 undos, uh27 (18:11 UTC) and uh27s (18:34 UTC). Both were queued after that deploy, and both are stored with update 3 and create 2.
+- So nothing stored was accepted without the two counts; any earlier w27 attempt was refused and left no row.
+- **The one gap:** the database's queue function doesn't check the two counts itself. Only the contract does, before every queue through the tools. Closing it needs SQL, which this step's scope doesn't have.
+
+**Tests:** runner 203, mcp 55, scripts 77, full app 4174 passed (7 skipped). All 26 texts are tested by kind and page, and the page tests render each kind.
+
+**Cold review:** one round, by a separate agent. No bug; all 26 texts match character for character. Its fixes are in: a rendered test of an insert's expired-checks rerun listing the insert's words, and the comment naming the rerun request.
+
+**Deployed (s45):** mcp v245 and switchboard-runner v35, from a worktree level with main, holding db:deploy for the two deploys only. Each answered its own 401.
+
 
