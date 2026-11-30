@@ -202,6 +202,24 @@ s43b (spec 17.23): 263 applied (run 7b4f385e, CONFORMANT); four live md5s equal 
 
 Next: test 14's result; Alex runs gitpush Checkpoint (263, test 14, s43b's files, spec, progress), which releases the db: claims. Then C2 (s24), once its gates are met (spec 14.2).
 
+s44 (spec 17.24): migration 264 (switchboard_record_run_outcome only: a resend's outcome keeps what an earlier run left, as class_kept, id_file left with id_file_reported, and left_kept_from_run, until a removal page confirms it gone) and test 15; 6 and 2 statements, checks clean; one cold review, its fixes in; pending file deleted; 264 queued for its dry run, action a0c5da5a-1e94-44aa-89cd-b81f88db779e. cli-workflow 2026-11-30d copied into the repo. db:fn:switchboard_record_run_outcome and db:migration:264 held until the Checkpoint.
+
+Next: Alex approves 264, then asks for test 15; Checkpoint (264, test 15, the skill, spec, progress) releases the db: claims. Then C2 (s24), once its gates are met (spec 14.2).
+
+s44b (spec 17.24): 264 applied (run a90c8ae5, CONFORMANT); live md5 equals 264's body; test 15 queued with --test, action 3b213bc2-c2bd-43af-9cff-c2dcd6b4a465; the skill's "A paste" lower-cased.
+
+Next: test 15's result; Alex runs gitpush Checkpoint (264, test 15, the skill, spec, progress), which releases the db: claims. Then C2 (s24), once its gates are met (spec 14.2).
+
+Test 15's step (done at s44b), after 264 is applied:
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: none
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_runs, switchboard_actions, switchboard_code_reviews, switchboard_run_samples (test 15 with --test, undone; no db: items)
+Estimated run: 10m
+
 C2 (s24), once its gates are met (spec 14.2):
 
 Scope of this step:
@@ -377,3 +395,5 @@ Estimated run: 20m
 | s42b | md5, queue test 13, object wording, runner none, already-gone removal, scenarios, mcp, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 07:52:06 | 08:03:30 | 11m24s |
 | s43 | Level and md5 checks, claims, number 263, build 263 (four bodies) and smoke, test 14, checks, skill, spec, cold review and fix, write 263 in five parts, cmp, delete pending, queue, progress, report | 08:17:51 | 08:36:30 | 18m39s |
 | s43b | md5s, queue test 14, runner already_gone and rehearsal/tests commit, page, Label (API), skill, scenarios, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 08:46:13 | 09:03:30 | 17m17s |
+| s44 | Level and md5, claims, number 264, skill, build 264 and smoke, test 15, checks, spec, cold review and fixes, write 264 in two parts, cmp, delete pending, queue, progress, report | 10:16:55 | 10:27:00 | 10m05s |
+| s44b | md5, queue test 15, skill fix, spec, progress, report | 10:29:07 | 10:29:45 | 0m38s |
