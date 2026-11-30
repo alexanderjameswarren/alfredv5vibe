@@ -172,6 +172,18 @@ const DELETE_PRECHECK = ['count_listed', 'count_children', 'check_blanked_links'
 // s39 (O25 as closed at data runs' s13b): check_in_bin is an undelete's count, so no count_listed.
 const UNDELETE_PRECHECK = ['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change',
   'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
+/** s45: the pre-check of a data operation scenario (insert, upsert, multi): its request on the pre-check page, pretend. */
+function filePrecheck(now, name, scenario, headline) {
+  const { evidence: _e, sample: _s, ...r } = SCENARIOS[name].build(now).request;
+  return {
+    request: {
+      ...r, page: 'precheck', version: 1, orgs: [PROD, SANDBOX], headline,
+      steps: codes(PRECHECK_STEPS), evidence: [],
+      phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
+      pretend: { scenario },
+    },
+  };
+}
 /** A delete's or an undelete's pre-check, waiting, or (`reads`) finished with a PASS and what it read. */
 function kindPrecheck(now, kind, reads) {
   const del = kind === 'delete';
@@ -855,6 +867,23 @@ export const SCENARIOS = {
   'precheck-undelete': {
     title: 'Pre-check and rehearsal before an undelete: the recycle bin, parents and unique values',
     build: (now) => kindPrecheck(now, 'undelete', null),
+  },
+  // s45 (data runs' step texts): an insert's, an upsert's and a multi's pre-check, each made from its data operation,
+  // pretend, waiting; their steps read in their own kind's words.
+  'pretend-precheck-insert': {
+    title: "Pretend pre-check before an insert from a file of rows: the file, the login to create, the rehearsal's TEST rows",
+    kind: 'pretend',
+    build: (now) => filePrecheck(now, 'dataop-insert', 'insert_precheck_ok', `PRE-CHECK AND REHEARSAL ${CODE}: READS gifts-to-create.csv, REHEARSES THE INSERT ON example-dev1`),
+  },
+  'pretend-precheck-upsert': {
+    title: 'Pretend pre-check before an upsert: the file, the external Id, 4 TEST rows rehearsed',
+    kind: 'pretend',
+    build: (now) => filePrecheck(now, 'dataop-upsert', 'upsert_precheck_ok', `PRE-CHECK AND REHEARSAL ${CODE}: READS gifts-upsert.csv, REHEARSES THE UPSERT ON example-dev1`),
+  },
+  'pretend-precheck-multi': {
+    title: "Pretend pre-check before a run across several objects: each step's file, the chain rehearsed step by step",
+    kind: 'pretend',
+    build: (now) => filePrecheck(now, 'dataop-multi', 'multi_precheck_ok', `PRE-CHECK AND REHEARSAL ${CODE}: READS 3 FILES, REHEARSES THE CHAIN ON example-dev1`),
   },
   'pretend-precheck-delete': {
     title: 'Pretend pre-check before a delete, finished: PASS, with the knock-on counts and the recycle bin date it read',

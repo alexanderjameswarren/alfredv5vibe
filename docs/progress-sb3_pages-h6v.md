@@ -210,6 +210,10 @@ s44b (spec 17.24): 264 applied (run a90c8ae5, CONFORMANT); live md5 equals 264's
 
 Next: test 15's result; Alex runs gitpush Checkpoint (264, test 15, the skill, spec, progress), which releases the db: claims. Then C2 (s24), once its gates are met (spec 14.2).
 
+s45 (spec 17.25): data runs' step texts for multi, delete, insert, undelete and upsert (stepText over KIND_STEP_TEXTS; a correction page and a rerun take the pre-check's words); pretend insert, upsert and multi pre-checks; the upsert undo's two counts refused since s39, the w27 rows stored with both (the database's own queue doesn't check them: a later SQL step). App 4174, runner 203, mcp 55, scripts 77. One cold review, its fixes in. mcp v245 and switchboard-runner v35 deployed, each answering its own 401.
+
+Next: Alex runs gitpush Checkpoint of s45. Then C2 (s24), once its gates are met (spec 14.2).
+
 Test 15's step (done at s44b), after 264 is applied:
 
 Scope of this step:
@@ -397,3 +401,4 @@ Estimated run: 20m
 | s43b | md5s, queue test 14, runner already_gone and rehearsal/tests commit, page, Label (API), skill, scenarios, tests, full suites, cold review and fixes, deploy both, startup, spec, progress, report | 08:46:13 | 09:03:30 | 17m17s |
 | s44 | Level and md5, claims, number 264, skill, build 264 and smoke, test 15, checks, spec, cold review and fixes, write 264 in two parts, cmp, delete pending, queue, progress, report | 10:16:55 | 10:27:00 | 10m05s |
 | s44b | md5, queue test 15, skill fix, spec, progress, report | 10:29:07 | 10:29:45 | 0m38s |
+| s45 | Step texts by kind, w27 read, scenarios, tests, full suites, spec, cold review and fixes, deploy both, startup, progress, report | 11:21:56 | 11:30:00 | 8m04s |
