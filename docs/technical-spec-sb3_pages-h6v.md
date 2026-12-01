@@ -3824,4 +3824,199 @@ The database side of data runs' slice 5 (O42 to O49). No deploy; 265 is queued f
 - The log's tree and group_by.
 - Comments, grants, the unique swap, and conformance.
 
+### 17.28 6.pg2: the manifest, the module's step texts and the reads-and-writes section (task 6.pg2, s48, 2026-12-01; a plan only)
+
+The prompt called this section 17.27. That number is s47's, so this is 17.28.
+
+**Source.** Data runs' share for rule 4 (sb3_dataruns-t8m, switchboard commit 999c361), items 1 to 9, taken as written. The module's code is in the switchboard repo:
+- sb/lib/sfrun.mjs builds the window;
+- sb/lib/sfrun/ledger.mjs holds runManifest, identityLine and manifestLines;
+- s48c adds `sb manifest <request.json> [--pre-check <run folder>]`.
+
+#### 17.28.1 Each share item in pages' code
+
+**Item 1, request.manifest. The check goes in the tool, not SQL.**
+- **What:** runContract.js gets manifestProblems(r), the share's refusal list, one sentence per problem. requestProblems calls it for every page (precheck, correction, dataop, undo, check, delete_test_data, remove_temp_code), so both the queue tool and the correct tool refuse before the database. Pretend requests need one too, since the module builds one for a pretend run.
+- **Beyond the share's list:**
+  - a top-level key outside the version 1 shape is refused;
+  - so is a key in pc other than files and file_of_rows;
+  - "says production anywhere" means any string in the manifest matching /production/i, when no org in request.orgs has org_type production.
+- **Why not SQL, like switchboard_sf_read_payload_ok:**
+  - The page must give the same reason when it shows a stored request (17.28.4), so the check has to be JavaScript. A SQL copy would be a second copy to keep in step.
+  - Stored requests have no manifest, so a constraint would have to be NOT VALID.
+  - sf_read's rules were already a table constraint (240), so 265 extended one. Run requests have never had a SQL shape check beyond what the queue function checks; the tool is the gate, which is the gap 17.25 named. A SQL backstop for both can come in one later migration. 6.pg2 doesn't need it.
+- **Pages' own /run-sim scenarios** are never queued. Each carries a hand-written manifest built from the share's two examples, and each passes manifestProblems.
+
+**Item 2, the step texts.**
+- groupedSteps(r) takes each step's text and group from manifest.steps[i], word for word.
+- The org pill still comes from the step code (a rehearsal step can never show a target pill), worded per item 6.
+- KIND_STEP_TEXTS and the text functions in STEPS and PAGE_STEPS go, since nothing shows them any more. STEPS keeps group and org, because requestProblems' code checks use them.
+- A request without a valid manifest shows no step texts (17.28.4).
+
+**Item 3, "What this run reads and writes".**
+- runContract gets manifestView(r), which returns the share's lines in order:
+  - Reads in <org>;
+  - Writes in <org>;
+  - "Known before you approve: …";
+  - "On your PC: …", with "the file of rows read from <file_of_rows>" when that isn't null;
+  - "To Alfred: …" joined by "; ";
+  - then identity_line.
+- RunPage shows them as a section above "This run will:", before Approve, on every page kind.
+- The count words are the module's manifestLines words: records to change, to update, to create, children deleted with them, links cleared, links blocking the delete, and "fields an empty cell blanks: Phone on 2, Email on 1" or "none".
+
+**Item 4, counts before Approve.**
+- **The page:** counts come from manifest.counts only. knockOnLines (it reads r.counts.children, links_blanked and links_blocking) leaves the data operation page so the counts don't show twice; readsView (the pre-check's run.reads) stays on the pre-check page.
+- **The runner:** readsProblem (runContract, bundled by the runner) must accept {blank_fields: {field: whole number}} on an upsert's pre-check. Today it refuses reads from any kind but a delete or an undelete, so once s48c's goodReads sends blank_fields, every upsert pre-check's result would be refused (400). It only accepts more, so it ships **before s48c**, in 6.pg2a, not 6.pg2b (cold review; Q6 settles the exact shape first).
+
+**Item 5, the sample.** The page already shows the sample as stored and never asks for a name. No change, apart from a render test of a Contact sample with no Name.
+
+**Item 6, never "production" for a sandbox.**
+- **The rule:** the word comes from the target's org_type in request.orgs. Two new helpers do it:
+  - targetWord(r) gives "production" or "sandbox";
+  - orgWord(stepOrg, r) maps a step's or a check's 'production' to targetWord(r). The module labels every check but the rehearsal's "production" (share item 6).
+- **Every place it changes:**
+  - **The org pill** on each step.
+  - **bannerLines and approveLabel on a correction:** touches(r, type) reads the steps' code orgs on a correction page only (a pre-check reads orgs[].org_type, which is right), so a sandbox-target correction gets a "production" banner and label.
+  - **afterApproveLines:** "runs the production pre-check first", "the production checks", "Nothing in production changes."
+  - **approveLabel:** "on PRODUCTION" for undo and check, whatever the target. A removal page is production-only (removePageOrgProblem), so its label stays.
+  - **RunPage.jsx's selected-by row:** "Production: <text>" beside a sandbox_text, on a sandbox target.
+- checkLine, checkWord, runLine and runEnd hold no "production" word (cold review), so the check rows and the run summary need no change. Any org label the result itself carries is mapped through orgWord where the page prints it.
+- **GROUPS' "Production pre-check"** no longer shows, because the heading is manifest.steps[i].group.
+
+**Item 7, the full path, and read_back by kind.**
+- When the manifest is valid, selectedByText's file line uses manifest.pc.file_of_rows instead of the bare operation.file.
+- read_back's words come from manifest.steps like every other step's, and the page words none.
+
+**Item 8, the restore pages go.**
+- **runContract:**
+  - OPERATIONS loses undelete. A request for one is refused: "An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued."
+  - requestProblems refuses an undo page whose operation.kind is delete, in the same words.
+  - Gone with them: UNDO_KINDS' delete; UNDELETE_PRECHECK_STEPS and its KIND_STEP_CHECKS; the undelete branches of loginCanWrite, rehearse_operation, rehearse_undo, writeStatement and whatChanges; daysLeftLine; undoHasDeadline; and undoClosedReason's delete deadline.
+- **The runner:** readsProblem loses its undelete branch.
+- **simulation.js:** dataop-undelete, precheck-undelete, pretend-undo-undelete and the delete's undo scenarios go.
+- **mcp:** the undelete and delete-undo sentences leave queue_switchboard_run_request's description.
+- **A stored undelete or delete-undo request** opens with "No longer offered: the module refuses this kind of run. Nothing runs.", and no Approve.
+- **A delete's own undo line** becomes "Undo: by hand. A restore is done in the Salesforce Recycle Bin; the full backup is saved on your PC." Its undo.level is then backup_only, not standard (H1).
+- **The database:** the queue and correct functions keep their undelete branches, now unreachable through the tools. As with 17.25's gap, a later SQL step can take them out.
+
+**Item 9, timing.** See 17.28.4.
+
+**What doesn't change:**
+- **The runner** imports runContract (checkLine, checkResultProblem, classKeptProblem, readsProblem, removeResultProblem), bundled at deploy. So every runContract change deploys switchboard-runner with mcp, even where the runner's own code is unchanged.
+- **switchboard-run-pages** imports nothing from runContract, and its preview returns the request whole. The manifest is part of the request, so the fingerprint covers it and an Approve is bound to the manifest Alex saw. No change and no deploy.
+- **ApprovePage** gets no change. Its actions (sf_read, sf_dataquery, sf_datawrite, sf_dataop) aren't run requests and carry no manifest, and its banners already follow org_type (dataquery, datawrite) or the production flag (sf_read). sf_dataop's page retires with C2.
+
+#### 17.28.2 Corrections: the call shape
+
+- **Today:** correct_switchboard_run_request takes the whole corrected request from the thread. The thread already holds the request before the call, so the simplest shape is one call: run `sb manifest` on the request about to be sent, put the output in request.manifest, and call.
+- **What the thread can't see:** the request as the database stores it. The page is "correction" when the edit kind reruns a check; a wording or allows edit keeps the row's page as it is, which may already be "correction". The database, not the tool, adds changed.edit_kind and from_version.
+- **And what it becomes afterwards.** Once a correction's reruns pass, switchboard_record_run_evidence puts the page and steps back from base_steps, but leaves the manifest as the correction's (cold review). The data operation would then carry a manifest of the wrong steps and counts, so the page offers no Approve and the module refuses it. So a correction carries two manifests: manifest (the correction page's) and base_manifest (the page it returns to). The database keeps base_manifest beside base_steps, and record_run_evidence swaps it in with them (17.28.5).
+- **The proposal, which is the hub's shape with no new parameter:**
+  - A call with no manifest, or one that fails manifestProblems against the request as it will be stored, is refused before the database.
+  - The refusal carries that stored request as JSON, and for a correction page also the request it returns to, with "Run `sb manifest` on each and call again with their output as request.manifest and request.base_manifest."
+  - So the first call is the unconfirmed one and returns the corrected request; the second is the confirmed one, with the manifest attached. Nothing reaches the database before the manifest is there.
+  - A separate confirm flag would add a parameter and a preview path, and would gain nothing.
+- **The database:** switchboard_correct_run_request compares every key outside c_words. A correction that changes the steps or counts changes the manifest, so without the migration (17.28.5) it is refused as a change outside its kind.
+- **How the module knows a correction:** isCorrection is page === "correction" (sb/lib/sfrun/correction.mjs), so `sb manifest` needs page set as stored. The refusal's JSON carries it.
+
+#### 17.28.3 rerunRequest follows the module's order
+
+- **The bug:** a delete's rerun lists count, count_children, check_blanked_links, check_blocking_links, login_can_delete, list_automation, save_backup and so on. The module runs count, login_can_delete, list_automation, save_backup, count_children, check_blanked_links, check_blocking_links (the share's example; save_backup before count_children, as the s48a review found).
+- **The fix:** one constant in runContract, PRECHECK_ORDER, in the module's order by kind:
+  - update, insert and upsert: count_listed or count_filter, login_can_change, list_automation, save_backup, create_test, rehearse_operation, rehearse_undo, then delete_test or keep_test (as today);
+  - delete: count, login_can_delete, list_automation, save_backup, count_children, check_blanked_links, check_blocking_links, create_test, rehearse_operation, rehearse_undo (until s48d, Q3), then delete_test or keep_test;
+  - logic: LOGIC_PRECHECK_STEPS, unchanged;
+  - undelete: its branch goes in 6.pg2c, with the operation.
+- The cold review confirmed the delete order against the module's PRECHECK_STEPS, which orderProblem enforces (sb/lib/sfrun/precheck.mjs).
+- rerunRequest builds from PRECHECK_ORDER. requestProblems then refuses a non-logic pre-check, and a correction, whose steps are out of that order, as it already does for a logic run.
+- simulation.js's DELETE_PRECHECK is in the old order and is reordered with it, or the new rule would refuse its scenarios.
+- **The rerun's words.** The expired-checks rerun is never queued: Alex clicks "Run the pre-check and rehearsal again" on the data operation's page. The page lists what that will do from rerunRequest(r), and now needs the module's words for it.
+- **The module doesn't run it as a pre-check today** (cold review). Nothing in sb/lib reads link.rerun_action_id. pageOf is base_page ?? page, so the rerun reaches the module as the data operation and stops at "checks expired". So rerun_manifest isn't only a format: it needs the module to run the rerun as a pre-check (Q4).
+- rerunRequest returns { ...r, page: 'precheck' }, so today it would carry the data operation's own manifest. It must put rerun_manifest in its place.
+  - The proposal (Q4): a data operation carries request.rerun_manifest, the manifest of rerunRequest(r). The thread builds it with `sb manifest`, or `sb manifest` adds it itself for a data operation.
+  - manifestProblems checks it against rerunRequest(r).
+  - The queue tool refuses a data operation without one, and the refusal carries rerunRequest(r) as JSON, the same shape as 17.28.2.
+  - Without a valid one, the rerun isn't offered, and the page says why.
+
+#### 17.28.4 Deploy order, and requests queued before the deploy
+
+- **Today a manifest goes through untouched.** requestProblems has no top-level key list and the queue function has none, so a thread can put request.manifest in from s48c on, before pages deploys. Only a correction that changes the manifest is refused, at the database's c_words diff. So the migration goes first: before s48c it is harmless, since it only lets a correction change three more keys and puts back one more on return.
+- **The deploy waits for s48c.** Pages' refusal of a request without a manifest, and the page changes, are deployed only after s48c is on switchboard's main and installed. Before deploying, the build step checks four things, read-only:
+  1. `git -C C:/Users/Alex/projects/switchboard log main --oneline --grep s48c` shows data runs' s48c commit.
+  2. `git -C C:/Users/Alex/projects/switchboard grep -n manifest main -- sb/sb.mjs` shows the manifest command.
+  3. The installed copy has it: `git -C C:/Users/Alex/projects/switchboard merge-base --is-ancestor <s48c commit> <the commit in %LOCALAPPDATA%\Switchboard\version.json>`.
+     Today the installed copy is a5add40, which predates s48b's ledger.
+  4. `sb manifest` on one of pages' fixture requests prints a manifest that passes manifestProblems. This proves the two shapes agree, and catches pc.folder (Q1).
+  If any check fails: build and test, deploy nothing, and stop.
+- **A request queued before the deploy, without a manifest.**
+  - The page shows "This request has no reads-and-writes section from the module: it was queued without a manifest." It offers no Approve, no Try again and no rerun, and never shows an empty section.
+  - To run one, the thread makes a wording correction that adds manifest, and rerun_manifest on a data operation. A wording correction reruns nothing and keeps the passed checks, so a data operation keeps its pre-check. It needs the migration.
+  - Q5: does s48c refuse a missing manifest at run time? Either way pages offers no Approve.
+- **Before the deploy,** the build step lists the open links on requests without a manifest (get_sql_read: links neither used nor voided). Its report names them, since their pages lose Approve.
+
+#### 17.28.5 Migration: yes, one
+
+- **What:**
+  - switchboard_correct_run_request: 'manifest', 'rerun_manifest' and 'base_manifest' added to c_words; it keeps base_manifest when it stores a correction page.
+  - switchboard_record_run_evidence: when it puts back page and steps from base_steps, it puts manifest back from base_manifest and removes base_manifest, as it does base_steps (cold review).
+- **db: items:** db:fn:switchboard_correct_run_request, db:fn:switchboard_record_run_evidence, and db:migration:NNN from number-migration at the step. No db:table item, since no table changes.
+- **Tables it touches (the SQL line):** switchboard_run_requests, switchboard_run_links, switchboard_code_reviews, switchboard_actions, switchboard_runs.
+- **Files:**
+  - supabase/migrations/_pending_sb3_pages-h6v_manifest_words.sql, numbered at the step;
+  - test 17, supabase/tests/sb3_pages-h6v/17_manifest_words_test.sql.
+- **What test 17 checks:**
+  - a wording correction adds a manifest;
+  - a records correction changes manifest.counts;
+  - a correction whose reruns pass goes back to its base page with base_manifest as its manifest;
+  - a correction changing a key still outside c_words is still refused;
+  - the function's comment and grants are unchanged;
+  - conformance.
+- **Not in SQL:** the manifest's shape (17.28.1) and the undelete refusal. Both are the tool's, like 17.25's gap.
+- **The preview needs nothing,** since it returns the request whole.
+
+#### 17.28.6 Size: over 1.75 steps
+
+- **Why:** 6.pg2 is more than one build step:
+  - the migration and test 17, which need the database's just-in-time steps;
+  - the manifest check, with both tools' refusal shapes;
+  - the page's section and step texts;
+  - the sandbox wording in about eight places;
+  - rerunRequest and rerun_manifest;
+  - a manifest on every /run-sim scenario, about 45, and the render tests that assert Approve on them;
+  - the runner's readsProblem and the mcp description;
+  - the restores removed, gated on s48d.
+- **The proposed split:**
+  - **6.pg2a,** the migration and test 17, and readsProblem accepting an upsert's blank_fields, deployed before s48c. It can go once Q6 is answered.
+  - **6.pg2b,** the manifest, the texts, the section, the wording, rerunRequest and the correction shape. Built now, deployed after s48c (17.28.4).
+  - **6.pg2c,** the restores removed. Deployed after s48d, or with 6.pg2b if the hub wants pages to refuse before the module does (H2).
+- No estimate is recorded. The scope blocks are in the progress file's "Next step's scope".
+
+#### 17.28.7 Open questions
+
+**For data runs:**
+- **Q1:** runManifest today differs from the version 1 shape in three ways. Does s48c match the shape, or does the shape change? Pages refuses keys outside it.
+  - it returns pc.folder;
+  - writes entries may carry count;
+  - it leaves out file_of_rows when there is no file, where the shape wants null.
+- **Q2:** answered from the code (17.28.2): page "correction".
+- **Q3:** does s48d take rehearse_undo out of a delete's pre-check codes? If so, pages refuses it on a delete from 6.pg2c.
+- **Q4:** rerun_manifest on a data operation: agreed? The module today runs a data operation's rerun as the data operation and stops at "checks expired", so will it run the rerun as a pre-check and check rerun_manifest then? Should `sb manifest` add rerun_manifest itself? And base_manifest on a correction (17.28.2): will `sb manifest` build it from the request a correction returns to?
+- **Q5:** does s48c refuse a request with no manifest, or only one that differs?
+- **Q6:** is an upsert pre-check's result.reads exactly {blank_fields}, or does it go beside other keys?
+
+**For the hub:**
+- **H1:** a delete's undo: level backup_only, with the "by hand in the Recycle Bin" line?
+- **H2:** pages refuses an undelete and a delete's undo at 6.pg2b's deploy, or waits for s48d?
+
+**Cold review (s48):** one round, by a fresh read-only agent. Its findings are taken in above:
+- **Must-fix:** a correction's return to its base page kept the correction's manifest (base_manifest, 17.28.2 and 17.28.5).
+- **Must-fix:** the upsert's reads would be refused from s48c (moved to 6.pg2a).
+- **Should-fix:** the module doesn't run a rerun as a pre-check, and rerunRequest must swap in rerun_manifest (17.28.3, Q4).
+- **Should-fix:** item 6 corrected: touches is wrong only on a correction; the check rows and summary hold no "production"; the selected-by row added.
+- **Should-fix:** a correction's stored page corrected, and Q2 answered from the code.
+- **Should-fix:** simulation.js's DELETE_PRECHECK reorders with the rule.
+- **Notes:** knockOnLines' source corrected; the undelete branch belongs to 6.pg2c; Q1 widened.
+- **Checked, no change:** the delete order matches the module's PRECHECK_STEPS; c_words is the only gate on a correction's keys; neither queue has a list of allowed keys; the fingerprint covers the manifest; run-pages imports nothing from runContract.
+- 266 stays named ahead of number-migration, guarded by "stop if it isn't 266", so the plan guard can see the file.
+
 
