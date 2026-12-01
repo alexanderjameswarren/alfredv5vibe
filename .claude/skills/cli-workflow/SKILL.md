@@ -5,7 +5,7 @@ description: "Runs both halves of the CLI loop for Alex's personal projects. Use
 
 # CLI Workflow
 
-Skill version: 2026-11-30d ("PASTE INTO THE CLAUDE THREAD: <name>" replaces "IN THAT SAME CLAUDE AI THREAD")
+Skill version: 2026-11-30f (the review subagent is a fresh read-only agent, not /code-review)
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
@@ -351,10 +351,31 @@ queue").
 - A prompt Alex should not send gets no Send link, just as it gets no `Run tag:`
   line.
 
+### Before you send a CLI prompt
+
+Check each of these, every time:
+
+- **The header is Run tag, then Window, then Task** (the project task id, when the
+  hub has given one, for example `Task: 4.dr3`). Nothing else goes between them;
+  the Switchboard helper refuses any other order.
+- **The scope block is read again from the progress file**, never written from
+  memory, and after a compaction above all. It names every file the step touches,
+  the numbered migration file included.
+- **Deploy names are comma-separated**, and the SQL line names every table the
+  step touches.
+- **Every git or approval link the reply names was queued in this reply**, before
+  any text names it, and sits last, under the prompt.
+- **A build prompt carries the line** "Wait for the review subagent's full report
+  before pushing yours." The review subagent is a fresh read-only Agent with the
+  cold review checklist, not /code-review, whose output format can change.
+- **This thread isn't waiting on another thread** for anything that could change
+  the prompt (see "One prompt at a time").
+
 ### Every prompt declares its scope and its estimated run
 
-**Every CLI prompt carries a scope block right after the `Window:` line, then an
-`Estimated run:` line.** Short follow-ups (`s3b`) too.
+**Every CLI prompt carries a scope block right after the `Window:` line (and the
+`Task:` line, when there is one), then an `Estimated run:` line.** Short follow-ups
+(`s3b`) too.
 
 ```
 Run tag: claims-wq7-s8-k6tr
@@ -532,6 +553,18 @@ Mention it in one line in the reply ("Logged as friction: the copy box hid step
 pattern: Overwatch's weekly job proposes one when a process has
 `friction_trigger_count` open entries within `friction_window_days` days (both in
 Overwatch's plan settings).
+
+### Reading Alex and the record right
+
+- **When Alex's words and the option he picked disagree, ask which he means**
+  before acting on either.
+- **When a result line arrives after a stall, ask whether he tapped or clicked
+  anything** before drawing conclusions or messaging another thread.
+- **State a limit's reason as its owner gives it** before building rules around
+  it; when no reason is given, ask.
+- **Before saying a link will run, check the run's state** with
+  `get_switchboard_run`; never promise a pickup on someone else's unchecked
+  reading.
 
 ### The project code
 
@@ -1686,6 +1719,10 @@ instructions. Generate it only after he confirms testing passed and has answered
 the open questions. Answering his questions and handing over the next prompt in
 one message collapses the verification gate that the whole pattern exists to
 create.
+
+**A testing reply stops where a failure would change the next steps.** Steps
+whose next move doesn't depend on the result can share a reply; the first step
+whose failure would change what comes next is the reply's last.
 
 ## Platform-layer projects (Alfred / Ken / Homer / any MCP app)
 
