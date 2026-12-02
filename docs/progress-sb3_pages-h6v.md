@@ -316,6 +316,15 @@ s51, 6.pg2c and the deploy (spec 17.31):
 
 Next: Alex's Checkpoint, by its own link, of 6.pg2b and 6.pg2c together, which puts the page live. Then 6.pg2's screen walk.
 
+s51b (spec 17.31.4): built, tested, deployed (mcp v249).
+- **No anonymous Apex:** sf_dataop is refused whole; sf_datawrite's batch and undo are refused; bulk stays.
+- **A delete's correction lists** are the module's: the three knock-on counts after save_backup, the selection's count, and keep_test. The field edit's login is left as the module lists it, for data runs.
+- **Cold review:** nothing blocking.
+- **Tests:** app 4190 passed (7 skipped), switchboard tools 120, run tools 29, runner 213, mcp 55, scripts 77.
+- **Not checkpointed:** the runContract change reaches the page at the checkpoint.
+
+Next: Alex's Checkpoint, then 6.pg2's screen walk as below. /run-sim is on the dev server only (App.js:41), so the walk runs on `npm start`, plus the real links on the live site.
+
 6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
 - the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
 - the four old links show why they lose Approve.
@@ -573,3 +582,4 @@ Estimated run: 20m
 | s50 | Sync check, read spec and module, open-links read, runContract, page, simulation, tools, mcp, runner test, test rework, deploy checks, spec 17.30, cold review and fixes, full suites, progress, report | 18:44:32 | 19:14:16 | 29m44s |
 | s50b | Evidence and rerun SQL read, live orgs read, rerunRequest from rerun_manifest, rehearsal org, refusals on the page, tools, mcp, runner test, spec 17.30.5, cold review and fixes, full suites, progress, report | 19:16:49 | 19:29:44 | 12m55s |
 | s51 | Deploy checks 1 to 4 (installed sb manifest, real pre-check folder), open links, the restores removed, liveSource's rerun, tests, spec 17.31, cold review and fixes, full suites, deploy mcp and runner, progress, report | 19:35:58 | 19:55:53 | 19m55s |
+| s51b | No anonymous Apex in two tools, mcp words, a delete's correction lists, tests, cold review and fixes, open-action read, full suites, deploy mcp, spec 17.31.4, progress, report | 20:10:26 | 20:21:11 | 10m45s |

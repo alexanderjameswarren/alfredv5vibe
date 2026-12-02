@@ -4334,4 +4334,30 @@ There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's 
   - Until then the live page is the old one. It has no reads-and-writes section, and it draws steps in pages' own words.
   - The tools refuse any new request without the module's manifests, or of a retired kind.
 
+#### 17.31.4 s51b: no anonymous Apex; a delete's correction lists; the screen walk (2026-12-01)
+
+- **No anonymous Apex** (the hub's rule; data runs' s48e disabled these paths in the module). NO_ANONYMOUS_APEX in switchboard.ts reads: "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run."
+  - queue_switchboard_sf_dataop refuses with it, whatever the arguments, before anything is read, queued or linked.
+  - queue_switchboard_sf_datawrite refuses write.kind batch and undo first, and checks again on the payload as checked. Its bulk write is queued as before.
+  - The zod schemas keep batch and undo, so those reach the handler and get the sentence.
+  - The mcp descriptions say so. C2 still retires both tools.
+  - Read-only check: no sf_dataop, and no batch or undo sf_datawrite, is still open (get_sql_read, 0 rows). So issue_switchboard_link has nothing old to re-link. A later C2 step can refuse those kinds there too.
+- **A delete's correction lists** (rerunSteps/correctionCodes, deleteCodes).
+  - **Before:** records gave count_listed, count_filter, save_backup, without the three knock-on counts, which requestProblems accepted all the same. records_filter added the rehearsal, with delete_test even when the request kept its TEST records.
+  - **Now, as data runs' correction.mjs plus s48f2:**
+    - records: count_listed (a list) or count_filter (a filter), save_backup, count_children, check_blanked_links, check_blocking_links.
+    - records_filter: count_filter, save_backup, count_children, check_blanked_links, check_blocking_links, create_test, rehearse_operation, delete_test (keep_test when it keeps its TEST records). No rehearse_undo.
+    - wording: no run.
+  - Both counts are listed only when the request isn't known. Other kinds are unchanged.
+  - **For data runs:** a field edit on a delete still lists login_can_change, as the module does. A delete's correction refuses login_can_change ("a delete's pre-check checks login_can_delete"), so a delete field correction runs nowhere. That was true before this step. Either the module maps it to login_can_delete, or a field edit on a delete is refused as never applying.
+- **Deployed:** mcp v249, holding db:deploy (then released). The runner wasn't redeployed: it imports nothing these changes reach (core.ts:8).
+- **Cold review** (one round, a fresh read-only agent): nothing blocks.
+  - Taken:
+    - the field edit's login_can_delete mapping was undone, to keep to the module's list;
+    - the open sf_dataop and Apex sf_datawrite actions were checked (none);
+    - two test comments corrected.
+  - Noted:
+    - pages accepts less than the module (a filter delete's records correction may not list count_listed);
+    - zod answers first when sf_dataop's arguments are missing.
+
 

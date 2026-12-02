@@ -3821,6 +3821,7 @@ export function createMcpServer(token: string) {
     {
       title: "Queue Switchboard Sf Dataop",
       description:
+        "REFUSED, WHATEVER THE ARGUMENTS: \"No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.\" Nothing is queued and no link is issued; C2 retires this tool. What follows describes the run it used to queue. " +
         "Queue a PRODUCTION Salesforce data run (switchboard's Runner 2) and issue its single-use approval link in the same call. ONLY ALEX'S CLICK ON APPROVE STARTS IT: no tool, CLI or Claude session can approve or run it. " +
         "THE ARGUMENTS COME FROM SB: pass every argument sb printed for this plan, verbatim; never write, edit, round or reorder one. The desktop helper refuses the run if any of them differs from the stamped plan. " +
         "Use only after a sandbox PASS for the same stamp, in its own reply. The link carries no Ids, SOQL or scripts: the stamp covers them. " +
@@ -3885,7 +3886,8 @@ export function createMcpServer(token: string) {
     {
       title: "Queue Switchboard Sf Datawrite",
       description:
-        "Queue a Data run v2 WRITE link (a production or sandbox org): the gate, the write (a Batch class, a bulk update or an undo), the after export and the after counts, all under one approval, and issue its single-use link in the same call. ONLY ALEX'S CLICK ON APPROVE STARTS IT: no tool, CLI or Claude session can approve or run it, and the desktop helper asks him for Enter before the live write and before any upload. " +
+        "Queue a Data run v2 WRITE link (a production or sandbox org): the gate, the write (a bulk update), the after export and the after counts, all under one approval, and issue its single-use link in the same call. ONLY ALEX'S CLICK ON APPROVE STARTS IT: no tool, CLI or Claude session can approve or run it, and the desktop helper asks him for Enter before the live write and before any upload. " +
+        "THE BATCH AND UNDO KINDS ARE REFUSED, before anything is queued: \"No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.\" Only write.kind bulk is queued. " +
         "THE ARGUMENTS COME FROM SB: pass every argument sb printed, verbatim, SOQL included; never write, edit, trim, round or reorder one. Each query's sha256 must be the SHA-256 of its soql's exact bytes. " +
         "Queries go gate, then after, then after-counts. A Salesforce query takes at most 200 listed Ids, so selection.soql, \"after: selection\", each after-count and each export labelled \"... broad snapshot\" may list up to 200 Ids each; every other export lists none and selects by criteria. There is no Id limit across the link. The payload is at most 200,000 characters. A refusal says what to fix. " +
         "The approve page shows a PRODUCTION or SANDBOX banner from org_type, how many records the run changes (expected), the write, every query in full and the files it uploads. After the click the helper must pick it up within 15 minutes or it fails unrun. " +

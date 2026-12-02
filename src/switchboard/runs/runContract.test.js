@@ -447,8 +447,9 @@ describe('s50 (6.pg2b): request.manifest, the module\'s step texts and what the 
     expect(rp(delPre(['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete', 'list_automation', 'save_backup',
       'create_test', 'rehearse_operation', 'delete_test'])))
       .toEqual([expect.stringMatching(/^Fix steps: the module runs a delete's pre-check in this order: count, login_can_delete,/)]);
-    // A delete's correction reruns no rehearse_undo.
-    expect(rerunSteps('records_filter', { operation: { kind: 'delete' } })).toEqual(['count_listed', 'count_filter', 'save_backup', 'create_test', 'rehearse_operation', 'delete_test']);
+    // A delete's correction reruns no rehearse_undo; s51b: and its three knock-on counts after save_backup.
+    expect(rerunSteps('records_filter', { operation: { kind: 'delete' } })).toEqual(['count_listed', 'count_filter', 'save_backup',
+      'count_children', 'check_blanked_links', 'check_blocking_links', 'create_test', 'rehearse_operation', 'delete_test']);
   });
   test('"production" only from org_type: Approve, After you approve, and a correction\'s banner on a sandbox target', () => {
     expect(approveLabel(dataop({ page: 'undo', orgs: SBX }))).toBe('Approve this UNDO on SANDBOX');
@@ -1026,6 +1027,25 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
     expect(rp(corr)).toEqual([]);
     expect(rp({ ...corr, steps: [{ code: 'login_can_delete' }] })).toContain("Fix steps[0]: a records edit doesn't run login_can_delete again.");
     expect(rp({ ...corr, steps: ['count_listed', 'count_children', 'save_backup'].map((code) => ({ code })) })[0]).toMatch(/^Fix steps: the module runs a delete's pre-check in this order/);
+  });
+  test('s51b (data runs\' correction.mjs and s48f2): a delete\'s correction lists, as the module runs them', () => {
+    const d = (sk, keep = false) => ({ operation: { kind: 'delete', object: 'Gift' }, selected_by: { kind: sk, text: 'x' }, ...(keep ? { keep_test_records: true } : {}) });
+    const KNOCK = ['count_children', 'check_blanked_links', 'check_blocking_links'];
+    expect(rerunSteps('records', d('ids'))).toEqual(['count_listed', 'save_backup', ...KNOCK]);
+    expect(rerunSteps('records_filter', d('filter'))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'delete_test']);
+    expect(rerunSteps('records_filter', d('filter', true))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'keep_test']);
+    expect(rerunSteps('wording', d('ids'))).toEqual([]);
+    // A field edit keeps the module's login_can_change (cold review), which has no place in a delete's order, so it
+    // sorts last, as before this step; a delete's correction refuses it (for data runs, 17.31.4). An update's lists are unchanged.
+    expect(rerunSteps('field', d('ids'))).toEqual(['save_backup', 'create_test', 'rehearse_operation', 'delete_test', 'login_can_change']);
+    expect(rerunSteps('records', { operation: { kind: 'update' }, selected_by: { kind: 'ids' } })).toEqual(['count_listed', 'count_filter', 'save_backup']);
+    // Each list is a whole correction pages accepts.
+    const changed = (edit_kind) => ({ edit_kind, reason: 'r', items: [{ what: 'w', old: 'a', new: 'b' }] });
+    for (const [kind, sk, keep] of [['records', 'ids', false], ['records_filter', 'filter', false], ['records_filter', 'filter', true]]) {
+      const base = del({ selected_by: { kind: sk, text: 'x' }, ...(sk === 'filter' ? { details: { queries: [{ label: 'records', soql: 'SELECT Id FROM Gift WHERE Amount > 0' }] } } : {}),
+        ...(keep ? { keep_test_records: true } : {}) });
+      expect(rp({ ...base, page: 'correction', changed: changed(kind), steps: rerunSteps(kind, base).map((code) => ({ code })) })).toEqual([]);
+    }
   });
   test('the module\'s whole pre-check for the operation is its own codes', () => {
     expect(precheckCodes(del())).toEqual(del().steps.map((s) => s.code));
