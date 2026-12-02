@@ -1864,6 +1864,37 @@ test("sf_run pickup: reads the link by payload.link_id and its request; returns 
   assert.equal(calls.finished, undefined);
 });
 
+test("sb3_pages-h6v s54b: a data operation's rerun action is handed the module's rerun row; its own action the stored row", async () => {
+  const RM = { version: 1, steps: [{ code: "count_listed", group: "G", text: "Count." }, { code: "login_can_change", group: "G", text: "Check." }] };
+  const OWN = { version: 1, steps: [{ code: "still_match_backup", group: "G", text: "Confirm." }] };
+  const dataop = { ...REQ_ROW, page: "dataop", base_page: "dataop",
+    request: { page: "dataop", headline: "DATA OPERATION", steps: [{ code: "still_match_backup" }], manifest: OWN, rerun_manifest: RM } };
+  // The rerun: the link's rerun_action_id is this action.
+  const r = srFakes({ link: { ...LINK_ROW, rerun_action_id: "sr-1", action_id: null }, request: dataop });
+  const run = (await (await handle(helper("pickup", { kinds: EIGHT, pickup_id: PID }), r.deps)).json()).action.request;
+  assert.equal(run.page, "precheck");
+  assert.equal(run.base_page, "dataop");
+  assert.equal(run.request.page, "precheck");
+  assert.deepEqual(run.request.rerun_manifest, RM);
+  assert.deepEqual(run.request.manifest, OWN);
+  assert.deepEqual(run.request.steps, [{ code: "count_listed" }, { code: "login_can_change" }]);
+  assert.equal(run.id, REQ_ID);
+  // The data operation's own action (the write): the stored row, unchanged.
+  const w = srFakes({ link: { ...LINK_ROW, action_id: "sr-1", rerun_action_id: "sr-0" }, request: dataop });
+  assert.deepEqual((await (await handle(helper("pickup", { kinds: EIGHT, pickup_id: PID }), w.deps)).json()).action.request, dataop);
+  // A rerun with no rerun_manifest still goes as a rerun row, never as the write (the module refuses it).
+  const { rerun_manifest: _rm, ...noRm } = dataop.request;
+  const n = srFakes({ link: { ...LINK_ROW, rerun_action_id: "sr-1" }, request: { ...dataop, request: noRm } });
+  const bare = (await (await handle(helper("pickup", { kinds: EIGHT, pickup_id: PID }), n.deps)).json()).action.request;
+  assert.equal(bare.page, "precheck");
+  assert.equal(bare.request.page, "precheck");
+  assert.ok(!("rerun_manifest" in bare.request));
+  // A correction's Approve (also rerun_action_id, page correction) keeps its stored row.
+  const corr = { ...dataop, page: "correction", request: { ...dataop.request, page: "correction" } };
+  const c = srFakes({ link: { ...LINK_ROW, rerun_action_id: "sr-1" }, request: corr });
+  assert.deepEqual((await (await handle(helper("pickup", { kinds: EIGHT, pickup_id: PID }), c.deps)).json()).action.request, corr);
+});
+
 test("sf_run pickup: a missing link or request is refused with its fix, and the action fails so the project moves", async () => {
   for (const [over, why] of [[{ link: null }, /no run link/], [{ request: null }, /no request/]]) {
     const { deps, calls } = srFakes(over);

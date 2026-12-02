@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 // s32 (item e): the check line and the check result's shape, from the pages' one copy of the contract (as mcp's
 // tools import it). Pure functions: no client, no network.
-import { checkLine, checkResultProblem, classKeptProblem, readsProblem, removeResultProblem } from "../../../src/switchboard/runs/runContract.js";
+import { checkLine, checkResultProblem, classKeptProblem, readsProblem, removeResultProblem, rerunRunRow } from "../../../src/switchboard/runs/runContract.js";
 
 export const MAX_SQL_CHARS = 512 * 1024;
 const MAX_DESCRIPTION = 300;
@@ -786,7 +786,10 @@ async function sfRunPickup(action: PickedAction, deps: Deps, now: number, extra:
                   ...(linkId ? { line: sfRunLine(linkId, false, undefined, action.payload?.pretend === true) } : {}), ...extra }, 409);
   }
   const { token_hash: _hash, ...shown } = link;
-  return json({ ok: true, action: { ...action, link: shown, request }, ...extra });
+  // sb3_pages-h6v s54b (spec 17.31.7): a data operation's rerun ("Run the pre-check and rehearsal again") is handed the
+  // module's rerun row (page precheck, base_page dataop, rerun_manifest kept); every other action, the stored row.
+  const run = action.action_id === link.rerun_action_id ? rerunRunRow(request) : request;
+  return json({ ok: true, action: { ...action, link: shown, request: run }, ...extra });
 }
 
 /** The pre-check's check names and orgs, as switchboard_record_run_evidence (251) takes them. */
