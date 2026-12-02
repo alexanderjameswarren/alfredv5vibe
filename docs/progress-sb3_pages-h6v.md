@@ -333,6 +333,15 @@ s51c (spec 17.31.5): a field edit on a delete is refused, alone and before anyth
 
 Next: Alex's Checkpoint of everything since s50 (one link), then 6.pg2's screen walk.
 
+s52 (spec 17.31.6): Alex walked /run-sim, and everything 6.pg2 set out to show passed. Fixed from the walk:
+- a delete's cannot-undo heading is "A restore by hand can't put back:";
+- dataop-delete's and precheck-delete's fixture words are a delete's;
+- a retired page shows "NO LONGER OFFERED" and no "Undoes" row.
+
+The app suite has 4194 passed (7 skipped). Nothing is deployed; the page goes live at the Checkpoint.
+
+Next: Alex's Checkpoint of everything since s50. Then C2 (6.pg1), behind its gates (spec 14.2), as below.
+
 6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
 - the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
 - the four old links show why they lose Approve.
@@ -592,3 +601,4 @@ Estimated run: 20m
 | s51 | Deploy checks 1 to 4 (installed sb manifest, real pre-check folder), open links, the restores removed, liveSource's rerun, tests, spec 17.31, cold review and fixes, full suites, deploy mcp and runner, progress, report | 19:35:58 | 19:55:53 | 19m55s |
 | s51b | No anonymous Apex in two tools, mcp words, a delete's correction lists, tests, cold review and fixes, open-action read, full suites, deploy mcp, spec 17.31.4, progress, report | 20:10:26 | 20:21:11 | 10m45s |
 | s51c | A field edit on a delete refused, tests, spec 17.31.5, cold review and fix, full suites, deploy mcp and runner, progress, report | 20:27:19 | 20:31:10 | 3m51s |
+| s52 | Walk recorded, a delete's cannot-undo heading, fixture words, retired headline and Undoes row, tests, spec 17.31.6, cold review and fix, full suite, progress, report | 20:45:28 | 20:50:59 | 5m31s |
