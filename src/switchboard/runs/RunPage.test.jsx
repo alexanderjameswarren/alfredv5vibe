@@ -1,11 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import RunPage from './RunPage';
-import { scenarioNames, simSource } from './simulation';
+import { scenarioNames, simSource, withManifests } from './simulation';
 import { BUTTON } from './look';
-import { STEPS } from './runContract';
-
-const STEPS_TEXT = (code, r) => STEPS[code].text({ code }, r);
+import { manifestView } from './runContract';
 
 jest.mock('../../supabaseClient', () => ({ supabaseUrl: 'https://db.example', supabaseAnonKey: 'anon', supabase: { auth: {} } }));
 
@@ -27,7 +25,7 @@ describe('the run page, on sample data', () => {
   test('the data operation page shows parts 1-16 in the agreed order', async () => {
     await open('dataop-update');
     const order = ['run-simulation', 'run-approval-required', 'run-banner-production', 'run-headline', 'run-phase-header', 'run-client-org',
-      'run-count-sentence', 'run-problem', 'run-status', 'run-sample', 'run-undo', 'run-will', 'run-desktop', 'run-after', 'run-details', 'run-approve'];
+      'run-count-sentence', 'run-problem', 'run-status', 'run-sample', 'run-undo', 'run-reads-writes', 'run-will', 'run-desktop', 'run-after', 'run-details', 'run-approve'];
     const nodes = order.map((id) => screen.getByTestId(id));
     nodes.slice(1).forEach((node, i) => {
       // eslint-disable-next-line no-bitwise
@@ -42,7 +40,6 @@ describe('the run page, on sample data', () => {
     expect(screen.getAllByTestId('run-group').map((g) => g.querySelector('h3').textContent)).toEqual(['Before the write', 'Write', 'After the write']);
     expect(screen.getByTestId('run-stops')).toHaveTextContent('The run stops at the first step that fails.');
     expect(screen.getByTestId('run-details')).not.toHaveAttribute('open');
-    expect(screen.getAllByTestId('run-step').find((s) => s.dataset.code === 'login_can_write')).toHaveTextContent('Confirm the login can still update the Campaign__c field.');
     expect(screen.queryByTestId('run-check-again')).toBeNull();
     expect(screen.queryByText('Approve', { exact: true })).toBeNull();
     expect(screen.queryByTestId('run-changed')).toBeNull();
@@ -133,10 +130,6 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     const steps = screen.getAllByTestId('run-step');
     expect(steps.map((s) => s.dataset.code)).toEqual(['find_kept_test', 'type_count', 'delete_kept_test', 'confirm_gone']);
     expect(steps.map((s) => s.querySelector('[data-testid="run-pill"]').dataset.org)).toEqual(['sandbox', 'sandbox', 'sandbox', 'sandbox']);
-    expect(steps[0]).toHaveTextContent('Confirm example-dev1 is a sandbox, then find the TEST records the pre-check kept, by the Ids saved on your PC. Any already gone are counted and listed.');
-    expect(steps[1]).toHaveTextContent('You type the number of TEST records the terminal finds; anything else stops with nothing deleted.');
-    expect(steps[2]).toHaveTextContent("Delete those TEST records, and only those. A record that isn't a TEST record stops the run with nothing deleted.");
-    expect(steps[3]).toHaveTextContent('Confirm none of them is left.');
     expect(screen.queryByTestId('run-valid-until')).toBeNull();
     expect(screen.queryByTestId('run-sample')).toBeNull();
     expect(screen.queryByTestId('run-expired')).toBeNull();
@@ -171,51 +164,83 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
   test("a delete's pre-check: its own steps, no update wording, and what the undo can't put back before Approve", async () => {
     await open('precheck-delete', { desktop: ['running'] });
     const steps = screen.getAllByTestId('run-step');
-    expect(steps.map((s) => s.dataset.code)).toEqual(['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
-      'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
-    expect(steps[1]).toHaveTextContent('Count the child records that would be deleted with the 8 records.');
-    expect(steps[4]).toHaveTextContent('Check the login doing the delete may delete Gift (Gift__c) records.');
-    expect(steps[8]).toHaveTextContent('Run the same delete and confirm each one is in the recycle bin.');
+    // s50: the module's order; s48d: no rehearse_undo.
+    expect(steps.map((s) => s.dataset.code)).toEqual(['count_listed', 'login_can_delete', 'list_automation', 'save_backup', 'count_children',
+      'check_blanked_links', 'check_blocking_links', 'create_test', 'rehearse_operation', 'delete_test']);
     expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
+    // s48d: a delete's restore is by hand.
+    expect(screen.getByTestId('run-undo')).toHaveTextContent('Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin');
     const cu = screen.getByTestId('run-cannot-undo');
     expect(cu).toHaveTextContent("The undo can't put back:");
     expect(cu).toHaveTextContent('The 3 links on other records the delete leaves blank stay blank after a restore.');
     // eslint-disable-next-line no-bitwise
     expect(cu.compareDocumentPosition(screen.getByTestId('run-approve')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
-  test("an undelete's pre-check: its own steps in a restore's words", async () => {
-    await open('precheck-undelete', { desktop: ['running'] });
-    const steps = screen.getAllByTestId('run-step');
-    // s39: check_in_bin is an undelete's count, so no count_listed.
-    expect(steps.map((s) => s.dataset.code).slice(0, 4)).toEqual(['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change']);
-    expect(steps[3]).toHaveTextContent('Check the login doing the restore may restore Gift (Gift__c) records from the recycle bin.');
-    expect(steps[6]).toHaveTextContent('Create 3 TEST records like the sample, and delete them to the recycle bin.');
-    expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
-    expect(screen.queryByTestId('run-cannot-undo')).toBeNull();
-  });
   test('the data operation delete page shows its cannot_undo before Approve too, with no update wording', async () => {
     await open('dataop-delete', { desktop: ['running'] });
     expect(screen.getByTestId('run-cannot-undo')).toHaveTextContent('Rollup totals on the donors recalculate on delete');
     expect(document.body.textContent).not.toMatch(UPDATE_WORDS);
   });
-  test('the data operation undelete page has no update wording either', async () => {
-    await open('dataop-undelete', { desktop: ['running'] });
-    expect(screen.getByTestId('run-will')).not.toHaveTextContent(UPDATE_WORDS);
-  });
-  test('pretend, finished: what each pre-check read, in plain words', async () => {
+  test('pretend, finished: what the pre-check read, in plain words; s51 (s48d): the recycle bin date is for a restore by hand', async () => {
     await openUsed('pretend-precheck-delete');
     expect(screen.getAllByTestId('run-reads-knock-on').map((e) => e.textContent)).toEqual([
       '11 child records would be deleted with them.', '3 links on other records would be left blank.', '0 links on other records would stop the delete.']);
-    expect(screen.getByTestId('run-reads-undo-until')).toHaveTextContent(/^The recycle bin keeps them until .+, so the undo must run before then\.$/);
-    // For the walk later: the page text of each, as Alex will see it.
+    expect(screen.getByTestId('run-reads-undo-until')).toHaveTextContent(/^The recycle bin keeps them until .+, for a restore by hand\.$/);
+    expect(screen.queryByTestId('run-reads-days-left')).toBeNull();
+    // For the walk later: the page text, as Alex will see it.
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-precheck-delete:\n${pageText()}`);
-    document.body.innerHTML = '';
-    await openUsed('pretend-precheck-undelete');
-    expect(screen.getByTestId('run-reads-days-left')).toHaveTextContent('9 days left before Salesforce empties the recycle bin.');
-    expect(screen.queryByTestId('run-reads-knock-on')).toBeNull();
-    // eslint-disable-next-line no-console
-    console.log(`PAGE TEXT pretend-precheck-undelete:\n${pageText()}`);
+  });
+});
+
+describe('s51 (6.pg2c): the restores are gone', () => {
+  test("a delete's undo queued before: no longer offered, with no buttons, red bar, steps or desktop line", async () => {
+    for (const desktop of [['running'], ['not_running']]) {
+      const view = render(<RunPage source={simSource('undo-closed', { desktop })} />);
+      await screen.findByTestId('run-undo-closed');
+      expect(screen.getByTestId('run-undo-closed')).toHaveTextContent('Not offered');
+      expect(screen.getByTestId('run-undo-closed')).toHaveTextContent('No longer offered: the module refuses this kind of run. Nothing runs.');
+      expect(screen.getByTestId('run-what-changes')).toHaveTextContent('No longer offered: the module refuses this kind of run. Nothing runs.');
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByTestId('run-approval-required')).toBeNull();
+      expect(screen.queryByTestId('run-desktop-not-ready')).toBeNull();
+      expect(screen.queryByTestId('run-will')).toBeNull();
+      expect(screen.queryByTestId('run-after')).toBeNull();
+      expect(screen.getByTestId('run-banner-production')).toHaveTextContent('Nothing changes: this kind of run is no longer offered.');
+      view.unmount();
+    }
+  });
+  test.each([
+    ['the data operation has already written: a rerun would replace the backup its undo puts back from; nothing ran', 'written', true],
+    ['nothing ran: its rerun_manifest\'s step 2 (login_can_change) isn\'t the module\'s; run sb manifest again', 'nothing_ran', false],
+  ])('a finished rerun that failed shows how it ended, with the module\'s refusal (spec 17.30.5 B): %s', async (summary, kind, noRerun) => {
+    const base = simSource('dataop-update-expired', { desktop: ['running'] });
+    const page = await base.load();
+    const at = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const rerunRun = { consumed_at: at, picked_up_at: at, finished_at: at, status: 'failed', ok: false, summary, rerun: true };
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, rerun_run: rerunRun }) }} />);
+    await screen.findByTestId('run-rerun-end');
+    expect(screen.getByTestId('run-rerun-end')).toHaveTextContent(/^The pre-check and rehearsal, run again: failed, /);
+    expect(screen.getByTestId('run-rerun-end-reason')).toHaveTextContent(`Reason: ${summary}`);
+    expect(screen.getByTestId('run-rerun-end-refused')).toHaveAttribute('data-refusal', kind);
+    // After "already written" no rerun is offered; after a manifest refusal it still is (the thread corrects it).
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(Boolean(screen.queryByTestId('run-rerun'))).toBe(!noRerun);
+  });
+  test("a stored undelete: no longer offered, the same way", async () => {
+    const base = simSource('dataop-delete', { desktop: ['running'] });
+    const page = await base.load();
+    const request = { ...page.request, operation: { kind: 'undelete', object: 'Gift__c', object_label: 'Gift', days_left: 9 } };
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, request }) }} />);
+    await screen.findByTestId('run-undo-closed');
+    expect(screen.getByTestId('run-undo-closed')).toHaveTextContent('No longer offered: the module refuses this kind of run. Nothing runs.');
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/days left/);
+  });
+  test("a delete's data operation: backup only, the restore by hand (H1), and no undo deadline", async () => {
+    await open('dataop-delete', { desktop: ['running'] });
+    expect(screen.getByTestId('run-undo')).toHaveTextContent('Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC.');
+    expect(document.body.textContent).not.toMatch(/Undo possible until|days left/);
   });
 });
 
@@ -225,26 +250,18 @@ describe("s39 (data runs' w24, O6, O7): the undo page worded by what it undoes, 
     ['undo', 'Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.'],
     ['pretend-undo-insert', 'Deletes up to 12 records of Gift (Gift__c) that run demo_gift_campaign-x1y-s5-cd34 created, by the Ids it saved.'],
     ['pretend-undo-upsert', 'Puts back up to 30 updated Gift (Gift__c) records from the backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
-    ['undo-delete', 'Restores up to 8 records of Gift (Gift__c) from the recycle bin, undoing run demo_gift_campaign-x1y-s5-cd34.'],
-    ['pretend-undo-undelete', 'Deletes again, to the recycle bin, up to 8 records of Gift (Gift__c) that run demo_gift_campaign-x1y-s5-cd34 restored.'],
   ])('%s: "What changes"', async (name, text) => {
     await open(name, { desktop: ['running'] });
     expect(what()).toContain(text);
-    // The undelete's days left were read before the restore, so its undo page doesn't show them.
-    if (name === 'pretend-undo-undelete') expect(screen.queryByTestId('run-days-left')).toBeNull();
     if (name.startsWith('pretend-')) {
       // For the walk: the page text, as Alex will see it.
       // eslint-disable-next-line no-console
       console.log(`PAGE TEXT ${name}:\n${pageText()}`);
     }
   });
-  test('pretend run across three objects: each step says what it links to, and the last asks for its count first', async () => {
+  test('pretend run across three objects: one write step per object (s50: in the module\'s words)', async () => {
     await open('pretend-dataop-multi-refs', { desktop: ['running'] });
-    expect(stepText('write_step')).toEqual([
-      'Production Accounts: create 3 records. A failed row stops the run before the next step.',
-      'Production Contacts: create 4 records. Fills AccountId from step 1 (Accounts), by the Id map on your PC. A failed row stops the run before the next step.',
-      'Production Pause before this: you type its count, 2, before it runs. Opportunities: create 2 records. Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC.',
-    ]);
+    expect(stepText('write_step')).toHaveLength(3);
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-dataop-multi-refs:\n${pageText()}`);
   });
@@ -326,17 +343,6 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     expect(document.body.textContent).not.toMatch(/GiftTriggerHandlerTest/);
     // eslint-disable-next-line no-console
     console.log(`PAGE TEXT pretend-remove-temp-code-file-only:\n${pageText()}`);
-  });
-  // s41d (data runs): find_kept_class starts "Confirm …" and names only what is left, on each of the three pages.
-  test.each([
-    ['pretend-remove-temp-code', 'Confirm the class, its test class and the Id file are still in production, at the reviewed commit.'],
-    ['pretend-remove-temp-code-class-only', 'Confirm the class and its test class are still in production, at the reviewed commit.'],
-    ['pretend-remove-temp-code-file-only', 'Confirm the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production.'],
-  ])('s41d: %s\'s find_kept_class', async (name, words) => {
-    await open(name, { desktop: ['running'] });
-    expect(screen.getAllByTestId('run-step')[0]).toHaveTextContent(words);
-    // eslint-disable-next-line no-console
-    console.log(`FIND_KEPT_CLASS ${name}: ${screen.getAllByTestId('run-step')[0].textContent}`);
   });
   test('s41d: the removal page with no Id file left has no delete_id_file', async () => {
     await open('pretend-remove-temp-code-class-only', { desktop: ['running'] });
@@ -429,7 +435,7 @@ describe('the red bar and the Approve button always appear together', () => {
   const approvable = scenarioNames().filter((n) => !['undo-closed', 'run-picked-up', 'run-finished', 'run-finished-outcome', 'run-stopped-outcome',
     'run-stopped-detail', 'check-finished-outcome', 'dataop-update-rerun-waiting', 'precheck-keep-test', 'precheck-keep-test-two-sets',
     // s38: finished pretend pre-checks, like the keep-test ones.
-    'pretend-precheck-delete', 'pretend-precheck-undelete',
+    'pretend-precheck-delete',
     // s40: a finished logic run that kept its class.
     'pretend-logic-stopped', 'pretend-logic-id-file-left',
     // s41d: a logic run that stopped before upload_ids, and a removal that left its Id file, both finished.
@@ -437,7 +443,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // s42b: a removal that found everything already gone, finished.
     'pretend-remove-temp-code-already-gone',
     // s43b: a file-only removal that found the file gone, and a pre-check the runner refused, both finished.
-    'pretend-remove-temp-code-file-already-gone', 'pretend-precheck-logic-rehearsal-no-commit'].includes(n));
+    'pretend-remove-temp-code-file-already-gone', 'pretend-precheck-logic-rehearsal-no-commit',
+    // s50: no manifest, or a rerun_manifest of other steps: nothing is offered (their own tests are below).
+    'dataop-no-manifest', 'dataop-update-expired-bad-rerun-manifest'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -696,61 +704,94 @@ describe('the desktop states', () => {
 
 const stepText = (code) => screen.getAllByTestId('run-step').filter((s) => s.dataset.code === code).map((s) => s.textContent.trim());
 
-describe('s45: each kind\'s pre-check steps in its own words', () => {
-  // eslint-disable-next-line testing-library/no-node-access
-  const steps = () => screen.getAllByTestId('run-step').map((s) => s.textContent.trim());
-  test('an insert\'s pre-check', async () => {
-    await open('pretend-precheck-insert', { desktop: ['running'] });
-    // eslint-disable-next-line no-console
-    console.log(`STEPS pretend-precheck-insert:\n${steps().join('\n')}`);
-    expect(stepText('count_listed')[0]).toContain('Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.');
-    expect(stepText('login_can_change')[0]).toContain('Check the login doing the insert may create Gift (Gift__c) records.');
-    expect(stepText('save_backup')[0]).toContain('Copy the file into the run folder on your PC, and send one sample row to Alfred.');
-    expect(stepText('create_test')[0]).toContain("Make 3 TEST rows from the file's first rows.");
-    expect(stepText('rehearse_undo')[0]).toContain('Delete them by the Ids the rehearsal saved, and confirm each one is gone.');
-    expect(stepText('delete_test')[0]).toContain('Confirm no TEST record is left.');
+describe('s50 (6.pg2b): the module\'s words, and what the run reads and writes, from request.manifest', () => {
+  // A request of a retired kind draws no steps (s51).
+  const known = scenarioNames().filter((n) => !['dataop-no-manifest', 'undo-closed'].includes(n));
+  test.each(known)('%s: every step in the manifest\'s words, word for word, under its heading; the section before Approve', async (name) => {
+    const source = simSource(name, { desktop: ['running'] });
+    const { request } = await source.load();
+    render(<RunPage source={source} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    const shown = screen.getByTestId('run-will');
+    const steps = [...shown.querySelectorAll('[data-testid="run-step"]')];
+    expect(steps.map((s) => s.dataset.code)).toEqual(request.manifest.steps.map((s) => s.code));
+    // The pill, then the words (a logic step may carry its prediction after them).
+    steps.forEach((s, i) => expect(s.textContent.replace(/^\S+ /, '').startsWith(request.manifest.steps[i].text)).toBe(true));
+    expect([...shown.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([...new Set(request.manifest.steps.map((s) => s.group))]);
+    const section = screen.getByTestId('run-reads-writes');
+    expect([...section.querySelectorAll('li')].map((l) => l.textContent)).toEqual(manifestView(request));
+    // eslint-disable-next-line no-bitwise
+    expect(section.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId('run-no-manifest')).toBeNull();
   });
-  test('an upsert\'s pre-check', async () => {
-    await open('pretend-precheck-upsert', { desktop: ['running'] });
-    // eslint-disable-next-line no-console
-    console.log(`STEPS pretend-precheck-upsert:\n${steps().join('\n')}`);
-    expect(stepText('count_listed')[0]).toContain('confirm the external Id is unique in the file and in the org');
-    expect(stepText('login_can_change')[0]).toContain('Check the login doing the upsert may create and update Gift (Gift__c) records.');
-    expect(stepText('rehearse_operation')[0]).toContain('Upsert 4 TEST rows, 3 that update those and 1 that creates, and confirm each one.');
-    expect(stepText('rehearse_undo')[0]).toContain('Put the 3 back and delete the 1 created, and confirm each one.');
+  test('a request queued without a manifest: why, never an empty section, and no Approve, rerun or resend', async () => {
+    await open('dataop-no-manifest', { desktop: ['running'] });
+    expect(screen.getByTestId('run-no-manifest')).toHaveTextContent('This request has no reads-and-writes section from the module.');
+    // The tool's sentence without its fix for the thread or its "No link was issued." (cold review).
+    expect([...screen.getByTestId('run-no-manifest').querySelectorAll('li')].map((l) => l.textContent)).toEqual([
+      'Add manifest: the page shows the steps and what the run reads and writes from it.']);
+    expect(screen.getByTestId('run-no-manifest-offer')).toHaveTextContent('Nothing can be approved here until the thread corrects the request.');
+    expect(screen.queryByTestId('run-reads-writes')).toBeNull();
+    expect(document.querySelector('[data-action]')).toBeNull();
+    expect(screen.queryByTestId('run-approval-required')).toBeNull();
+    // Its steps are shown by code only, with no words of the page's own.
+    expect(screen.getAllByTestId('run-step').map((s) => s.textContent.replace(/^\S+ /, ''))).toEqual(
+      ['still_match_backup', 'login_can_write', 'automation_unchanged', 'type_count', 'write', 'read_back', 'save_results']);
   });
-  test('a multi\'s pre-check and data operation', async () => {
-    await open('pretend-precheck-multi', { desktop: ['running'] });
-    expect(stepText('count_listed')[0]).toContain("every reference to an earlier step's row");
-    expect(stepText('rehearse_operation')[0]).toContain('step by step through the Id map');
-    expect(stepText('rehearse_undo')[0]).toContain('Delete them, last step first, and confirm each one is gone.');
-    cleanup();
-    await open('dataop-multi', { desktop: ['running'] });
-    expect(stepText('automation_unchanged')[0]).toContain("Confirm the triggers and flows of every step's object are unchanged.");
+  test('checks expired with a rerun_manifest of other steps: the rerun is not offered, and the page says why', async () => {
+    await open('dataop-update-expired-bad-rerun-manifest', { desktop: ['running'] });
+    expect(screen.getByTestId('run-expired')).toBeInTheDocument();
+    expect(screen.getByTestId('run-no-rerun-manifest')).toHaveTextContent('"Run the pre-check and rehearsal again" isn\'t offered');
+    // s50b: its steps are a data operation's, not a pre-check's.
+    expect(screen.getByTestId('run-no-rerun-manifest')).toHaveTextContent("rerun_manifest: Fix steps[0]: still_match_backup doesn't belong on a precheck page.");
+    expect(document.querySelector('[data-action]')).toBeNull();
   });
-  test('a delete\'s and an undelete\'s pre-check, and a delete\'s undo', async () => {
-    await open('precheck-delete', { desktop: ['running'] });
-    expect(stepText('save_backup')[0]).toContain('read how long the recycle bin keeps them');
-    cleanup();
-    await open('precheck-undelete', { desktop: ['running'] });
-    expect(stepText('save_backup')[0]).toContain('with who deleted it and when');
-    expect(stepText('delete_test')[0]).toContain("Confirm the TEST records are in the recycle bin, and delete any that aren't.");
-    cleanup();
-    await open('undo-delete', { desktop: ['running'] });
-    expect(stepText('skip_edited')[0]).toContain('Skip any record no longer in the recycle bin, or whose parent is gone, and list it.');
+  test.each([
+    ['nothing ran: the request has no rerun_manifest (request.rerun_manifest, from sb manifest)', 'nothing_ran', 'Nothing ran: the run was refused before its first step.'],
+    // The helper's real shape (cold review).
+    ["sf_run 1a2b3c4d: failed: nothing ran: its rerun_manifest's step 2 (login_can_change) isn't the module's; run sb manifest again", 'nothing_ran',
+      'Nothing ran: the run was refused before its first step.'],
+    ['the data operation has already written: a rerun would replace the backup its undo puts back from; nothing ran', 'written',
+      'Nothing ran: the data operation has already written, so "Run the pre-check and rehearsal again" is never offered for it; a rerun would replace the backup its undo puts back from.'],
+  ])('s50b (s48g items 3, 4): a run the module refused before step 1 says so beside its reason: %s', async (summary, kind, line) => {
+    const source = simSource('run-finished');
+    const load = source.load;
+    source.load = async () => { const p = await load(); return { ...p, run: { ...p.run, status: 'failed', ok: false, pass: null, summary } }; };
+    render(<RunPage source={source} />);
+    await screen.findByTestId('run-used');
+    expect(screen.getByTestId('run-end-reason')).toHaveTextContent(`Reason: ${summary}`);
+    expect(screen.getByTestId('run-end-refused')).toHaveAttribute('data-refusal', kind);
+    expect(screen.getByTestId('run-end-refused')).toHaveTextContent(line);
   });
-  test('cold review: the rerun of an insert\'s expired checks lists the insert\'s own words', async () => {
-    const source = simSource('dataop-insert', { desktop: ['running'] });
-    const page = await source.load();
-    const old = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
-    render(<RunPage source={{ ...source, load: async () => ({ ...page, request: { ...page.request, evidence: page.request.evidence.map((e) => ({ ...e, passed_at: old })) } }) }} />);
-    const will = await screen.findByTestId('run-rerun-will');
-    expect(will).toHaveTextContent('Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.');
-    expect(will).toHaveTextContent('Check the login doing the insert may create Gift (Gift__c) records.');
+  test('s50b (s48g item 4): once the data operation has written, an expired page offers no rerun', async () => {
+    const source = simSource('dataop-update-expired', { desktop: ['running'] });
+    const load = source.load;
+    source.load = async () => ({ ...(await load()), outcome: { changed: 45 } });
+    render(<RunPage source={source} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(screen.queryByTestId('run-rerun')).toBeNull();
+    expect(screen.queryByTestId('run-rerun-will')).toBeNull();
   });
-  test('an update keeps the shared words', async () => {
-    await open('precheck-ids', { desktop: ['running'] });
-    expect(stepText('save_backup')[0]).toContain("Save the records' current values to your PC as the backup");
+  test('checks expired with a whole rerun_manifest: the rerun lists rerun_manifest\'s steps, in the module\'s order', async () => {
+    const source = simSource('dataop-update-expired', { desktop: ['running'] });
+    const { request } = await source.load();
+    await open('dataop-update-expired', { desktop: ['running'] });
+    const will = screen.getByTestId('run-rerun-will');
+    expect([...will.querySelectorAll('[data-testid="run-step"]')].map((s) => s.textContent.replace(/^\S+ /, ''))).toEqual(request.rerun_manifest.steps.map((s) => s.text));
+    expect([...will.querySelectorAll('[data-testid="run-step"]')].map((s) => s.dataset.code)).toEqual(
+      ['count_listed', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
+  });
+  test('a data operation on a sandbox target: no production pill, banner, label or After you approve line', async () => {
+    const base = simSource('dataop-update', { desktop: ['running'] });
+    const page = await base.load();
+    const orgs = [{ alias: 'actblue', org_type: 'sandbox', role: 'target' }];
+    const request = withManifests({ ...page.request, orgs });
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, request }) }} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect([...document.querySelectorAll('[data-testid="run-pill"]')].every((p) => p.dataset.org === 'sandbox')).toBe(true);
+    expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on SANDBOX');
+    expect(screen.queryByTestId('run-banner-production')).toBeNull();
+    expect(screen.getByTestId('run-reads-writes')).not.toHaveTextContent(/production/i);
   });
 });
 
@@ -758,48 +799,31 @@ describe('screen b: the other operations', () => {
   test('insert: its file of rows and one sample row to be created', async () => {
     await open('dataop-insert');
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Creates 12 records of Gift (Gift__c) from gifts-to-create.csv.');
-    expect(stepText('write')[0]).toContain('Create 12 records from gifts-to-create.csv on your PC.');
     expect(screen.getAllByTestId('run-sample-record')).toHaveLength(1);
     expect(screen.getByTestId('run-sample-role')).toHaveTextContent('To create:');
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 12 live records of Gift (Gift__c) in example-prod.');
-    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Gift (Gift__c) records.');
+    // s50 (item 7): the file's full path, from the manifest.
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('the file of rows read from C:\\Users\\you\\Switchboard\\files\\gifts-to-create.csv');
   });
 
   test('upsert: the update and create split, one sample of each, the total typed', async () => {
     await open('dataop-upsert');
     expect(screen.getByTestId('run-count')).toHaveTextContent('45: 30 to update, 15 to create');
     expect(screen.getAllByTestId('run-sample-role').map((e) => e.textContent)).toEqual(['To update:', 'To create:']);
-    expect(stepText('type_count')[0]).toContain('You type the count, 45, in the terminal');
-    expect(stepText('write')[0]).toContain('Update 30 and create 15 records, matched by Import_Ref__c.');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Known before you approve: records to change: 45; to update: 30; to create: 15');
   });
 
-  test('delete: knock-on counts, a sample with its child count, the undo deadline', async () => {
+  test('delete: the knock-on counts are the manifest\'s (s50), a sample with its child count, the restore by hand (s48d)', async () => {
     await open('dataop-delete');
-    const k = screen.getByTestId('run-knock-on');
-    expect(k).toHaveTextContent('11 records deleted with their parents');
-    expect(k).toHaveTextContent('3 links on other records blanked');
-    expect(k).toHaveTextContent('0 links blocking the delete');
+    expect(screen.queryByTestId('run-knock-on')).toBeNull();
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('children deleted with them: 11; links cleared: 3; links blocking the delete: 0');
     expect(screen.getByTestId('run-sample-children')).toHaveTextContent('2 child records deleted with it.');
-    expect(screen.getByTestId('run-undo')).toHaveTextContent(/^Undo: standard\. Restores them, with their children, from the recycle bin\. Until \d+ \w+ \d{4}\.$/);
-    expect(stepText('write')[0]).toContain('Delete the 8 records to the recycle bin.');
+    expect(screen.getByTestId('run-undo')).toHaveTextContent('Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC.');
   });
 
-  test('undelete: days remaining, a sample with who deleted it and when', async () => {
-    await open('dataop-undelete');
-    expect(screen.getByTestId('run-days-left')).toHaveTextContent('9 days left before Salesforce empties the recycle bin.');
-    expect(screen.getByTestId('run-sample-deleted')).toHaveTextContent(/^Deleted by Sam Example, .+; 9 days left in the recycle bin\.$/);
-    expect(stepText('write')[0]).toContain('Restore the 8 records from the recycle bin.');
-  });
-
-  test('several objects: each step with its count, Pause before this, the total typed, the login names each object, backup-only undo', async () => {
+  test('several objects: one step each, the total, backup-only undo', async () => {
     await open('dataop-multi');
-    expect(stepText('write_step')).toEqual([
-      'Production Accounts: create 20 records. A failed row stops the run before the next step.',
-      'Production Contacts: create 35 records. A failed row stops the run before the next step.',
-      'Production Pause before this: you type its count, 35, before it runs. Opportunities: create 35 records.',
-    ]);
-    expect(stepText('login_can_write')[0]).toContain('Confirm the login can still create Accounts (Account), Contacts (Contact) and Opportunities (Opportunity).');
-    expect(stepText('type_count')[0]).toContain('You type the count, 90, in the terminal');
+    expect(stepText('write_step')).toHaveLength(3);
     expect(screen.getByTestId('run-count')).toHaveTextContent('90 in all: 20 Accounts, 35 Contacts, 35 Opportunities');
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes 90 live records of Accounts (Account), Contacts (Contact) and Opportunities (Opportunity) in example-prod.');
     expect(screen.getByTestId('run-undo')).toHaveTextContent(/^Undo: backup only\./);
@@ -813,8 +837,6 @@ describe('screen c: the undo page', () => {
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes up to 45 live records of Gift (Gift__c) in example-prod.');
     expect(screen.getByTestId('run-count')).toHaveTextContent('Up to 45');
     expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('Records edited since the run are skipped and listed with who changed them and when.');
-    expect(stepText('skip_edited')[0]).toContain('Skip any record edited since the run');
-    expect(stepText('type_count')[0]).toContain('You type the exact count left after skips in the terminal');
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Undo: none. An undo has no undo. A further change is a new request through diagnosis.');
     expect(screen.getByTestId('run-phase-header')).toHaveTextContent('Undo of a data operation');
   });
@@ -825,28 +847,12 @@ describe('screen c: the undo page', () => {
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes up to 20 live records');
   });
 
-  test('after the undo deadline: the reason, and no buttons, red bar or not-ready section', async () => {
-    for (const desktop of [['running'], ['not_running']]) {
-      const view = render(<RunPage source={simSource('undo-closed', { desktop })} />);
-      await screen.findByTestId('run-undo-closed');
-      expect(screen.getByTestId('run-undo-closed')).toHaveTextContent('No undo is offered: the deleted gifts left the recycle bin after 15 days. A further change is a new request through diagnosis.');
-      expect(screen.queryByRole('button')).toBeNull();
-      expect(screen.queryByTestId('run-approval-required')).toBeNull();
-      expect(screen.queryByTestId('run-desktop-not-ready')).toBeNull();
-      // Nothing on the page reads as if the undo could still run.
-      expect(screen.queryByTestId('run-after')).toBeNull();
-      expect(screen.queryByTestId('run-desktop')).toBeNull();
-      expect(screen.queryByTestId('run-count-sentence')).toBeNull();
-      expect(screen.getByTestId('run-undo-scope')).not.toHaveTextContent('Undo possible until');
-      expect(screen.getByTestId('run-banner-production')).toHaveTextContent('Nothing changes: no undo is offered.');
-      view.unmount();
-    }
-  });
-
-  test('a closed undo shows no expired note, however old its evidence', async () => {
+  test("s51: a delete's stored undo reads as nothing that could run: no desktop line, count sentence or expired note", async () => {
     render(<RunPage source={simSource('undo-closed', { now: Date.now() - 2 * 24 * HOUR })} />);
     await screen.findByTestId('run-undo-closed');
     expect(screen.queryByTestId('run-expired')).toBeNull();
+    expect(screen.queryByTestId('run-desktop')).toBeNull();
+    expect(screen.queryByTestId('run-count-sentence')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -855,16 +861,6 @@ describe('screen c: the undo page', () => {
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.');
   });
 
-  test("a delete's undo whose deadline passes while the page is open approves nothing at the click", async () => {
-    const { source } = await open('undo-delete');
-    const approve = jest.spyOn(source, 'approve');
-    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 15 * 24 * HOUR);
-    await act(async () => { fireEvent.click(screen.getByTestId('run-approve')); });
-    expect(approve).not.toHaveBeenCalled();
-    expect(screen.getByTestId('run-undo-closed')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
-    now.mockRestore();
-  });
 });
 
 describe('s6 fixes from Alex', () => {
@@ -875,30 +871,14 @@ describe('s6 fixes from Alex', () => {
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this UNDO on PRODUCTION');
   });
 
-  test("an update's undo has no deadline; a delete's does", async () => {
-    const view = await open('undo');
+  test("an undo has no deadline (s51: a delete has no undo page at all)", async () => {
+    await open('undo');
     expect(screen.getByTestId('run-undo-scope')).not.toHaveTextContent('Undo possible until');
-    view.unmount();
-    await open('undo-delete');
-    expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('Undo possible until');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Restores up to 8 records of Gift (Gift__c) from the recycle bin');
   });
 
   test('the stopped-run undo selects only what that run changed', async () => {
     await open('undo-stopped');
     expect(screen.getByTestId('run-selected-by')).toHaveTextContent(/^The 20 records the stopped run changed\.$/);
-  });
-
-  test.each([
-    ['dataop-update', 'Confirm the records still match the backup.'],
-    ['dataop-delete', 'Confirm the records still match the backup.'],
-    ['dataop-insert', 'Confirm none of the rows already exists.'],
-    ['dataop-multi', 'Confirm none of the rows already exists.'],
-    ['dataop-upsert', "Confirm the 30 records to update still match the backup, and the 15 to create still don't exist."],
-    ['dataop-undelete', 'Confirm the 8 records are still in the recycle bin.'],
-  ])('%s: the first "Before the write" step', async (name, words) => {
-    await open(name);
-    expect(stepText('still_match_backup')[0]).toBe(`Production ${words}`);
   });
 
   test('the multi-object undo line', async () => {
@@ -1133,11 +1113,6 @@ describe('A5: not started, checks expired, check what happened', () => {
     together();
   });
 
-  test("the undo page's triggers-and-flows step, as agreed with the hub", async () => {
-    await open('undo');
-    expect(stepText('automation_unchanged')[0]).toBe('Production Confirm the triggers and flows are the same as when the run was recorded. If they differ, the undo stops with nothing changed.');
-  });
-
   test('after the rerun passed, the same page offers the data operation', async () => {
     await open('dataop-update-rerun-passed');
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on PRODUCTION');
@@ -1153,9 +1128,7 @@ describe('A5: not started, checks expired, check what happened', () => {
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Nothing: this page only reads.');
     expect(screen.getByTestId('run-interrupted')).toHaveTextContent('Write, after about 20 of 45 records');
     expect(screen.getAllByTestId('run-group').map((g) => g.querySelector('h3').textContent)).toEqual(['What happened']);
-    expect(stepText('job_state')).toHaveLength(1);
-    expect(stepText('compare_records')[0]).toContain('Compare each record with the backup and with the goal.');
-    expect(stepText('find_temp_code')[0]).toContain('Look for temporary code left in production.');
+    expect(screen.getAllByTestId('run-step').map((s) => s.dataset.code)).toEqual(['job_state', 'compare_records', 'find_temp_code']);
     expect(screen.getByTestId('run-after')).toHaveTextContent('Back to Alfred: the job state and three counts');
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Check what happened on PRODUCTION');
   });
@@ -1167,18 +1140,13 @@ describe('A7 fixes', () => {
     await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
   };
 
-  test('closed undo: "Undo: not offered, the deadline has passed" in the status line, and no "This run will:"', async () => {
+  test('s51: a stored delete undo: "Undo: not offered." in the status line, and no "This run will:"', async () => {
     await settled('undo-closed');
-    expect(screen.getByTestId('run-status')).toHaveTextContent('Undo: not offered, the deadline has passed.');
+    expect(screen.getByTestId('run-status')).toHaveTextContent('Undo: not offered.');
     // It replaces the waiting Undo phase: no "Undo: waiting" above it.
     expect(screen.getByTestId('run-status')).not.toHaveTextContent('waiting');
     expect(screen.getAllByTestId('run-phase').map((p) => p.textContent)).toEqual([expect.stringMatching(/^Data operation: passed/)]);
     expect(screen.queryByTestId('run-will')).toBeNull();
-  });
-
-  test("a delete's undo: the login check is to restore", async () => {
-    await open('undo-delete');
-    expect(stepText('login_can_write')[0]).toBe('Production Confirm the login can still restore Gift (Gift__c) records.');
   });
 
   test.each([['run-picked-up', 'running', 'Data operation: running, picked up'], ['run-finished', 'finished', 'Data operation: finished, ']])(
@@ -1204,7 +1172,7 @@ describe('A7 fixes', () => {
     expect(screen.getAllByTestId('run-phase').find((p) => p.textContent.startsWith('Data operation'))).toHaveAttribute('data-live', 'failed');
   });
 
-  test('a closed undo has one "Undo:" line, in the status line', async () => {
+  test('a page not offered has one "Undo:" line, in the status line', async () => {
     await settled('undo-closed');
     expect(screen.queryByTestId('run-undo')).toBeNull();
   });
@@ -1212,11 +1180,6 @@ describe('A7 fixes', () => {
   test('run pages keep max-w-3xl', async () => {
     await open('dataop-update');
     expect(screen.getByTestId('run-card').className).toMatch(/max-w-3xl/);
-  });
-
-  test("an upsert's undo: the login check is to delete and update", () => {
-    expect(STEPS_TEXT('login_can_write', { page: 'undo', operation: { kind: 'upsert', object: 'Gift__c', object_label: 'Gift', external_id: 'Ref__c' } }))
-      .toBe('Confirm the login can still delete and update Gift (Gift__c) records.');
   });
 
   test('check what happened: no "nothing expires" line', async () => {

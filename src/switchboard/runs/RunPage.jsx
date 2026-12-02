@@ -5,10 +5,11 @@ import {
 } from './look';
 import {
   PHASE_HEADERS, RERUN_LABEL, STOPS_AT_FIRST_FAILURE, afterApproveLines, allowsView, approveLabel, bannerLines, checkWord, clientOrgLine,
-  countDetail, countSentence, daysLeftLine, groupedSteps, knockOnLines, notStarted, pageExpired, phaseWord, rehearsalOrg,
-  rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, undoClosedReason,
-  checkOutcomeView, outcomeView, undoHasDeadline, undoLine, undoScopeLine, validUntil, whatChanges,
+  countDetail, countSentence, groupedSteps, knockOnLines, notStarted, pageExpired, phaseWord, rehearsalOrg,
+  rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, notOfferedReason,
+  checkOutcomeView, outcomeView, undoLine, undoScopeLine, validUntil, whatChanges,
   DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
+  manifestView, ownManifestProblems, rerunManifestProblems, targetWord, moduleRefusal, MODULE_REFUSAL_LINES,
   REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
@@ -27,7 +28,6 @@ function ProblemBox({ r, closed }) {
   const t = targetOrg(r);
   const sel = r.selected_by ?? {};
   const knockOn = knockOnLines(r);
-  const daysLeft = daysLeftLine(r);
   const undoScope = undoScopeLine(r);
   // s40 (O35, O38): a logic run's class input and what happens to its class.
   const classInput = classInputLine(r);
@@ -39,7 +39,10 @@ function ProblemBox({ r, closed }) {
       <dt className="font-medium">What changes</dt><dd data-testid="run-what-changes" className="min-w-0 break-words">{whatChanges(r)}</dd>
       <dt className="font-medium">Selected by</dt>
       <dd data-testid="run-selected-by" className="min-w-0 break-words">
-        {sel.sandbox_text ? <>Production: {sel.text}<span className="block">Sandbox: {sel.sandbox_text}</span></> : selectedByText(r)}
+        {/* s50 (spec 17.28.1 item 6): the target's filter is labelled by its org_type, never production on a sandbox. */}
+        {sel.sandbox_text
+          ? <>{targetWord(r) === 'production' ? 'Production' : 'Target sandbox'}: {sel.text}<span className="block">Sandbox: {sel.sandbox_text}</span></>
+          : selectedByText(r)}
         {sel.not_rehearsed && <span data-testid="run-not-rehearsed" className="block font-bold">Not rehearsed: {sel.not_rehearsed}</span>}
       </dd>
       <dt className="font-medium">Org</dt>
@@ -66,19 +69,11 @@ function ProblemBox({ r, closed }) {
           <dd data-testid="run-knock-on" className="min-w-0 break-words">{knockOn.map((k) => <span key={k} className="block">{k}</span>)}</dd>
         </>
       )}
-      {daysLeft && (
-        <>
-          <dt className="font-medium">Recycle bin</dt>
-          <dd data-testid="run-days-left" className="min-w-0 break-words">{daysLeft}</dd>
-        </>
-      )}
       {undoScope && (
         <>
           <dt className="font-medium">Undoes</dt>
           <dd data-testid="run-undo-scope" className="min-w-0 break-words">
             {undoScope}
-            {/* Only a delete's undo has a deadline; an update's restores from the backup on the PC. */}
-            {undoHasDeadline(r) && r.undo_of?.deadline && !closed && <span className="block">Undo possible until {localTime(r.undo_of.deadline)}.</span>}
           </dd>
         </>
       )}
@@ -150,9 +145,9 @@ function StatusLine({ r, run, closed, outcome }) {
   return (
     <div data-testid="run-status" className="mb-4 text-sm text-dark break-words">
       {(r.phases ?? []).map((p) => {
-        // A closed undo: "Undo: not offered…" replaces the Undo phase, never sits below it (s8b).
+        // s51: on a retired kind's page "Undo: not offered" replaces the Undo phase, never sits below it (s8b).
         if (closed && p.name === 'Undo') {
-          return <p key={p.name} data-testid="run-undo-not-offered" className="m-0 font-medium">Undo: not offered, the deadline has passed.</p>;
+          return <p key={p.name} data-testid="run-undo-not-offered" className="m-0 font-medium">Undo: not offered.</p>;
         }
         // s40b: a PASS that left the Id file behind never reads clean.
         const shown = live && p.state === 'waiting' ? (fileLeft && live.word === 'finished: PASS' ? { ...live, word: 'finished: PASS, Id file left' } : live) : null;
@@ -168,13 +163,12 @@ function StatusLine({ r, run, closed, outcome }) {
       {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
       {classKept && <p data-testid="run-class-kept" className="m-0 font-bold">{classKept}</p>}
       {fileLeft && <p data-testid="run-id-file-left" className="m-0 font-bold">{fileLeft}</p>}
-      {/* s38 (O25): what a delete's or an undelete's pre-check read, in plain words. */}
+      {/* s38 (O25): what a delete's pre-check read, in plain words. s51 (s48d): undo_until is for a restore by hand. */}
       {reads && (
         <div data-testid="run-reads" className="mt-1">
           <p className="m-0 font-medium">The pre-check read:</p>
           {reads.knock_on.map((k) => <p key={k} data-testid="run-reads-knock-on" className="m-0">{k}</p>)}
-          {reads.undo_until && <p data-testid="run-reads-undo-until" className="m-0">The recycle bin keeps them until {localTime(reads.undo_until)}, so the undo must run before then.</p>}
-          {reads.days_left && <p data-testid="run-reads-days-left" className="m-0">{reads.days_left}</p>}
+          {reads.undo_until && <p data-testid="run-reads-undo-until" className="m-0">The recycle bin keeps them until {localTime(reads.undo_until)}, for a restore by hand.</p>}
         </div>
       )}
       {/* s34: nor does a delete page, which has no checks of its own. */}
@@ -323,12 +317,6 @@ function SampleRecord({ r, sample, closed }) {
             {rec.id_label}
           </p>
           {typeof rec.child_count === 'number' && <p data-testid="run-sample-children" className="m-0 mb-1">{rec.child_count} child {rec.child_count === 1 ? 'record' : 'records'} deleted with it.</p>}
-          {rec.deleted_by && (
-            <p data-testid="run-sample-deleted" className="m-0 mb-1 break-words">
-              Deleted by {rec.deleted_by}{rec.deleted_at ? `, ${localTime(rec.deleted_at)}` : ''}
-              {typeof rec.days_left === 'number' ? `; ${rec.days_left} ${rec.days_left === 1 ? 'day' : 'days'} left in the recycle bin` : ''}.
-            </p>
-          )}
           <table className="w-full border-collapse">
             <thead><tr className="text-left border-b border-border"><th className="pr-3 py-1 font-medium">Field</th><th className="pr-3 py-1 font-medium">Now</th><th className="py-1 font-medium">After</th></tr></thead>
             <tbody>
@@ -372,7 +360,8 @@ function RunWill({ r, title = 'This run will:', testId = 'run-will', showPredict
           <ol className="list-decimal pl-6 space-y-1 m-0">
             {steps.map((s, i) => (
               <li key={`${s.code}-${i}`} data-testid="run-step" data-code={s.code} className="break-words">
-                <OrgPill org={s.org} /> {s.text}
+                {/* s50: the module's words; with no manifest (a pretend request may have none) only the code. */}
+                <OrgPill org={s.org} /> {s.text ?? <span className="font-mono">{s.code}</span>}
                 {/* s40b (O34): the prediction beside the step that compares with it. */}
                 {predicted?.at === s.code && <Predicted p={predicted} />}
               </li>
@@ -381,6 +370,33 @@ function RunWill({ r, title = 'This run will:', testId = 'run-will', showPredict
         </div>
       ))}
       <p data-testid="run-stops" className="m-0 font-medium">{STOPS_AT_FIRST_FAILURE}</p>
+    </section>
+  );
+}
+
+/**
+ * s50 (spec 17.28.1 item 3, 17.28.4): "What this run reads and writes", from the module's manifest, above the steps and
+ * before Approve. Without a valid manifest: why, never an empty section (a pretend request with none shows neither).
+ */
+/** A tool refusal's sentence as the page says it: the fix is the thread's, and no link is at stake here. */
+const pageWords = (p) => p.replace(/; run `sb manifest .*? request\.\w+\. No link was issued\.$/, '.')
+  .replace(/: run `sb manifest .*? request\.\w+; /, ': ').replace(/ No link was issued\.$/, '');
+function ReadsWrites({ r, problems, offered }) {
+  if (problems.length) {
+    return (
+      <section data-testid="run-no-manifest" role="alert" className={`${PANEL} break-words`}>
+        <p className="font-bold m-0 mb-1">This request has no reads-and-writes section from the module.</p>
+        <ul className="list-disc pl-6 m-0">{problems.map((p) => <li key={p}>{pageWords(p)}</li>)}</ul>
+        {offered && <p data-testid="run-no-manifest-offer" className="m-0 mt-1">Nothing can be approved here until the thread corrects the request.</p>}
+      </section>
+    );
+  }
+  const lines = manifestView(r);
+  if (!lines) return null;
+  return (
+    <section data-testid="run-reads-writes" className="mb-4 text-sm text-dark min-w-0">
+      <h2 className="text-lg font-bold mb-2">What this run reads and writes</h2>
+      <ul className="list-disc pl-6 space-y-1 m-0 break-words">{lines.map((l, i) => <li key={`${i}-${l}`}>{l}</li>)}</ul>
     </section>
   );
 }
@@ -488,7 +504,8 @@ export default function RunPage({ source }) {
   // The undo page has no 24-hour expiry, only its own deadline (pageExpired).
   const expired = expiredAtClick || (r ? pageExpired(r) : false);
   // An undo page after its deadline: the reason, and no buttons at all. Read at render (page open or a click).
-  const closed = r ? undoClosedReason(r) : null;
+  // s51 (6.pg2c): an undelete or a delete's undo, which the module no longer runs: the reason, and no buttons at all.
+  const closed = r ? notOfferedReason(r) : null;
   // The stored run, read at page load: approved and never picked up, or approved and still waiting for pickup.
   const stored = loaded?.run ?? null;
   // A rerun asked for after a run that never started supersedes it (Alex, s6b): the page then follows the rerun.
@@ -506,10 +523,19 @@ export default function RunPage({ source }) {
   const rerunWaiting = (Boolean(r?.rerun_at) && expired && !run?.consumed_at) || r?.rerun_pending === true;
   // The one action this page offers: Approve; once the checks expired, the rerun (its own approval); after a run
   // that never started, the resend.
-  const offered = closed || waiting || used || rerunWaiting ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
+  // s50b (s48g item 4): once the data operation has written (its outcome, or the module saying so), no rerun.
+  // s51: a finished rerun (the real source's rerun_run) may carry the same refusal.
+  const rerunRun = loaded?.rerun_run ?? null;
+  const rerunEnded = rerunRun ? runEnd({ ...rerunRun, finished_at: rerunRun.finished_at ?? null }) : null;
+  const written = Boolean(loaded?.outcome) || [stored?.summary, rerunRun?.summary].some((s) => moduleRefusal(s) === 'written');
+  const offered = closed || waiting || used || rerunWaiting || (expired && written) ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
   // s16: the real source marks a write whose shown count isn't the database's; that page offers no Approve.
   const countRefused = offered === 'approve' && typeof r?.count_mismatch === 'string' ? r.count_mismatch : null;
-  const mode = countRefused ? null : offered;
+  // s50 (spec 17.28.4): without the module's manifest the page offers no Approve, no Try again and no rerun; without
+  // a valid rerun_manifest, no rerun (spec 17.28.3).
+  const manifestOff = r ? ownManifestProblems(r) : [];
+  const rerunOff = offered === 'rerun' && r ? rerunManifestProblems(r) : [];
+  const mode = countRefused || manifestOff.length || rerunOff.length ? null : offered;
   const quiet = waiting || used || rerunWaiting;
   // One value decides both the action button and the red bar.
   const canApprove = Boolean(r) && Boolean(mode) && ready && !sent && !cancelled;
@@ -540,8 +566,8 @@ export default function RunPage({ source }) {
   const approve = once(async () => {
     try {
       // At the click: the checks against now, then (Q9) the desktop once more. Either failing approves nothing.
-      // An undo past its deadline re-renders closed, with no buttons; the click approves nothing.
-      if (undoClosedReason(r)) return;
+      // A request of a retired kind has no buttons; the click approves nothing.
+      if (notOfferedReason(r)) return;
       // Checks that expire while the page is open: the click approves nothing, and the page offers the rerun.
       if (mode !== 'rerun' && pageExpired(r)) {
         setExpiredAtClick(true);
@@ -593,7 +619,8 @@ export default function RunPage({ source }) {
 
   // A closed undo changes nothing: its banner says so, and the count sentence, "After you approve" and the desktop go.
   // In rerun mode the action is the pre-check and rehearsal: its banners, not the write's.
-  const banners = closed ? { ...bannerLines(r), production: 'Nothing changes: no undo is offered.' } : bannerLines(mode === 'rerun' ? rerunRequest(r) : r);
+  // s50: a closed undo's banner is its target's, by org_type.
+  const banners = closed ? { production: null, sandbox: null, [targetWord(r)]: 'Nothing changes: this kind of run is no longer offered.' } : bannerLines(mode === 'rerun' ? rerunRequest(r) : r);
   const sentence = closed ? null : countSentence(r);
   // A closed undo says "Undo: not offered" in its status line; a second "Undo:" line would only repeat it.
   const undo = closed ? null : undoLine(r);
@@ -626,6 +653,8 @@ export default function RunPage({ source }) {
           <ul className="list-disc pl-6 m-0">{cannotUndoLines(r).map((l) => <li key={l}>{l}</li>)}</ul>
         </div>
       )}
+      {/* s50: what the run reads and writes, above the steps, before Approve. */}
+      {!closed && <ReadsWrites r={r} problems={manifestOff} offered={Boolean(offered)} />}
       {/* A closed undo will run nothing, so "This run will:" is left out (A7). */}
       {!closed && <RunWill r={r} />}
       <StillValid r={r} />
@@ -644,6 +673,12 @@ export default function RunPage({ source }) {
           The checks have expired: they last 24 hours from the oldest one. The data operation can't be approved until the
           pre-check and rehearsal run again; once they pass, this page offers it.
         </p>
+      )}
+      {rerunOff.length > 0 && !manifestOff.length && !sent && !cancelled && (
+        <section data-testid="run-no-rerun-manifest" role="alert" className={`${PANEL} break-words`}>
+          <p className="font-bold m-0 mb-1">"{RERUN_LABEL}" isn't offered: the module's manifest of that run isn't on this request.</p>
+          <ul className="list-disc pl-6 m-0">{rerunOff.map((p) => <li key={p}>{p}</li>)}</ul>
+        </section>
       )}
       {unpicked && !closed && (
         <div data-testid="run-not-started" className={PANEL}>
@@ -670,6 +705,8 @@ export default function RunPage({ source }) {
             {end ? `${end.state === 'failed' ? 'Failed' : 'Finished'} ${localTime(run.finished_at)}${end.state === 'pass' ? ': PASS' : end.state === 'fail' ? ': FAIL' : ''}` : `Picked up ${localTime(run.picked_up_at)}, running`}
           </p>
           {end?.reason && <p data-testid="run-end-reason" className="m-0 mb-1 break-words">Reason: {end.reason}</p>}
+          {/* s50b: the module's refusal before step 1 says nothing ran (and, once written, that no rerun comes). */}
+          {moduleRefusal(end?.reason) && <p data-testid="run-end-refused" data-refusal={moduleRefusal(end.reason)} className="m-0 mb-1 break-words font-medium">{MODULE_REFUSAL_LINES[moduleRefusal(end.reason)]}</p>}
           <p className="m-0 break-words">Approved {localTime(run.consumed_at)}. This link is used; the results come back to Alfred.</p>
         </div>
       )}
@@ -677,6 +714,14 @@ export default function RunPage({ source }) {
         <div data-testid="run-rerun-waiting" className={PANEL}>
           <p className="font-medium m-0 mb-1">Pre-check and rehearsal asked for again, {localTime(r.rerun_at)}</p>
           <p className="m-0 break-words">Once they pass, this page offers the data operation. A second rerun isn't offered while this one is waiting or running.</p>
+        </div>
+      )}
+      {/* s51 (spec 17.30.5 B): how the last rerun ended, when it didn't pass: its reason, and the module's refusal. */}
+      {rerunEnded && ['fail', 'failed'].includes(rerunEnded.state) && !rerunWaiting && (
+        <div data-testid="run-rerun-end" data-end={rerunEnded.state} className={PANEL}>
+          <p className="font-medium m-0 mb-1">The pre-check and rehearsal, run again: {rerunEnded.word}{rerunRun.finished_at ? `, ${localTime(rerunRun.finished_at)}` : ''}</p>
+          {rerunEnded.reason && <p data-testid="run-rerun-end-reason" className="m-0 mb-1 break-words">Reason: {rerunEnded.reason}</p>}
+          {moduleRefusal(rerunEnded.reason) && <p data-testid="run-rerun-end-refused" data-refusal={moduleRefusal(rerunEnded.reason)} className="m-0 break-words font-medium">{MODULE_REFUSAL_LINES[moduleRefusal(rerunEnded.reason)]}</p>}
         </div>
       )}
 
@@ -699,8 +744,9 @@ export default function RunPage({ source }) {
         </div>
       ) : closed ? (
         // After the undo deadline: why, and no buttons.
+        // s51: kept as run-undo-closed, the name the existing tests use, for a page not offered.
         <div data-testid="run-undo-closed" className={PANEL}>
-          <p className="font-medium m-0 mb-1">Undo no longer possible</p>
+          <p className="font-medium m-0 mb-1">Not offered</p>
           <p className="m-0 break-words">{closed}</p>
         </div>
       ) : quiet ? null : sent ? (

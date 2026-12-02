@@ -282,6 +282,54 @@ s49b (spec 17.29.6, 17.29.7): test 17 queued with --test (action 5764617e-3602-4
 
 Next: test 17's result. Then Checkpoint (266, test 17, the runs files, spec, progress), which releases db:fn ×2, db:migration:266 and db:deploy. Then 6.pg2b and 6.pg2c, deployed together after s48c and s48g pass the checks.
 
+s50, 6.pg2b (spec 17.30): built and tested, not deployed.
+- **Built:** the manifest check in runContract (queue and correction tools, the page); the module's step texts from manifest.steps; "What this run reads and writes"; "production" only from org_type; the module's order and rerun_manifest; base_manifest on corrections, with the stored request as JSON in the correction tool's refusal; s48d's dropped codes; and manifests on every /run-sim scenario.
+- **Open links on requests without a manifest:** 4 (17.30.2).
+- **Deploy checks:** s48c passes. s48g is on main (3cdbc07), but the installed copy is da9ff5e, so check 3 fails and check 4 isn't shown. Nothing is deployed (17.30.3).
+- **Tests:** the full app suite 4213 passed (7 skipped), scripts 77, tools 25, runner 213, mcp 55.
+- **Cold review:** six points taken (17.30.4), among them the correction refusal's one `sb manifest --base` command and the pretend request's extra manifests.
+
+Next: 6.pg2c's build. Then deploy 6.pg2b and 6.pg2c together, once Alex has reinstalled Switchboard (version.json at 5d899d9 or later) and s48g's checks 3 and 4 pass.
+
+s50b, 6.pg2b with data runs' s48g in full (spec 17.30.5): built and tested; no deploy and no checkpoint (the web app deploys from main).
+- **The rerun:** its steps come from rerun_manifest, and rerunRequest reads it; precheckCodes is left only for made-up manifests.
+- **The page:** shows the module's refusals before step 1, and offers no rerun once the data operation has written.
+- **Data runs' answers:**
+  - a: no data operation carries the rehearsal sandbox; pages now requires it, the pre-check's.
+  - b: rerun_manifest survives a correction in 266, so no migration.
+  - c: a failed rerun never leaves old evidence behind a write, so no migration.
+- **Gap:** liveSource drops a finished rerun's result.
+- **Cold review:** four points taken (17.30.5), among them the correction refusal for the 23 old data operations.
+- **Tests:** app 4219 passed (7 skipped), scripts 77, tools 28, runner 213, mcp 55.
+
+Next: 6.pg2c's build, with liveSource passing a finished rerun's result to the page. Then the deploy of 6.pg2b and 6.pg2c together, as above.
+
+s51, 6.pg2c and the deploy (spec 17.31):
+- **Built:** the restores are removed (undelete, a delete's undo, days_left); a delete's undo is backup_only with the Restore line; liveSource passes a finished rerun.
+- **Deploy checks:** all passed. s48c, s48d and s48g are installed (5d899d9), and check 4 passes against the one pre-check folder on this PC.
+- **Open links without a manifest:** the same 4.
+- **Cold review:** nothing blocking; four small points taken.
+- **Deployed:** mcp v248 and switchboard-runner v38. db:deploy was claimed and released.
+- **Plan guard:** it refused allows.test.jsx, so the names it uses are kept (undo-closed, run-undo-closed).
+- **Tests:** app 4189 passed (7 skipped), scripts 77, tools 29, runner 213, mcp 55.
+- **Not checkpointed:** the web page goes live from main at the checkpoint.
+
+Next: Alex's Checkpoint, by its own link, of 6.pg2b and 6.pg2c together, which puts the page live. Then 6.pg2's screen walk.
+
+6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
+- the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
+- the four old links show why they lose Approve.
+
+Record what Alex sees in the spec.
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: nothing
+- SQL: switchboard_run_requests, switchboard_run_links (read only, with get_sql_read)
+Estimated run: 15m
+
 6.pg2b, the manifest, the step texts, the section, the sandbox wording, rerunRequest and the correction shape (spec 17.28.1 to 17.28.4). s48d: the dropped codes and rehearse_undo on a delete, and the wording through manifest.steps (17.29.7 items 2 and 4). s48g: rerun_manifest on a data operation and base_manifest on a correction, both required, and rerun_manifest's steps under "Run the pre-check and rehearsal again" (item 5). Deploy only after 17.28.4's four checks pass for s48c, and checks 1, 3 and 4 for s48g (item 6).
 
 Scope of this step:
@@ -292,14 +340,14 @@ Scope of this step:
 - SQL: switchboard_run_links, switchboard_run_requests (one read-only check with get_sql_read for open links on requests without a manifest; no db: items)
 Estimated run: not recorded (6.pg2 is over 1.75 steps, spec 17.28.6)
 
-6.pg2c, the restores removed (spec 17.28.1 item 8): no undelete, no undo for a delete, no days_left, undo_until as the recycle bin's date (17.29.7 items 1 and 3). Deploys with 6.pg2b (H2).
+6.pg2c, the restores removed (spec 17.28.1 item 8): no undelete, no undo for a delete, no days_left, undo_until as the recycle bin's date (17.29.7 items 1 and 3). It also removes the undelete scenarios that now list dropped codes (17.30.1). It also has liveSource pass a finished rerun's run to the page, so its refusal shows (17.30.5 B). It deploys with 6.pg2b (H2), and only after Alex has reinstalled Switchboard and the checks in 17.30.3 pass for s48c and s48g (s48g's check 4 run against a pre-check folder that exists). Otherwise build and test, and deploy nothing. Before deploying, run the open-links check again (17.30.2).
 
 Scope of this step:
 - create: nothing
-- update: src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, src/switchboard/runs/pretend.test.jsx, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, src/switchboard/runs/pretend.test.jsx, src/switchboard/runs/LiveRunRoute.test.jsx, src/switchboard/runs/liveSource.js, src/switchboard/runs/liveSource.test.js, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
 - deploy: mcp, switchboard-runner
-- SQL: none
+- SQL: switchboard_run_links, switchboard_run_requests (the open-links check with get_sql_read, read-only)
 Estimated run: not recorded (6.pg2 is over 1.75 steps, spec 17.28.6)
 
 Test 16's step, after 265 is applied:
@@ -522,3 +570,6 @@ Estimated run: 20m
 | s48 | Read the share, pages' code, the database functions and the module; skill edits; spec 17.28; progress; cold review and fixes; report | 13:55:27 | 14:08:10 | 12m43s |
 | s49 | Sync and claims, live md5s, build 266 and test 17, parse and bracket checks, number 266, readsProblem, tests, spec 17.29, cold review and fixes, queue 266, full suites, progress, report | 14:30:14 | 14:45:00 | 14m46s |
 | s49b | Sync check, queue test 17, claim db:deploy, deploy mcp and runner, versions, runner tests, spec 17.29.6 and 17.29.7, progress, report | 18:35:34 | 18:38:46 | 3m12s |
+| s50 | Sync check, read spec and module, open-links read, runContract, page, simulation, tools, mcp, runner test, test rework, deploy checks, spec 17.30, cold review and fixes, full suites, progress, report | 18:44:32 | 19:14:16 | 29m44s |
+| s50b | Evidence and rerun SQL read, live orgs read, rerunRequest from rerun_manifest, rehearsal org, refusals on the page, tools, mcp, runner test, spec 17.30.5, cold review and fixes, full suites, progress, report | 19:16:49 | 19:29:44 | 12m55s |
+| s51 | Deploy checks 1 to 4 (installed sb manifest, real pre-check folder), open links, the restores removed, liveSource's rerun, tests, spec 17.31, cold review and fixes, full suites, deploy mcp and runner, progress, report | 19:35:58 | 19:55:53 | 19m55s |

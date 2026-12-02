@@ -20,7 +20,17 @@ export const REMOVE_CLASS_STEPS = ['find_kept_class', 'validate_removal', 'type_
 export const REMOVE_FILE_ONLY_STEPS = ['find_kept_class', 'type_count', 'delete_id_file', 'confirm_gone', 'save_results'];
 /** s40b: a search-input run has no Id file, so its kept class is removed without delete_id_file. */
 const REMOVE_CLASS_ONLY_STEPS = REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file');
-export const OPERATIONS = ['update', 'insert', 'upsert', 'delete', 'undelete', 'multi', 'logic', 'remove_class'];
+export const OPERATIONS = ['update', 'insert', 'upsert', 'delete', 'multi', 'logic', 'remove_class'];
+/**
+ * s51 (6.pg2c, spec 17.28.1 item 8, data runs' s48d): the restores are gone. The module refuses an undelete and a
+ * delete's undo before step 1; pages refuses to queue either, and a stored one's page offers nothing.
+ */
+export const NO_UNDELETE = "An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued.";
+export const NO_DELETE_UNDO = "A delete has no undo run: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued.";
+export const NO_LONGER_OFFERED = 'No longer offered: the module refuses this kind of run. Nothing runs.';
+/** 'undelete' or 'delete_undo' for a request of a kind the module no longer runs, else null. */
+export const retiredKind = (r) => (r?.operation?.kind === 'undelete' ? 'undelete'
+  : r?.page === 'undo' && r?.operation?.kind === 'delete' ? 'delete_undo' : null);
 export const isRemovalPage = (r) => r?.page === REMOVE_CLASS_PAGE;
 /** s40b: the removal page removes the class (and maybe the file) or only the file, by its steps. */
 const removesClass = (r) => (Array.isArray(r?.steps) ? r.steps : []).some((s) => s?.code === 'remove_class');
@@ -110,19 +120,22 @@ const correctionCodes = (r, kind) => {
   const reruns = (isLogic(r) && LOGIC_EDIT_RERUNS[kind]) || EDIT_RERUNS[kind];
   if (!Array.isArray(reruns)) return [];
   const out = [...new Set(reruns.flatMap((c) => (isLogic(r) && c === 'rehearsal' ? LOGIC_REHEARSAL : CHECK_STEPS[c] ?? [])))];
-  // A logic run selects by a filter only, so it never counts a list (cold review).
-  return isLogic(r) ? out.filter((c) => c !== 'count_listed') : out;
+  // A logic run selects by a filter only, so it never counts a list (cold review). s48d: a delete rehearses no restore.
+  const kept = isLogic(r) ? out.filter((c) => c !== 'count_listed')
+    : r?.operation?.kind === 'delete' ? out.filter((c) => c !== 'rehearse_undo') : out;
+  // s50 (spec 17.28.3): in the module's order, as its pre-check runs them.
+  const order = isLogic(r) ? LOGIC_PRECHECK_STEPS : PRECHECK_ORDER[r?.operation?.kind] ?? PRECHECK_ORDER.default;
+  const at = (c) => { const i = order.indexOf(isLogic(r) ? c : orderSlot(c)); return i < 0 ? order.length : i; };
+  return [...kept].sort((a, b) => at(a) - at(b));
 };
 /**
- * s38 (O25): the steps only a delete's or an undelete's pre-check lists (the data runs thread's codes). A delete
- * checks login_can_delete in place of login_can_change; an undelete keeps login_can_change, in a restore's words.
+ * s38 (O25): the steps only a delete's pre-check lists (the data runs thread's codes). A delete checks
+ * login_can_delete in place of login_can_change.
  */
 export const DELETE_PRECHECK_STEPS = ['count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete'];
-export const UNDELETE_PRECHECK_STEPS = ['check_in_bin', 'check_parents_exist', 'check_unique_unused'];
 /** s38: the check each of those codes reruns with, for a correction (count, or login). */
 const KIND_STEP_CHECKS = {
   count_children: 'count', check_blanked_links: 'count', check_blocking_links: 'count', login_can_delete: 'login',
-  check_in_bin: 'count', check_parents_exist: 'count', check_unique_unused: 'count',
 };
 /** The steps a correction runs again, as codes, for its "This run will:"; s40: a logic request's (`r`) its own. */
 export const rerunSteps = (editKind, r) => correctionCodes(r, editKind);
@@ -132,10 +145,6 @@ const plural = (v, one, many = `${one}s`) => (v === 1 ? one : many);
 const recs = (v) => `${n(v)} ${plural(v, 'record')}`;
 /** "A, B and C". */
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-/** s38: the operation's records as people say them. s43b (the hub's rule): "Gift (Gift__c) records". */
-const objectWords = (r) => `${objectOr(r?.operation, 'these')} records`;
-/** s43b: objectName, or `none` when the operation names no object at all. */
-const objectOr = (o, none) => (typeof o?.object === 'string' && o.object.trim() ? objectName(o) : none);
 /** s43b: a multi step's object by the same rule, from its plural label: "Gifts (Gift__c)", or the API name alone. */
 const stepObjectName = (s) => (typeof s?.label_plural === 'string' && s.label_plural.trim() && s.label_plural.trim() !== s.object
   ? `${s.label_plural.trim()} (${s.object ?? '?'})` : s?.object ?? '?');
@@ -146,281 +155,82 @@ const pluralLabel = (o) => o?.label_plural ?? o?.object ?? '?';
  * earlier step's new Ids, that step by its number (1-based).
  */
 export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;
-/** "Fills AccountId from step 1 (Accounts) and Contact__c from step 2 (Contacts), by the Id map on your PC.", or ''. */
-function refLinks(refs, steps) {
-  if (!Array.isArray(refs) || !refs.length || !refs.every((x) => typeof x === 'string' && REF_COLUMN.test(x))) return '';
-  const parts = refs.map((x) => {
-    const [, field, k] = REF_COLUMN.exec(x);
-    return `${field} from step ${k} (${pluralLabel(Array.isArray(steps) ? steps[Number(k) - 1] : undefined)})`;
-  });
-  return `Fills ${andList(parts)}, by the Id map on your PC.`;
-}
 /** s40 (O31): a logic run's fields as people read them ("Stage__c and Amount__c"), its class, its removal test. */
 const fieldWords = (op) => (Array.isArray(op?.fields) && op.fields.length ? andList(op.fields) : '?');
 const classOf = (r) => (isPlain(r?.operation?.class) ? r.operation.class : {});
 const className = (r) => classOf(r).name ?? '?';
 const removalTest = (r) => r?.temp_code?.removal_test ?? '?';
 const shortCommit = (c) => (typeof c === 'string' ? c.slice(0, 7) : '?');
-// upsert_undo: an upsert's undo deletes what it created and puts the updated records back.
-const LOGIN_VERBS = { update: 'update', insert: 'create', upsert: 'create and update', delete: 'delete', undelete: 'restore', upsert_undo: 'delete and update' };
-/** "Before the write", the first step: what must still be true depends on the operation, with the request's counts. */
-function firstBeforeWrite(r) {
-  const c = r?.counts ?? {};
-  switch (r?.operation?.kind) {
-    case 'insert':
-    case 'multi': return 'Confirm none of the rows already exists.';
-    case 'upsert': return `Confirm the ${recs(c.update)} to update still ${plural(c.update, 'matches', 'match')} the backup, and the ${n(c.create)} to create still ${plural(c.create, "doesn't", "don't")} exist.`;
-    case 'undelete': return `Confirm the ${recs(c.expected)} ${plural(c.expected, 'is', 'are')} still in the recycle bin.`;
-    default: return 'Confirm the records still match the backup.';
-  }
-}
-
 /**
- * "Before the write": the login check names the field an update changes, what the other kinds do, and in a run
- * across several objects each object, grouped by what is done to it ("create Accounts, Contacts and Opportunities").
- */
-/** What an undo does, by the run's operation: it puts an update back, restores a delete, deletes what was created. */
-const UNDO_KINDS = { update: 'update', delete: 'undelete', undelete: 'delete', insert: 'delete', upsert: 'upsert_undo' };
-function loginCanWrite(op) {
-  if (op?.kind === 'multi') {
-    const byVerb = new Map();
-    (Array.isArray(op.steps) ? op.steps : []).forEach((s) => {
-      const verb = LOGIN_VERBS[s?.kind] ?? 'update';
-      const list = byVerb.get(verb) ?? [];
-      if (!list.includes(stepObjectName(s))) list.push(stepObjectName(s));
-      byVerb.set(verb, list);
-    });
-    return `Confirm the login can still ${[...byVerb].map(([verb, objs]) => `${verb} ${andList(objs)}`).join(', and ') || 'write'}.`;
-  }
-  if (op?.kind === 'logic') return `Confirm the login can still update ${fieldWords(op)} on ${objectOr(op, 'these')} records.`;
-  return op?.field && (op.kind ?? 'update') === 'update'
-    ? `Confirm the login can still update the ${op.field} field.`
-    : `Confirm the login can still ${LOGIN_VERBS[op?.kind] ?? 'update'} ${objectOr(op, 'these')} records.`;
-}
-
-/**
- * Every step code, the group and org it belongs to, and its fixed statement. The request sends codes; the tool and
- * the page turn them into these sentences, so no step text is ever typed. Each is a statement, never a question.
+ * Every step code, the group and org it belongs to. s50 (6.pg2b, spec 17.28.1 item 2): the step's words and heading
+ * are the module's, from request.manifest.steps; pages words no step. The group and org stay here for requestProblems'
+ * checks of which page a code belongs on, and for the org pill (orgWord). Each step's org is 'production' for the
+ * target and 'sandbox' for the rehearsal, as the module labels them; orgWord maps the target's to its org_type.
  */
 export const STEPS = {
-  // Pre-check page, production reads.
-  count_listed: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count how many of the ${recs(r.counts?.expected)} listed still exist.` },
-  count_filter: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count what the filter matches now, against diagnosis's expected ${n(r.counts?.expected)}.` },
-  // s38 (O25): never the update's words on a delete or an undelete.
-  login_can_change: { group: 'Production pre-check', org: 'production', text: (s, r) => {
-    const k = r.operation?.kind;
-    if (k === 'delete') return `Check the login doing the delete may delete ${objectWords(r)}.`;
-    if (k === 'undelete') return `Check the login doing the restore may restore ${objectWords(r)} from the recycle bin.`;
-    if (k === 'logic') return `Check the login doing the run may change ${fieldWords(r.operation)} on ${objectWords(r)}.`;
-    return `Check the login doing the update may change ${r.operation?.field ?? 'the field'}.`;
-  } },
-  // s38 (O25): a delete's pre-check (the data runs thread's codes), each in its own words.
-  count_children: { group: 'Production pre-check', org: 'production', text: (s, r) => `Count the child records that would be deleted with the ${recs(r.counts?.expected)}.` },
-  check_blanked_links: { group: 'Production pre-check', org: 'production', text: () => 'Count the links on other records that the delete would leave blank.' },
-  check_blocking_links: { group: 'Production pre-check', org: 'production', text: () => 'Count the links on other records that would stop the delete.' },
-  login_can_delete: { group: 'Production pre-check', org: 'production', text: (s, r) => `Check the login doing the delete may delete ${objectWords(r)}.` },
-  // s38 (O25): an undelete's pre-check.
-  check_in_bin: { group: 'Production pre-check', org: 'production', text: (s, r) => `Confirm the ${recs(r.counts?.expected)} ${plural(r.counts?.expected, 'is', 'are')} still in the recycle bin, and read the days left before Salesforce empties it.` },
-  check_parents_exist: { group: 'Production pre-check', org: 'production', text: () => 'Confirm the parent record each one points at still exists, so it can come back.' },
-  check_unique_unused: { group: 'Production pre-check', org: 'production', text: () => 'Confirm no live record now holds a unique value one of them had, which would stop the restore.' },
-  list_automation: { group: 'Production pre-check', org: 'production', text: () => 'List the triggers and flows that fire on save.' },
-  save_backup: { group: 'Production pre-check', org: 'production', text: () => "Save the records' current values to your PC as the backup, and send one sample record to Alfred." },
-  // Pre-check page, sandbox rehearsal.
-  create_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => {
-    const made = isFilter(r) ? "Create 3 TEST records that match the filter and 1 that doesn't" : 'Create 3 TEST records like the sample';
-    // s38: an undelete rehearses on records in the recycle bin.
-    return r.operation?.kind === 'undelete' ? `${made}, and delete them to the recycle bin.` : `${made}.`;
-  } },
-  rehearse_operation: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => {
-    const k = r.operation?.kind;
-    // s38 (O25): a delete or undelete says what it does, not "changed".
-    if (k === 'delete') return isFilter(r) ? "Run the same delete and confirm each of the 3 is in the recycle bin and the 1 isn't." : 'Run the same delete and confirm each one is in the recycle bin.';
-    if (k === 'undelete') return isFilter(r) ? "Run the same restore and confirm each of the 3 is back and the 1 is still in the recycle bin." : 'Run the same restore and confirm each one is back.';
-    // s40 (O31): a logic run rehearses its class.
-    if (k === 'logic') return `Run the class ${className(r)} as a batch job in the sandbox and confirm each of the 3 changed and the 1 didn't.`;
-    return isFilter(r) ? "Run the same operation and confirm each of the 3 changed and the 1 didn't." : 'Run the same operation and confirm each one changed.';
-  } },
-  rehearse_undo: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => (r.operation?.kind === 'undelete'
-    ? 'Run the standard undo and confirm each one is back in the recycle bin.'
-    : 'Run the standard undo and confirm each one is back.') },
-  delete_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => 'Delete the TEST records.' },
-  // s34 (O18): in place of delete_test when the request keeps them (the data runs thread's wording).
-  keep_test: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => 'Keep the TEST records in the sandbox for later.' },
+  // Pre-check page: the target's reads, then the sandbox rehearsal.
+  count_listed: { group: 'Production pre-check', org: 'production' },
+  count_filter: { group: 'Production pre-check', org: 'production' },
+  login_can_change: { group: 'Production pre-check', org: 'production' },
+  // s38 (O25): a delete's pre-check (the data runs thread's codes).
+  count_children: { group: 'Production pre-check', org: 'production' },
+  check_blanked_links: { group: 'Production pre-check', org: 'production' },
+  check_blocking_links: { group: 'Production pre-check', org: 'production' },
+  login_can_delete: { group: 'Production pre-check', org: 'production' },
+  list_automation: { group: 'Production pre-check', org: 'production' },
+  save_backup: { group: 'Production pre-check', org: 'production' },
+  create_test: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  rehearse_operation: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  rehearse_undo: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  delete_test: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  // s34 (O18): in place of delete_test when the request keeps them.
+  keep_test: { group: 'Sandbox rehearsal', org: 'sandbox' },
   // s40 (O33, O34, O39): a logic run's own pre-check steps, on the sandbox.
-  confirm_sandbox_code: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => `Confirm the sandbox holds the reviewed class ${className(r)} and its test ${classOf(r).test_class ?? '?'}, at commit ${shortCommit(classOf(r).commit)}.` },
-  run_sandbox_tests: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => `Run ${classOf(r).test_class ?? '?'} in the sandbox and record how many tests passed, for production's validation to match.` },
-  check_predicted: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => `Compare ${fieldWords(r.operation)} on each TEST record, before and after, with the prediction below.` },
-  check_search_count: { group: 'Sandbox rehearsal', org: 'sandbox', text: () => "Confirm the class's own search finds the same records as the filter, and no others." },
-  rehearse_remove: { group: 'Sandbox rehearsal', org: 'sandbox', text: (s, r) => `Rehearse removing the class, its test class and the Id file from the sandbox, validated first with ${removalTest(r)}.` },
+  confirm_sandbox_code: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  run_sandbox_tests: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  check_predicted: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  check_search_count: { group: 'Sandbox rehearsal', org: 'sandbox' },
+  rehearse_remove: { group: 'Sandbox rehearsal', org: 'sandbox' },
   // Data operation and undo pages.
-  still_match_backup: { group: 'Before the write', org: 'production', text: (s, r) => firstBeforeWrite(r) },
-  login_can_write: { group: 'Before the write', org: 'production', text: (s, r) => (r?.page === 'undo'
-    // The undo does the opposite of the run: a delete's undo restores (A7).
-    ? loginCanWrite({ ...r.operation, kind: UNDO_KINDS[r.operation?.kind] ?? r.operation?.kind })
-    : loginCanWrite(r.operation)) },
-  automation_unchanged: { group: 'Before the write', org: 'production', text: (s, r) => (r?.page === 'undo'
-    // Agreed with the hub (s6b).
-    ? 'Confirm the triggers and flows are the same as when the run was recorded. If they differ, the undo stops with nothing changed.'
-    : 'Confirm the triggers and flows are unchanged.') },
-  skip_edited: { group: 'Before the write', org: 'production', text: () => 'Skip any record edited since the run, and list who changed it and when.' },
-  // s40 (O33, O39): a logic run's class goes into production before the write, exactly as reviewed.
-  validate_class: { group: 'Before the write', org: 'production', text: () => "Validate the class and its test in production, check-only: the test count must match the sandbox's." },
-  deploy_class: { group: 'Before the write', org: 'production', text: () => 'Quick-deploy exactly what was validated.' },
-  confirm_reviewed_code: { group: 'Before the write', org: 'production', text: (s, r) => `Confirm production now holds exactly the reviewed commit ${shortCommit(classOf(r).commit)} of ${className(r)} and ${classOf(r).test_class ?? '?'}.` },
-  type_count: { group: 'Write', org: 'production', text: (s, r) => (r.page === 'undo'
-    ? 'You type the exact count left after skips in the terminal; anything else stops with nothing changed.'
-    // s40: a logic run's class is already in production here; no record has changed.
-    : isLogic(r) ? `You type the count, ${n(r.counts?.total ?? r.counts?.expected)}, in the terminal; anything else stops before any record changes.`
-      : `You type the count, ${n(r.counts?.total ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`) },
-  // s40 (O38): search input counts first; ids input uploads the pre-check's Ids, only after the count is typed.
-  count_search: { group: 'Write', org: 'production', text: (s, r) => `The class counts what its own search finds; anything but ${n(r.counts?.expected)} stops the run before any record changes.` },
-  upload_ids: { group: 'Write', org: 'production', text: (s, r) => `Upload the pre-check's ${n(r.counts?.expected)} Ids to production as the file dataop-ids:${className(r)}:${r.run_tag ?? '?'}; the class checks it holds exactly ${n(r.counts?.expected)} before writing anything.` },
-  write: { group: 'Write', org: 'production', text: (s, r) => writeStatement(r) },
-  write_step: { group: 'Write', org: 'production', text: (s, r) => {
-    // The last write step has no next step to stop before.
-    const ws = (r?.steps ?? []).filter((x) => x?.code === 'write_step');
-    const last = ws.at(-1) === s;
-    // s39 (O6): the operation step this write_step matches names the earlier steps its rows link to.
-    const os = Array.isArray(r?.operation?.steps) ? r.operation.steps[ws.indexOf(s)] : undefined;
-    const links = refLinks(os?.refs, r?.operation?.steps);
-    // s39 (O7): a pause asks for this step's own count before it runs.
-    const pause = s.pause_before === true ? `Pause before this: you type its count, ${n(s.count)}, before it runs. ` : '';
-    return `${pause}${pluralLabel(s)}: ${LOGIN_VERBS[s.kind] ?? s.kind ?? '?'} ${recs(s.count)}.${links ? ` ${links}` : ''}${last ? '' : ' A failed row stops the run before the next step.'}`;
-  } },
-  read_back: { group: 'After the write', org: 'production', text: (s, r) => (isLogic(r)
-    ? 'Read each record back and confirm the counts predicted below, and that nothing else changed.'
-    : 'Read each record back and confirm the goal, and that nothing else changed.') },
-  // s40b: the Id file is deleted by its own step, since the destructive deploy can't remove a ContentVersion.
-  remove_class: { group: 'After the write', org: 'production', text: (s, r) => `Remove the class and its test class, validated first with ${removalTest(r)}, unless the setting keeps the class.` },
-  delete_id_file: { group: 'After the write', org: 'production', text: (s, r) => `Delete the Id file ${idFileName(r)} from production.` },
-  save_results: { group: 'After the write', org: 'production', text: () => "Save the run's results to your PC and to Alfred." },
+  still_match_backup: { group: 'Before the write', org: 'production' },
+  login_can_write: { group: 'Before the write', org: 'production' },
+  automation_unchanged: { group: 'Before the write', org: 'production' },
+  skip_edited: { group: 'Before the write', org: 'production' },
+  validate_class: { group: 'Before the write', org: 'production' },
+  deploy_class: { group: 'Before the write', org: 'production' },
+  confirm_reviewed_code: { group: 'Before the write', org: 'production' },
+  type_count: { group: 'Write', org: 'production' },
+  count_search: { group: 'Write', org: 'production' },
+  upload_ids: { group: 'Write', org: 'production' },
+  write: { group: 'Write', org: 'production' },
+  write_step: { group: 'Write', org: 'production' },
+  read_back: { group: 'After the write', org: 'production' },
+  remove_class: { group: 'After the write', org: 'production' },
+  delete_id_file: { group: 'After the write', org: 'production' },
+  save_results: { group: 'After the write', org: 'production' },
   // Check what happened page, read only.
-  job_state: { group: 'What happened', org: 'production', text: () => "Read Salesforce's job state." },
-  compare_records: { group: 'What happened', org: 'production', text: () => 'Compare each record with the backup and with the goal.' },
-  find_temp_code: { group: 'What happened', org: 'production', text: () => 'Look for temporary code left in production.' },
+  job_state: { group: 'What happened', org: 'production' },
+  compare_records: { group: 'What happened', org: 'production' },
+  find_temp_code: { group: 'What happened', org: 'production' },
   // s34 (O24): the delete page, sandbox only. Its type_count is in PAGE_STEPS.
-  find_kept_test: { group: 'Sandbox clean-up', org: 'sandbox', text: (s, r) => `Confirm ${targetOrg(r)?.alias ?? '?'} is a sandbox, then find the TEST records the pre-check kept, by the Ids saved on your PC. Any already gone are counted and listed.` },
-  delete_kept_test: { group: 'Sandbox clean-up', org: 'sandbox', text: () => "Delete those TEST records, and only those. A record that isn't a TEST record stops the run with nothing deleted." },
-  confirm_gone: { group: 'Sandbox clean-up', org: 'sandbox', text: () => 'Confirm none of them is left.' },
+  find_kept_test: { group: 'Sandbox clean-up', org: 'sandbox' },
+  delete_kept_test: { group: 'Sandbox clean-up', org: 'sandbox' },
+  confirm_gone: { group: 'Sandbox clean-up', org: 'sandbox' },
 };
 
-/** s34: a step code whose group, org and text differ on one page (the delete page's type_count is the sandbox's). */
+/** s34: a step code whose group and org differ on one page (the delete page's type_count is the sandbox's). */
 const PAGE_STEPS = {
-  delete_test_data: {
-    type_count: { group: 'Sandbox clean-up', org: 'sandbox', text: () => 'You type the number of TEST records the terminal finds; anything else stops with nothing deleted.' },
-  },
-  // s40b: the removal page (data runs' words), production only; it removes only what find_kept_class finds left.
-  [REMOVE_CLASS_PAGE]: {
-    // s41d (data runs' words): "Confirm …", naming only what is left, by the page's steps.
-    find_kept_class: { group: 'Production removal', org: 'production', text: (s, r) => (removesClass(r)
-      ? (removesFile(r) ? 'Confirm the class, its test class and the Id file are still in production, at the reviewed commit.'
-        : 'Confirm the class and its test class are still in production, at the reviewed commit.')
-      : `Confirm the Id file ${idFileName(r)} is still in production.`) },
-    validate_removal: { group: 'Production removal', org: 'production', text: (s, r) => `Validate removing them, check-only, with ${removalTest(r)}.` },
-    type_count: { group: 'Production removal', org: 'production', text: () => 'You type the number of components the terminal finds to remove; anything else stops with nothing removed.' },
-    remove_class: { group: 'Production removal', org: 'production', text: () => 'Quick-deploy exactly what was validated.' },
-    delete_id_file: { group: 'Production removal', org: 'production', text: (s, r) => `Delete the Id file ${idFileName(r)} from production.` },
-    confirm_gone: { group: 'Production removal', org: 'production', text: (s, r) => (removesClass(r)
-      ? `Confirm the class and its test class are gone${removesFile(r) ? ', and, on its own, that the Id file is gone' : ''}.`
-      : 'Confirm the Id file is gone.') },
-    save_results: { group: 'Production removal', org: 'production', text: () => "Save the run's results to your PC and to Alfred." },
-  },
+  delete_test_data: { type_count: { group: 'Sandbox clean-up', org: 'sandbox' } },
+  // s40b: the removal page, production only.
+  [REMOVE_CLASS_PAGE]: Object.fromEntries(REMOVE_CLASS_STEPS.map((code) => [code, { group: 'Production removal', org: 'production' }])),
 };
+/**
+ * s48d (data runs): codes the module no longer runs. An undelete's three pre-check reads went with the restores; a
+ * delete's rehearsal no longer rehearses a restore (rehearse_undo). A request listing one is refused.
+ */
+export const DROPPED_STEPS = ['check_in_bin', 'check_parents_exist', 'check_unique_unused'];
 /** A step code's definition on a page: the page's own where it has one, else the shared one. */
 export const stepDef = (code, page) => PAGE_STEPS[page]?.[code] ?? STEPS[code];
-
-/**
- * s45 (data runs, approved by the hub): a step's words for one kind on one page, where the shared words are an
- * update's and misstate the run. Keyed kind -> page -> code; "precheck" also covers a correction page (its steps are
- * the pre-check's reruns), and the rerun of expired checks (rerunRequest's page is precheck). Every other kind, page and code keeps its shared words; the group and org never change.
- */
-const KIND_STEP_TEXTS = {
-  multi: {
-    precheck: {
-      count_listed: () => "Read each step's file of rows: well formed, no byte order mark, every reference to an earlier step's row; and count how many rows already exist.",
-      login_can_change: () => 'Check that the login may create the records of every step.',
-      list_automation: () => "List the triggers and flows that fire on save, for every step's object.",
-      save_backup: () => "Copy each step's file into the run folder on your PC, and send one sample to Alfred covering the whole chain.",
-      create_test: () => 'Make TEST rows from the first rows of every step, their references kept.',
-      rehearse_operation: () => 'Create them in the sandbox, step by step through the Id map, and confirm each one.',
-      rehearse_undo: () => 'Delete them, last step first, and confirm each one is gone.',
-      delete_test: () => 'Confirm no TEST record is left.',
-    },
-    dataop: {
-      automation_unchanged: () => "Confirm the triggers and flows of every step's object are unchanged.",
-    },
-  },
-  delete: {
-    precheck: {
-      save_backup: () => 'Save a full copy of every record and its children to your PC, read how long the recycle bin keeps them, and send one sample record to Alfred.',
-    },
-    undo: {
-      skip_edited: () => 'Skip any record no longer in the recycle bin, or whose parent is gone, and list it.',
-    },
-  },
-  insert: {
-    precheck: {
-      count_listed: () => 'Read the file of rows: well formed, with no byte order mark; and count how many rows already exist.',
-      login_can_change: (s, r) => `Check the login doing the insert may create ${objectName(r.operation)} records.`,
-      save_backup: () => 'Copy the file into the run folder on your PC, and send one sample row to Alfred.',
-      create_test: () => "Make 3 TEST rows from the file's first rows.",
-      rehearse_operation: () => "Create them in the sandbox and confirm each one holds the file's values.",
-      rehearse_undo: () => 'Delete them by the Ids the rehearsal saved, and confirm each one is gone.',
-      delete_test: () => 'Confirm no TEST record is left.',
-    },
-  },
-  undelete: {
-    precheck: {
-      save_backup: () => 'Save a copy of each record as the recycle bin holds it, with who deleted it and when, and send one sample record to Alfred.',
-      delete_test: () => "Confirm the TEST records are in the recycle bin, and delete any that aren't.",
-    },
-  },
-  upsert: {
-    precheck: {
-      count_listed: () => 'Read the file of rows: well formed, with no byte order mark; confirm the external Id is unique in the file and in the org; and count how many rows update and how many create.',
-      login_can_change: (s, r) => `Check the login doing the upsert may create and update ${objectName(r.operation)} records.`,
-      save_backup: () => 'Copy the file into the run folder, back up the records it updates, and send one update and one create to Alfred.',
-      create_test: () => "Create 3 TEST records like the sample's update.",
-      rehearse_operation: () => 'Upsert 4 TEST rows, 3 that update those and 1 that creates, and confirm each one.',
-      rehearse_undo: () => 'Put the 3 back and delete the 1 created, and confirm each one.',
-    },
-  },
-};
-/** s45: a step's words on this request: its kind's own for this page when it has them, else the shared ones. */
-export function stepText(s, r) {
-  const page = r?.page === 'correction' ? 'precheck' : r?.page;
-  const own = KIND_STEP_TEXTS[r?.operation?.kind]?.[page]?.[s?.code];
-  if (own) return own(s, r);
-  return stepDef(s?.code, r?.page)?.text(s, r);
-}
-
-const isFilter = (r) => r?.selected_by?.kind === 'filter';
-
-/** The Write group's statement for the operation. */
-function writeStatement(r) {
-  const o = r.operation ?? {};
-  const c = r.counts ?? {};
-  if (r.page === 'undo') {
-    const up = c.undo_up_to ?? c.expected;
-    // s39: the undo does the opposite of what the run did (data runs' w24).
-    switch (o.kind) {
-      case 'delete': return `Restore up to ${recs(up)} from the recycle bin.`;
-      case 'insert': return `Delete up to ${recs(up)} that the run created, by the Ids saved on your PC.`;
-      case 'upsert': return `Put back up to ${n(c.update)} updated ${plural(c.update, 'record')} from the backup, and delete up to ${n(c.create)} the run created.`;
-      case 'undelete': return `Delete again, to the recycle bin, up to ${recs(up)} the run restored.`;
-      default: return `Put back up to ${recs(up)} from the backup.`;
-    }
-  }
-  switch (o.kind) {
-    case 'update': return `Update the ${recs(c.expected)}.`;
-    case 'insert': return `Create ${recs(c.expected)} from ${o.file ?? 'the file of rows'} on your PC.`;
-    case 'upsert': return `Update ${n(c.update)} and create ${recs(c.create)}, matched by ${o.external_id ?? 'the external Id'}.`;
-    case 'delete': return `Delete the ${recs(c.expected)} to the recycle bin.`;
-    case 'undelete': return `Restore the ${recs(c.expected)} from the recycle bin.`;
-    case 'logic': return `Run ${className(r)} as a batch job on the ${recs(c.expected)}, setting ${fieldWords(o)}.`;
-    default: return 'Write the records.';
-  }
-}
 
 /** "What changes", built from the request's operation, never typed. */
 /** s42b: an object as an approval page names it: "Pledge (Pledge__c)" with its label, "Pledge__c" without one. */
@@ -437,16 +247,16 @@ export function whatChanges(r) {
   // s42b (the hub's rule): the label with the API name once in brackets, "Pledge (Pledge__c)", since two objects can
   // share a label; the API name alone without a label.
   const obj = objectName(o);
+  // s51: an undelete and a delete's undo are no longer run.
+  if (retiredKind(r)) return NO_LONGER_OFFERED;
   // The undo page changes the records back, whatever the original operation did.
   if (r?.page === 'undo') {
     const up = c.undo_up_to ?? c.expected;
     const run = r.undo_of?.run_tag ?? '?';
     // s39 (data runs' w24): worded by the kind of run it undoes. A multi has no undo page (requestProblems).
     switch (o.kind) {
-      case 'delete': return `Restores up to ${recs(up)} of ${obj} from the recycle bin, undoing run ${run}.`;
       case 'insert': return `Deletes up to ${recs(up)} of ${obj} that run ${run} created, by the Ids it saved.`;
       case 'upsert': return `Puts back up to ${n(c.update)} updated ${obj} ${plural(c.update, 'record')} from the backup of run ${run}, and deletes up to ${n(c.create)} it created.`;
-      case 'undelete': return `Deletes again, to the recycle bin, up to ${recs(up)} of ${obj} that run ${run} restored.`;
       case 'multi': return `Nothing: a run across several objects has no undo page. ${MULTI_UNDO}`;
       default: return `Puts back up to ${recs(up)} of ${obj} from the backup of run ${run}.`;
     }
@@ -461,7 +271,6 @@ export function whatChanges(r) {
     case 'insert': return `Creates ${recs(c.expected)} of ${obj} from ${o.file ?? '?'}.`;
     case 'upsert': return `Updates ${n(c.update)} and creates ${recs(c.create)} of ${obj}, matched by ${o.external_id ?? '?'}.`;
     case 'delete': return `Deletes ${recs(c.expected)} of ${obj} to the recycle bin.`;
-    case 'undelete': return `Restores ${recs(c.expected)} of ${obj} from the recycle bin.`;
     // s40 (O31): the agreed words.
     case 'logic': return `Sets ${fieldWords(o)} on up to ${recs(c.expected)} of ${obj} by the reviewed class ${className(r)}.`;
     case 'multi': {
@@ -482,10 +291,18 @@ function removalWords(r) {
 /** The target and rehearsal orgs. */
 export const targetOrg = (r) => (r?.orgs ?? []).find((o) => o.role === 'target') ?? null;
 export const rehearsalOrg = (r) => (r?.orgs ?? []).find((o) => o.role === 'rehearsal') ?? null;
+/**
+ * s50 (spec 17.28.1 item 6): "production" only from the target's org_type. targetWord is the target's type; orgWord
+ * maps a step's or a check's 'production' (the module's label for the target) to it. A rehearsal step stays sandbox.
+ */
+export const targetWord = (r) => (targetOrg(r)?.org_type === 'sandbox' ? 'sandbox' : 'production');
+export const orgWord = (org, r) => (org === 'production' ? targetWord(r) : org);
 // A correction touches only the orgs its rerun steps run on (a sandbox filter edit never reads production).
+// s50b: a data operation, undo or check names the rehearsal sandbox for its rerun, but runs on its target only.
 const touches = (r, type) => (r?.page === 'correction'
-  ? (r.steps ?? []).some((s) => stepDef(s?.code, r.page)?.org === type)
-  : (r?.orgs ?? []).some((o) => o.org_type === type));
+  ? (r.steps ?? []).some((s) => orgWord(stepDef(s?.code, r.page)?.org, r) === type)
+  : ['dataop', 'undo', 'check'].includes(r?.page) ? targetOrg(r)?.org_type === type
+    : (r?.orgs ?? []).some((o) => o.org_type === type));
 
 /** The total a write page shows (the count sentence and detail): undo_up_to or expected on an undo, else total or expected. */
 export function shownTotal(r) {
@@ -538,8 +355,8 @@ export function bannerLines(r) {
 
 /** The Approve button's label. */
 export function approveLabel(r) {
-  if (r?.page === 'undo') return 'Approve this UNDO on PRODUCTION';
-  if (r?.page === 'check') return 'Check what happened on PRODUCTION';
+  if (r?.page === 'undo') return `Approve this UNDO on ${targetWord(r).toUpperCase()}`;
+  if (r?.page === 'check') return `Check what happened on ${targetWord(r).toUpperCase()}`;
   if (r?.page === DELETE_TEST_PAGE) return 'Delete the TEST records in SANDBOX';
   if (r?.page === REMOVE_CLASS_PAGE) return 'Remove the temporary code from PRODUCTION';
   const p = touches(r, 'production');
@@ -549,6 +366,7 @@ export function approveLabel(r) {
 }
 
 export const MULTI_UNDO = "Undo: backup only. The Ids of everything created are saved on your PC. Undoing across several objects isn't in this version.";
+export const DELETE_RESTORE = 'Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC.';
 const UNDO_WORDS ={ standard: 'standard', backup_only: 'backup only', none: 'none' };
 /**
  * The undo line: level, mechanics and deadline only. An undo page has no undo, and says a further change is a new
@@ -561,6 +379,8 @@ export function undoLine(r) {
   if (r?.page === REMOVE_CLASS_PAGE) return 'Undo: none. The code was temporary; putting it back is a new request with its own code review.';
   // Across several objects the undo is always backup only, whatever the request says.
   if (r?.operation?.kind === 'multi') return MULTI_UNDO;
+  // s48d (data runs' words, spec 17.29.7 item 4): a delete has no undo run; a restore is by hand.
+  if (r?.operation?.kind === 'delete') return DELETE_RESTORE;
   const u = r?.undo;
   if (!u || !UNDO_LEVELS.includes(u.level)) return null;
   const parts = [`Undo: ${UNDO_WORDS[u.level]}.`];
@@ -584,12 +404,14 @@ export function afterApproveLines(r) {
   if (r?.page === 'precheck' || r?.page === 'correction') {
     // A correction reruns only some checks: say only what its steps do.
     const codes = new Set((r.steps ?? []).map((s) => s?.code));
+    // s50: the target's reads are worded by its org_type (a sandbox target's pre-check never says production).
+    const tw = targetWord(r);
     const prod = [...codes].some((c) => stepDef(c, r.page)?.org === 'production');
     const sandbox = [...codes].some((c) => stepDef(c, r.page)?.org === 'sandbox');
     lines.push(prod && sandbox
-      ? 'A terminal window on your desktop runs the production pre-check first, read only, then the sandbox rehearsal.'
-      : prod ? 'A terminal window on your desktop runs the production checks, read only.' : 'A terminal window on your desktop runs the sandbox rehearsal.');
-    lines.push('Nothing in production changes.');
+      ? `A terminal window on your desktop runs the ${tw} pre-check first, read only, then the sandbox rehearsal.`
+      : prod ? `A terminal window on your desktop runs the ${tw} checks, read only.` : 'A terminal window on your desktop runs the sandbox rehearsal.');
+    lines.push(tw === 'production' ? 'Nothing in production changes.' : `Nothing in ${targetOrg(r)?.alias ?? 'the target sandbox'} changes.`);
     lines.push(codes.has('save_backup')
       ? 'Back to Alfred: the counts, pass or fail for each step, and one sample record, held for at most 24 hours. The backup stays on your PC.'
       : 'Back to Alfred: pass or fail for each step.');
@@ -631,21 +453,14 @@ export function countDetail(r) {
 
 /** A delete's knock-on counts, read by the pre-check: children deleted with it, links blanked, links blocking. */
 export function knockOnLines(r) {
-  if (r?.operation?.kind !== 'delete') return [];
+  // s50 (spec 17.28.1 item 4): a data operation's counts come from manifest.counts only, in its reads-and-writes section.
+  if (r?.operation?.kind !== 'delete' || r?.page === 'dataop') return [];
   const c = r.counts ?? {};
   return [
     typeof c.children === 'number' && `${recs(c.children)} deleted with ${plural(c.expected, 'its parent', 'their parents')}`,
     typeof c.links_blanked === 'number' && `${n(c.links_blanked)} ${plural(c.links_blanked, 'link')} on other records blanked`,
     typeof c.links_blocking === 'number' && `${n(c.links_blocking)} ${plural(c.links_blocking, 'link')} blocking the delete`,
   ].filter(Boolean);
-}
-
-/** An undelete: the days left before Salesforce empties the recycle bin. */
-export function daysLeftLine(r) {
-  const d = r?.operation?.days_left;
-  // s39: an undelete's undo deletes the restored records again; the days left were read before the restore.
-  if (r?.operation?.kind !== 'undelete' || typeof d !== 'number' || r?.page === 'undo') return null;
-  return `${n(d)} ${plural(d, 'day')} left before Salesforce empties the recycle bin.`;
 }
 
 /** "Selected by": diagnosis's words, except a stopped run's undo, which selects only what that run changed (built). */
@@ -665,7 +480,9 @@ export function selectedByText(r) {
       if (fs.length > 1) return `${t} The rows come from ${fs.slice(0, -1).join(', ')} and ${fs.at(-1)}, files of rows on your PC, not from a query of records.`.trim();
       if (fs.length === 1) return `${t} The rows come from ${fs[0]}, a file of rows on your PC, not from a query of records.`.trim();
     }
-    const f = r.operation?.kind === 'multi' ? null : r.operation?.file;
+    // s50 (spec 17.28.1 item 7): the full path, from the module's manifest, when it is valid.
+    const full = manifestShapeProblems(r.manifest, r).length ? null : r.manifest.pc.file_of_rows;
+    const f = r.operation?.kind === 'multi' ? null : full ?? r.operation?.file;
     return `${t} The rows come from ${f ? `${f}, ` : ''}a file of rows on your PC, not from a query of records.`.trim();
   }
   return r?.selected_by?.text ?? '';
@@ -684,19 +501,10 @@ export function undoScopeLine(r) {
 }
 
 /**
- * Only an undo of a delete has a deadline (the recycle bin's 15 days); an update's undo restores from the backup on the
- * PC and never closes. An undo has no 24-hour expiry of its own (Alex, s6).
+ * s51 (6.pg2c): why a stored request's page offers nothing at all, or null. Only an undelete or a delete's undo, which
+ * the module no longer runs; with no delete undo there is no undo deadline either. An undo never expires (Alex, s6).
  */
-export const undoHasDeadline = (r) => r?.page === 'undo' && r.operation?.kind === 'delete';
-
-/** The undo page after its deadline: why no undo is offered, or null while it can still run. */
-export function undoClosedReason(r, now = Date.now()) {
-  if (!undoHasDeadline(r)) return null;
-  // No readable deadline counts as passed: a delete's undo is never offered without one.
-  const t = Date.parse(r.undo_of?.deadline ?? '');
-  if (!Number.isNaN(t) && t > now) return null;
-  return `No undo is offered: ${r.undo_of?.deadline_reason ?? 'its deadline has passed'}. A further change is a new request through diagnosis.`;
-}
+export const notOfferedReason = (r) => (retiredKind(r) ? NO_LONGER_OFFERED : null);
 
 /** The 24-hour expiry, for every page but the undo page, which has none. */
 export const pageExpired = (r, now = Date.now()) => r?.page !== 'undo' && checksExpired(r?.evidence, now);
@@ -736,24 +544,65 @@ export function runEnd(run) {
   return { state: 'finished', word: 'finished' };
 }
 
-/** The pre-check and rehearsal that "Run the pre-check and rehearsal again" runs, listed in full beneath it. */
-export function rerunRequest(r) {
-  const count = r?.selected_by?.kind === 'filter' ? 'count_filter' : 'count_listed';
-  // s38 (O25): a delete's or an undelete's pre-check lists its own codes.
+/**
+ * s50 (spec 17.28.3): a pre-check's steps in the module's order, by kind (its PRECHECK_STEPS, which orderProblem
+ * enforces). 'count' is count_listed or count_filter, by the selection; 'end' is delete_test or keep_test. s48d: a
+ * delete's rehearsal has no rehearse_undo. A logic run's is LOGIC_PRECHECK_STEPS.
+ */
+export const PRECHECK_ORDER = {
+  default: ['count', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'end'],
+  delete: ['count', 'login_can_delete', 'list_automation', 'save_backup', 'count_children', 'check_blanked_links', 'check_blocking_links',
+    'create_test', 'rehearse_operation', 'end'],
+};
+const orderSlot = (code) => (['count_listed', 'count_filter'].includes(code) ? 'count' : ['delete_test', 'keep_test'].includes(code) ? 'end' : code);
+/** s50: the step codes out of the module's order on a non-logic pre-check or correction, or null when in order. */
+function precheckOrderProblem(r, codes) {
+  const kind = r?.operation?.kind;
+  if (kind === 'logic') return null;
+  const order = PRECHECK_ORDER[kind] ?? PRECHECK_ORDER.default;
+  const at = codes.map((c) => order.indexOf(orderSlot(c))).filter((i) => i >= 0);
+  return at.every((v, i) => i === 0 || v > at[i - 1]) ? null
+    : `Fix steps: the module runs ${kind === 'delete' ? "a delete's" : 'this'} pre-check in this order: ${order.join(', ')} (count is count_listed or count_filter; end is delete_test or keep_test).`;
+}
+/**
+ * s50b: a whole pre-check's codes in the module's order, for this request's kind. Pages builds no rerun from it: it
+ * is what a scenario's (and a test's) made-up rerun_manifest lists, as `sb manifest` would.
+ */
+export function precheckCodes(r) {
   const kind = r?.operation?.kind;
   // s40 (O33): a logic run's pre-check, in its own order.
-  if (kind === 'logic') {
-    const codes = LOGIC_PRECHECK_STEPS.map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
-    return { ...r, page: 'precheck', steps: codes.map((code) => ({ code })) };
-  }
-  const reads = kind === 'delete' ? [...DELETE_PRECHECK_STEPS.slice(0, 3), 'login_can_delete']
-    : kind === 'undelete' ? [...UNDELETE_PRECHECK_STEPS, 'login_can_change'] : ['login_can_change'];
-  // s39: an undelete counts with check_in_bin (in reads), never count_listed or count_filter.
-  const codes = [...(kind === 'undelete' ? [] : [count]), ...reads, 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo',
-    keepsTestRecords(r) ? 'keep_test' : 'delete_test'];
-  return { ...r, page: 'precheck', steps: codes.map((code) => ({ code })) };
+  if (kind === 'logic') return LOGIC_PRECHECK_STEPS.map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
+  const slot = { count: r?.selected_by?.kind === 'filter' ? 'count_filter' : 'count_listed', end: keepsTestRecords(r) ? 'keep_test' : 'delete_test' };
+  return (PRECHECK_ORDER[kind] ?? PRECHECK_ORDER.default).map((c) => slot[c] ?? c);
+}
+
+/**
+ * The pre-check and rehearsal that "Run the pre-check and rehearsal again" runs, listed in full beneath it.
+ * s50b (data runs' s48g item 1): its steps are rerun_manifest.steps' codes, never pages' own list, and its manifest is
+ * rerun_manifest. Null when the request has no rerun_manifest with a steps list (the rerun isn't offered then).
+ */
+export function rerunRequest(r) {
+  const { rerun_manifest: rm, manifest: _m, ...rest } = r ?? {};
+  if (!isPlain(rm) || !Array.isArray(rm.steps)) return null;
+  return { ...rest, page: 'precheck', steps: rm.steps.map((s) => ({ code: s?.code })), manifest: rm };
 }
 export const RERUN_LABEL = 'Run the pre-check and rehearsal again';
+
+/**
+ * s50b (data runs' s48c and s48g items 3 and 4): a run's reason that is the module's refusal before step 1, with
+ * nothing run: 'written' when its data operation has already written (no rerun, ever), 'nothing_ran' for the rest
+ * ("nothing ran: …", a missing or differing manifest, rerun_manifest or base_manifest), else null.
+ */
+export function moduleRefusal(reason) {
+  if (typeof reason !== 'string') return null;
+  if (/the data operation has already written/.test(reason)) return 'written';
+  // Anywhere in the helper's summary ("sf_run <id>: failed: <why>", the why cut at 160 characters).
+  return /\bnothing ran\b/.test(reason) ? 'nothing_ran' : null;
+}
+export const MODULE_REFUSAL_LINES = {
+  nothing_ran: 'Nothing ran: the run was refused before its first step.',
+  written: 'Nothing ran: the data operation has already written, so "Run the pre-check and rehearsal again" is never offered for it; a rerun would replace the backup its undo puts back from.',
+};
 
 /** The correction page's "Still valid, not run again": [{ check, passed_at }]. */
 export const stillValid = (r) => (r?.page === 'correction' && Array.isArray(r.changed?.still_valid) ? r.changed.still_valid : []);
@@ -843,12 +692,12 @@ export function cannotUndoLines(r) {
 }
 
 /** s38 (O25): the keys of a pre-check's result.reads, and of its knock_on_counts. s49 (6.pg2a): an upsert's blank_fields. */
-export const READS_KEYS = ['knock_on_counts', 'undo_until', 'days_left', 'blank_fields'];
+export const READS_KEYS = ['knock_on_counts', 'undo_until', 'blank_fields'];
 /** s49 (6.pg2a): a field's API name in an upsert's reads.blank_fields, and how many fields it may name. */
 const API_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 export const BLANK_FIELDS_MAX = 800;
 export const KNOCK_ON_KEYS = ['children', 'links_blanked', 'links_blocking'];
-/** The recycle bin keeps a record 15 days, so an undelete has 0 to 15 days left. */
+/** The recycle bin keeps a record 15 days (Salesforce's fixed period): a delete's undo_until, for a restore by hand. */
 export const RECYCLE_BIN_DAYS = 15;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 /** The date part names a real day (Date.parse rolls 2026-02-30 over to 2 March). */
@@ -861,14 +710,14 @@ const realDate = (s) => {
 /**
  * s38 (O25): why a pre-check's result.reads can't be kept, or null. Its shape, by the operation (kind):
  * a delete reads {knock_on_counts: {children, links_blanked, links_blocking}, undo_until}, each count a whole number
- * 0 or more and undo_until an ISO date and time with its zone (when the recycle bin empties); an undelete reads
- * {days_left}, a whole number 0 to 15. s49 (6.pg2a, data runs' Q6): an upsert reads exactly {blank_fields: {field: n}},
- * each field an API name and n the records whose empty cell would clear a value the org holds, 1 or more; no field
- * names none. Nothing else, and only from a delete's, an undelete's or an upsert's pre-check.
+ * 0 or more and undo_until an ISO date and time with its zone (s48d: until when the recycle bin keeps them, for a
+ * restore by hand). s49 (6.pg2a, data runs' Q6): an upsert reads exactly {blank_fields: {field: n}}, each field an API
+ * name and n the records whose empty cell would clear a value the org holds, 1 or more; no field names none. Nothing
+ * else, and only from a delete's or an upsert's pre-check. s51: no undelete, so no days_left (the helper refuses it).
  */
 export function readsProblem(reads, kind) {
-  if (!['delete', 'undelete', 'upsert'].includes(kind)) return "reads come only from a delete's, an undelete's or an upsert's pre-check; leave them out.";
-  if (!isPlain(reads)) return 'reads must be an object: {knock_on_counts, undo_until} on a delete, {days_left} on an undelete, {blank_fields} on an upsert.';
+  if (!['delete', 'upsert'].includes(kind)) return "reads come only from a delete's or an upsert's pre-check; leave them out.";
+  if (!isPlain(reads)) return 'reads must be an object: {knock_on_counts, undo_until} on a delete, {blank_fields} on an upsert.';
   if (kind === 'upsert') {
     const extra = Object.keys(reads).filter((k) => k !== 'blank_fields');
     if (extra.length) return `reads on an upsert has blank_fields only; leave out ${extra.join(', ')}.`;
@@ -880,29 +729,25 @@ export function readsProblem(reads, kind) {
     }
     return null;
   }
-  const want = kind === 'delete' ? ['knock_on_counts', 'undo_until'] : ['days_left'];
+  const want = ['knock_on_counts', 'undo_until'];
   const extra = Object.keys(reads).filter((k) => !want.includes(k));
-  if (extra.length) return `reads on ${kind === 'delete' ? 'a delete' : 'an undelete'} has ${want.join(' and ')} only; leave out ${extra.join(', ')}.`;
+  if (extra.length) return `reads on a delete has ${want.join(' and ')} only; leave out ${extra.join(', ')}.`;
   const lacking = want.filter((k) => reads[k] === undefined);
-  if (lacking.length) return `reads on ${kind === 'delete' ? 'a delete' : 'an undelete'} needs ${lacking.join(' and ')}.`;
-  if (kind === 'delete') {
-    const k = reads.knock_on_counts;
-    if (!isPlain(k) || Object.keys(k).length !== KNOCK_ON_KEYS.length || !KNOCK_ON_KEYS.every((x) => count0(k[x]))) {
-      return 'reads.knock_on_counts must be exactly {children, links_blanked, links_blocking}, each a whole number, 0 or more.';
-    }
-    if (typeof reads.undo_until !== 'string' || !ISO_TIME.test(reads.undo_until) || Number.isNaN(Date.parse(reads.undo_until)) || !realDate(reads.undo_until)) {
-      return 'reads.undo_until must be an ISO date and time with its zone, e.g. 2026-12-12T09:30:00Z: when the recycle bin empties.';
-    }
-    return null;
+  if (lacking.length) return `reads on a delete needs ${lacking.join(' and ')}.`;
+  const k = reads.knock_on_counts;
+  if (!isPlain(k) || Object.keys(k).length !== KNOCK_ON_KEYS.length || !KNOCK_ON_KEYS.every((x) => count0(k[x]))) {
+    return 'reads.knock_on_counts must be exactly {children, links_blanked, links_blocking}, each a whole number, 0 or more.';
   }
-  const d = reads.days_left;
-  return Number.isInteger(d) && d >= 0 && d <= RECYCLE_BIN_DAYS ? null : `reads.days_left must be a whole number from 0 to ${RECYCLE_BIN_DAYS}.`;
+  if (typeof reads.undo_until !== 'string' || !ISO_TIME.test(reads.undo_until) || Number.isNaN(Date.parse(reads.undo_until)) || !realDate(reads.undo_until)) {
+    return 'reads.undo_until must be an ISO date and time with its zone, e.g. 2026-12-12T09:30:00Z: until when the recycle bin keeps them.';
+  }
+  return null;
 }
 
 /**
  * s38 (O25): what a pre-check read, for its page, from its run's result.reads: {knock_on: [sentences], undo_until
- * (an ISO time, which the page writes in local time), days_left (a sentence)}, or null when there are none, the page
- * isn't a pre-check or correction, or the reads are malformed (never half drawn).
+ * (an ISO time, which the page writes in local time: until when the recycle bin keeps them, for a restore by hand)},
+ * or null when there are none, the page isn't a pre-check or correction, or the reads are malformed (never half drawn).
  */
 export function readsView(r, run) {
   if (!['precheck', 'correction'].includes(r?.page) || run?.reads === undefined) return null;
@@ -910,9 +755,6 @@ export function readsView(r, run) {
   // s49 (6.pg2a): an upsert's blank_fields reach the page through manifest.counts (6.pg2b), never drawn here.
   if (kind === 'upsert' || readsProblem(run.reads, kind)) return null;
   const x = run.reads;
-  if (kind === 'undelete') {
-    return { knock_on: [], undo_until: null, days_left: `${n(x.days_left)} ${plural(x.days_left, 'day')} left before Salesforce empties the recycle bin.` };
-  }
   const k = x.knock_on_counts;
   return {
     knock_on: [
@@ -921,7 +763,6 @@ export function readsView(r, run) {
       `${n(k.links_blocking)} ${plural(k.links_blocking, 'link')} on other records would stop the delete.`,
     ],
     undo_until: x.undo_until,
-    days_left: null,
   };
 }
 
@@ -1109,16 +950,158 @@ export const checksExpired = (evidence, now = Date.now()) => {
   return v !== null && Date.parse(v) <= now;
 };
 
-/** "This run will:" as [{ group, steps: [{ code, org, text }] }], in the agreed group order; unknown codes are dropped. */
+// ---------------------------------------------------------------------------
+// s50 (6.pg2b, spec 17.28.1): request.manifest, the module's own account of the run (data runs' share, version 1)
+// ---------------------------------------------------------------------------
+
+export const MANIFEST_KEYS = ['version', 'orgs', 'identity_line', 'steps', 'reads', 'writes', 'counts', 'pc', 'alfred'];
+export const MANIFEST_COUNT_KEYS = ['records', 'update', 'create', 'children_deleted', 'links_blanked', 'links_blocking', 'fields_blanked'];
+const SB_MANIFEST = 'run `sb manifest <request.json>` on the request and put its output in';
+/** Every string anywhere in a value, for "says production anywhere". */
+const strings = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(strings) : isPlain(v) ? Object.values(v).flatMap(strings) : []);
+const onlyKeys = (o, keys) => isPlain(o) && Object.keys(o).every((k) => keys.includes(k)) && keys.every((k) => Object.hasOwn(o, k));
+const orgsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length
+  && a.every((o, i) => onlyKeys(o, ['alias', 'role', 'org_type']) && o.alias === b[i]?.alias && o.role === b[i]?.role && o.org_type === b[i]?.org_type);
+
+/**
+ * Why `m` isn't a version 1 manifest of request `r` (the share's refusal list), one sentence each; [] when it is.
+ * `key` names it in the sentences: manifest, rerun_manifest or base_manifest.
+ */
+export function manifestShapeProblems(m, r, key = 'manifest') {
+  const fix = (what) => `Fix ${key}: ${what}; ${SB_MANIFEST} request.${key}. ${NO_LINK}`;
+  if (!isPlain(m)) return [`Add ${key}: ${SB_MANIFEST} request.${key}; the page shows the steps and what the run reads and writes from it. ${NO_LINK}`];
+  const out = [];
+  if (m.version !== 1) out.push(fix('version must be 1'));
+  const extra = Object.keys(m).filter((k) => !MANIFEST_KEYS.includes(k));
+  if (extra.length) out.push(fix(`leave out ${extra.join(', ')}: version 1 has only ${MANIFEST_KEYS.join(', ')}`));
+  if (!orgsEqual(m.orgs, r?.orgs)) out.push(fix("orgs must be the request's orgs, {alias, role, org_type}, in the same order"));
+  if (!text(m.identity_line)) out.push(fix('identity_line must be the line shown before step 1'));
+  const want = (Array.isArray(r?.steps) ? r.steps : []).map((s) => s?.code);
+  const ms = Array.isArray(m.steps) ? m.steps : null;
+  if (!ms || ms.length !== want.length || ms.some((s, i) => !onlyKeys(s, ['code', 'group', 'text']) || s.code !== want[i])) {
+    out.push(fix(`steps must be one {code, group, text} per request step, in order: ${want.join(', ') || 'none'}`));
+  } else if (ms.some((s) => !text(s.text) || !text(s.group))) out.push(fix('every step needs its text and its group'));
+  const aliases = (Array.isArray(r?.orgs) ? r.orgs : []).map((o) => o?.alias);
+  for (const k of ['reads', 'writes']) {
+    if (!Array.isArray(m[k]) || m[k].some((x) => !onlyKeys(x, ['org', 'what']) || !aliases.includes(x.org) || !text(x.what))) {
+      out.push(fix(`${k} must be a list of {org, what}, each org one of the request's aliases and what its words`));
+    }
+  }
+  const c = m.counts;
+  const countsOk = isPlain(c) && Object.entries(c).every(([k, v]) => (k === 'fields_blanked'
+    ? isPlain(v) && Object.values(v).every(count0) : MANIFEST_COUNT_KEYS.includes(k) && count0(v)));
+  if (!countsOk) out.push(fix(`counts must be an object of whole numbers of 0 or more, keyed ${MANIFEST_COUNT_KEYS.slice(0, -1).join(', ')}, and fields_blanked {field: n}`));
+  const pc = m.pc;
+  if (!onlyKeys(pc, ['files', 'file_of_rows']) || !Array.isArray(pc.files) || !pc.files.every((f) => typeof f === 'string')
+    || !(pc.file_of_rows === null || typeof pc.file_of_rows === 'string')) {
+    out.push(fix('pc must be {files, file_of_rows}: files a list of names, file_of_rows a full path or null'));
+  }
+  if (!Array.isArray(m.alfred) || !m.alfred.length || !m.alfred.every(text)) out.push(fix('alfred must list at least one thing the run sends to Alfred'));
+  // Share item 6: never "production" for a run on sandboxes only.
+  // The request's own names (its object, fields and the file's path) don't count: Production_Line__c is a name, not a
+  // claim about the org (cold review).
+  const prodOrg = (Array.isArray(r?.orgs) ? r.orgs : []).some((o) => o?.org_type === 'production');
+  const op = isPlain(r?.operation) ? r.operation : {};
+  const names = [op.object, op.field, ...(Array.isArray(op.fields) ? op.fields : [])].filter((x) => typeof x === 'string' && x.length);
+  const said = isPlain(pc) ? strings({ ...m, pc: { files: pc.files } }) : strings(m);
+  if (!prodOrg && said.some((s) => /production/i.test(names.reduce((t, x) => t.split(x).join(''), s)))) {
+    out.push(fix('it says production, but no org in the request is production'));
+  }
+  return out;
+}
+/** A correction's request as it returns to its base page: its own steps back (switchboard_record_run_evidence). */
+const baseOf = (r) => ({ ...r, steps: Array.isArray(r?.base_steps) ? r.base_steps : r?.steps });
+/**
+ * s50 (spec 17.28.1 item 1, 17.28.2, 17.28.3, 17.29.7 item 5): every problem with a request's manifests, [] when none.
+ * - manifest, of the request itself. A pretend request may leave it out (the module builds one; 17.29.4 item 1).
+ * - rerun_manifest, on a data operation only: the manifest of rerunRequest(r), the run "Run the pre-check and
+ *   rehearsal again" asks for (s48g).
+ * - base_manifest, on a correction only: the manifest of the page it returns to, with its own steps (base_steps).
+ */
+export function manifestProblems(r) {
+  return [...ownManifestProblems(r), ...rerunManifestProblems(r)];
+}
+/** manifestProblems without the rerun's: whether the page can show this request's steps and section at all. */
+export function ownManifestProblems(r) {
+  if (!isPlain(r)) return [];
+  const out = [];
+  // A data operation's correction keeps its rerun_manifest for when it returns (checked there by the correction tool).
+  if (r.rerun_manifest !== undefined && !['dataop', 'correction'].includes(r.page)) {
+    out.push(`Leave rerun_manifest out: only a data operation, or its correction, carries one. ${NO_LINK}`);
+  }
+  if (r.base_manifest !== undefined && r.page !== 'correction') out.push(`Leave base_manifest out: only a correction carries one. ${NO_LINK}`);
+  const pretend = isPretendRequest(r);
+  if (pretend && r.manifest === undefined) return out;
+  out.push(...manifestShapeProblems(r.manifest, r));
+  // The module drops each missing extra manifest of a pretend request on its own (cold review).
+  if (r.page === 'correction' && !(pretend && r.base_manifest === undefined)) {
+    out.push(...manifestShapeProblems(r.base_manifest, baseOf(r), 'base_manifest'));
+  }
+  return out;
+}
+/** A data operation's rerun_manifest problems: without a valid one, "Run the pre-check and rehearsal again" isn't offered. */
+export function rerunManifestProblems(r) {
+  if (!isPlain(r) || r.page !== 'dataop' || (isPretendRequest(r) && (r.manifest === undefined || r.rerun_manifest === undefined))) return [];
+  const out = [];
+  // s50b (data runs' question a): the rerun runs the pre-check's rehearsal, so the data operation names the rehearsal
+  // sandbox, as its pre-check did (the queue tool checks it is the same one).
+  if (!rehearsalOrg(r) || rehearsalOrg(r).org_type !== 'sandbox') {
+    out.push(`Add the rehearsal sandbox to orgs (role rehearsal, org_type sandbox), the one its pre-check named: "Run the pre-check and rehearsal again" rehearses there. ${NO_LINK}`);
+  }
+  const rerun = rerunRequest(r);
+  if (!rerun) return [...out, ...manifestShapeProblems(r.rerun_manifest, r, 'rerun_manifest')];
+  out.push(...manifestShapeProblems(r.rerun_manifest, rerun, 'rerun_manifest'));
+  // Its steps are the module's whole pre-check, in its order: the pre-check page's own step rules, as rerun_manifest's.
+  const stepRule = /^(Fix steps|Add steps|Add the delete's pre-check steps|Add the keep_test step)/;
+  const stepProblems = requestProblems(rerun, { manifest: false }).filter((p) => stepRule.test(p)).map((p) => `rerun_manifest: ${p}`);
+  out.push(...stepProblems);
+  // Whole: the module refuses a rerun that isn't its whole pre-check (cold review). Checked against its list, never
+  // used to build the rerun's steps. A logic run's own rules already say so.
+  const want = precheckCodes(r);
+  if (!stepProblems.length && r.operation?.kind !== 'logic' && rerun.steps.map((s) => s.code).join() !== want.join()) {
+    out.push(`Fix rerun_manifest: its steps must be the module's whole pre-check, ${want.join(', ')}; run sb manifest again. ${NO_LINK}`);
+  }
+  return out;
+}
+/** The manifest when it is valid for this request, else null. */
+const goodManifest = (r) => (manifestShapeProblems(r?.manifest, r).length ? null : r.manifest);
+
+/**
+ * "What this run reads and writes" (share item 3), in the module's words and order, or null without a valid manifest
+ * (the page then says why, never an empty section). The count words are the module's manifestLines words.
+ */
+const COUNT_WORDS = { records: 'records to change', update: 'to update', create: 'to create', children_deleted: 'children deleted with them',
+  links_blanked: 'links cleared', links_blocking: 'links blocking the delete' };
+export function manifestView(r) {
+  const m = goodManifest(r);
+  if (!m) return null;
+  const counts = Object.entries(m.counts).map(([k, v]) => (k === 'fields_blanked'
+    ? `fields an empty cell blanks: ${Object.entries(v).map(([f, x]) => `${f} on ${n(x)}`).join(', ') || 'none'}` : `${COUNT_WORDS[k]}: ${n(v)}`));
+  return [
+    ...m.reads.map((x) => `Reads in ${x.org}: ${x.what}`),
+    ...m.writes.map((x) => `Writes in ${x.org}: ${x.what}`),
+    ...(counts.length ? [`Known before you approve: ${counts.join('; ')}`] : []),
+    `On your PC: ${m.pc.files.join(', ')}${m.pc.file_of_rows ? `; the file of rows read from ${m.pc.file_of_rows}` : ''}`,
+    `To Alfred: ${m.alfred.join('; ')}`,
+    m.identity_line,
+  ];
+}
+
+/**
+ * "This run will:" as [{ group, steps: [{ code, org, text }] }]. s50: each step's text and heading are the module's,
+ * manifest.steps[i] word for word, the groups in the order the steps reach them. The org pill comes from the code
+ * alone (a rehearsal step can never show a target pill), worded by the target's org_type. Without a valid manifest
+ * there are no step texts: text is null, under pages' own group names (a pretend request with no manifest).
+ */
 export function groupedSteps(r) {
-  const groups = GROUPS[r?.page] ?? [];
-  const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => {
+  const m = goodManifest(r);
+  const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s, i) => {
     const def = stepDef(s?.code, r.page);
-    // The org comes from the step code alone, so a rehearsal step can never show a Production pill.
-    // s45: the kind's own words where it has them (stepText), the group and org always the code's.
-    return def ? { code: s.code, group: def.group, org: def.org, text: stepText(s, r) } : null;
+    if (!def) return null;
+    return { code: s.code, org: orgWord(def.org, r), group: m ? m.steps[i].group : def.group, text: m ? m.steps[i].text : null };
   }).filter(Boolean);
-  return groups.map((group) => ({ group, steps: steps.filter((s) => s.group === group) })).filter((g) => g.steps.length);
+  const groups = [...new Set(steps.map((s) => s.group))];
+  return groups.map((group) => ({ group, steps: steps.filter((s) => s.group === group) }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1144,7 +1127,7 @@ export const RECORDS_QUERY = 'records';
 /** s30 (16.2): the label of a filter's sandbox query, there exactly when selected_by.sandbox_text is. */
 export const SANDBOX_RECORDS_QUERY = 'sandbox records';
 
-/** s37 (O29): the operations a file of rows may select for; update, delete and undelete pick existing records. */
+/** s37 (O29): the operations a file of rows may select for; an update and a delete pick existing records. */
 export const FILE_SELECT_KINDS = ['insert', 'upsert', 'multi'];
 /** s37 (O27): a file's SHA-256, 64 lower-case hex characters. */
 export const FILE_SHA256 = /^[0-9a-f]{64}$/;
@@ -1260,6 +1243,8 @@ export function requestProblems(r, opts = {}) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return [`The request is missing. ${NO_LINK}`];
   const out = [];
   if (opts.real && r.simulation) out.push(`This request is marked as a simulation, so it can't reach a real page. ${NO_LINK}`);
+  // s51 (6.pg2c): the restores are gone, each refused in its own words and alone, since nothing else would help (cold review).
+  if (retiredKind(r)) return [...out, retiredKind(r) === 'undelete' ? NO_UNDELETE : NO_DELETE_UNDO];
   if (!PAGES.includes(r.page)) out.push(`Add page: one of ${PAGES.join(', ')}.`);
   if (!text(r.project_code)) out.push('Add project_code.');
   if (!text(r.problem?.label) || !text(r.problem?.sentence)) {
@@ -1438,9 +1423,6 @@ export function requestProblems(r, opts = {}) {
   if (r.page === 'check' && !text(r.interrupted?.run_tag)) out.push('Add interrupted: the run_tag of the interrupted run, when, and where it stopped.');
   if (r.page === 'check' && r.sample) out.push('Leave the sample out of a check: it only reads.');
   if (r.page === 'undo' && !text(r.undo_of?.run_tag)) out.push('Add undo_of: the run_tag of the run this undoes, and whether it stopped.');
-  if (undoHasDeadline(r) && (Number.isNaN(Date.parse(r.undo_of?.deadline ?? '')) || !text(r.undo_of?.deadline_reason))) {
-    out.push("Add undo_of.deadline and deadline_reason: a delete's undo ends when the records leave the recycle bin.");
-  }
   // The database sets the version (4.1); when both are sent, they must agree.
   if (r.page === 'correction' && typeof r.version === 'number' && typeof r.changed?.from_version === 'number' && r.version !== r.changed.from_version + 1) {
     out.push('Fix version: a correction is one version up from changed.from_version.');
@@ -1460,8 +1442,8 @@ export function requestProblems(r, opts = {}) {
       out.push("Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes.");
     }
   }
-  if (r.page === 'undo' && !undoHasDeadline(r) && (r.undo_of?.deadline !== undefined || r.undo_of?.deadline_reason !== undefined)) {
-    out.push("Leave undo_of.deadline out: only a delete's undo has a deadline; this one restores from the backup on the PC.");
+  if (r.page === 'undo' && (r.undo_of?.deadline !== undefined || r.undo_of?.deadline_reason !== undefined)) {
+    out.push('Leave undo_of.deadline out: an undo has no deadline; it restores from the backup on the PC.');
   }
   const c = r.counts ?? {};
   if (r.operation?.kind === 'upsert' && r.page !== 'undo' && (c.update ?? 0) + (c.create ?? 0) !== (c.total ?? c.expected)) {
@@ -1470,12 +1452,17 @@ export function requestProblems(r, opts = {}) {
   if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps) && r.operation.steps.reduce((a, s) => a + (s?.count ?? 0), 0) !== (c.total ?? c.expected)) {
     out.push("Fix counts: the steps' counts must add up to the total you type.");
   }
-  if (r.page === 'dataop' && r.operation?.kind === 'delete' && !text(r.undo?.deadline)) out.push('Add undo.deadline: the date the deleted records leave the recycle bin, read by the pre-check.');
-  if (r.page === 'dataop' && r.operation?.kind === 'undelete' && typeof r.operation?.days_left !== 'number') out.push('Add operation.days_left: the days before the recycle bin is emptied, read by the pre-check.');
-  if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps) && r.operation.steps.some((s) => !text(s?.object) || !OPERATIONS.includes(s?.kind) || s.kind === 'multi')) {
-    out.push('Fix operation.steps: each needs an object and an operation (update, insert, upsert, delete or undelete).');
+  // s51 (H1): a delete's undo is backup only, its restore by hand (the "Restore:" line).
+  // On a data operation the level is required, so a missing one gets this fix too (cold review), not the generic one.
+  const deleteLevel = r.operation?.kind === 'delete' && isPlain(r.undo) && r.undo.level !== 'backup_only'
+    && (r.page === 'dataop' || (['precheck', 'correction'].includes(r.page) && r.undo.level !== undefined));
+  if (deleteLevel) {
+    out.push("Fix undo.level: a delete's undo is backup_only: a restore is done by hand in the Salesforce Recycle Bin, from the backup on your PC.");
   }
-  if (['dataop', 'undo'].includes(r.page) && r.undo && !UNDO_LEVELS.includes(r.undo.level)) out.push(`Fix undo.level: one of ${UNDO_LEVELS.join(', ')}.`);
+  if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps) && r.operation.steps.some((s) => !text(s?.object) || !OPERATIONS.includes(s?.kind) || s.kind === 'multi')) {
+    out.push('Fix operation.steps: each needs an object and an operation (update, insert, upsert or delete).');
+  }
+  if (['dataop', 'undo'].includes(r.page) && r.undo && !UNDO_LEVELS.includes(r.undo.level) && !deleteLevel) out.push(`Fix undo.level: one of ${UNDO_LEVELS.join(', ')}.`);
   const steps = Array.isArray(r.steps) ? r.steps : [];
   if (!steps.length) out.push('Add steps: the step codes this run will take.');
   const groups = GROUPS[r.page] ?? [];
@@ -1484,23 +1471,14 @@ export function requestProblems(r, opts = {}) {
   if (keepsTestRecords(r) && codesHere.includes('delete_test')) out.push('Fix steps: a request that keeps its TEST records lists keep_test, not delete_test.');
   if (!keepsTestRecords(r) && codesHere.includes('keep_test')) out.push('Fix steps: keep_test needs keep_test_records true; otherwise the rehearsal lists delete_test.');
   if (keepsTestRecords(r) && r.page === 'precheck' && !codesHere.includes('keep_test')) out.push('Add the keep_test step: a request that keeps its TEST records says so in its rehearsal.');
-  // s38 (O25): a delete's and an undelete's own pre-check codes, only on that operation; its pre-check lists them all.
+  // s38 (O25): a delete's own pre-check codes, only on a delete; its pre-check lists them all.
   const opKind = r.operation?.kind;
   steps.forEach((s, i) => {
     if (DELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'delete') out.push(`Fix steps[${i}]: ${s.code} is for a delete's pre-check only.`);
-    if (UNDELETE_PRECHECK_STEPS.includes(s?.code) && opKind !== 'undelete') out.push(`Fix steps[${i}]: ${s.code} is for an undelete's pre-check only.`);
-    // s39 (O25 as closed at data runs' s13b): the records are in the recycle bin, so check_in_bin is the count.
-    if (opKind === 'undelete' && ['precheck', 'correction'].includes(r.page) && ['count_listed', 'count_filter'].includes(s?.code)) {
-      out.push(`Fix steps[${i}]: an undelete's pre-check counts with check_in_bin, not ${s.code}: the records are in the recycle bin.`);
-    }
   });
   if (r.page === 'precheck' && opKind === 'delete') {
     const missing = DELETE_PRECHECK_STEPS.filter((c) => !codesHere.includes(c));
     if (missing.length) out.push(`Add the delete's pre-check steps: ${andList(missing)}.`);
-  }
-  if (r.page === 'precheck' && opKind === 'undelete') {
-    const missing = UNDELETE_PRECHECK_STEPS.filter((c) => !codesHere.includes(c));
-    if (missing.length) out.push(`Add the undelete's pre-check steps: ${andList(missing)}.`);
   }
   if (['precheck', 'correction'].includes(r.page) && opKind === 'delete' && codesHere.includes('login_can_change')) {
     out.push("Fix steps: a delete's pre-check checks login_can_delete, not login_can_change.");
@@ -1516,8 +1494,19 @@ export function requestProblems(r, opts = {}) {
   } else if (CU_PAGES.includes(r.page) && opKind === 'delete' && !(Array.isArray(cu) && cu.length)) {
     out.push("Add undo.cannot_undo: at least one sentence in diagnosis's words saying what the undo can't put back; a delete always has some.");
   }
+  // s48d (data runs): the codes the module dropped, and a delete's rehearsed restore.
+  steps.forEach((s, i) => {
+    if (DROPPED_STEPS.includes(s?.code)) out.push(`Fix steps[${i}]: the module no longer runs ${s.code}; leave it out.`);
+    if (s?.code === 'rehearse_undo' && opKind === 'delete') out.push(`Fix steps[${i}]: a delete's rehearsal has no rehearse_undo (a delete has no undo run); leave it out.`);
+  });
+  // s50 (spec 17.28.3): a non-logic pre-check, or correction, lists its steps in the module's order.
+  if (['precheck', 'correction'].includes(r.page)) {
+    const p = precheckOrderProblem(r, codesHere);
+    if (p) out.push(p);
+  }
   steps.forEach((s, i) => {
     const def = stepDef(s?.code, r.page);
+    if (!def && DROPPED_STEPS.includes(s?.code)) return;
     if (!def) out.push(`Fix steps[${i}]: ${JSON.stringify(s?.code ?? null)} is not a known step code.`);
     else if (groups.length && !groups.includes(def.group)) out.push(`Fix steps[${i}]: ${s.code} doesn't belong on a ${r.page} page.`);
     else if (s.code === 'skip_edited' && r.page !== 'undo') out.push(`Fix steps[${i}]: skip_edited is for the undo page only.`);
@@ -1546,7 +1535,7 @@ export function requestProblems(r, opts = {}) {
     const allowed = new Set(correctionCodes(r, r.changed.edit_kind));
     // s34: a rehearsal that keeps its TEST records ends with keep_test where it would delete them.
     if (allowed.has('delete_test')) allowed.add('keep_test');
-    // s38 (O25): a delete's or an undelete's own codes rerun with the count or the login check.
+    // s38 (O25): a delete's own codes rerun with the count or the login check.
     Object.entries(KIND_STEP_CHECKS).forEach(([code, check]) => { if (reruns.includes(check)) allowed.add(code); });
     steps.forEach((s, i) => {
       if (STEPS[s?.code] && reruns.length && !allowed.has(s.code)) out.push(`Fix steps[${i}]: a ${r.changed.edit_kind} edit doesn't run ${s.code} again.`);
@@ -1561,6 +1550,9 @@ export function requestProblems(r, opts = {}) {
   }
   if (r.page === 'correction' && r.changed === undefined) out.push('Add changed: a correction page shows what changed.');
   out.push(...logicProblems(r), ...removePageProblems(r));
+  // s50 (spec 17.28.1 item 1): the module's manifest(s). opts.manifest false: the caller checks them itself, on the
+  // request as it will be stored (correct_switchboard_run_request).
+  if (opts.manifest !== false) out.push(...manifestProblems(r));
   return out;
 }
 

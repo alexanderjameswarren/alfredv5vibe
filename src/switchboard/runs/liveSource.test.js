@@ -103,6 +103,12 @@ test("a rerun is never the write: pending, the page waits; finished, the link of
   expect(done.request.rerun_pending).toBeUndefined();
   const write = { ...rerun, rerun: false };
   expect((await liveRunSource(TOKEN, preview({ run: write }), deps(fakeFetch({}))).load()).run).toEqual(write);
+  // s51 (spec 17.30.5 B): a finished rerun comes back as rerun_run, so the page can show how it ended; a pending one doesn't.
+  expect(pending.rerun_run).toBeNull();
+  expect(done.rerun_run).toEqual({ ...rerun, finished_at: expect.any(String) });
+  const unstarted = await liveRunSource(TOKEN, preview({ run: { ...rerun, picked_up_at: null, not_started: true } }), deps(fakeFetch({}))).load();
+  expect(unstarted.rerun_run).toMatchObject({ not_started: true });
+  expect((await liveRunSource(TOKEN, preview({ run: write }), deps(fakeFetch({}))).load()).rerun_run).toBeNull();
 });
 
 describe('the review source', () => {

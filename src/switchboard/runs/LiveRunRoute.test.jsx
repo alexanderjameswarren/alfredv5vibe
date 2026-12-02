@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ReviewRoute, RunRoute } from './LiveRunRoute';
 import { RunErrorBoundary } from './look';
-import { REVIEW_SCENARIOS, SCENARIOS } from './simulation';
+import { REVIEW_SCENARIOS, SCENARIOS, withManifests } from './simulation';
 
 const TOKEN = 'b'.repeat(64);
 const LINK = '11111111-2222-4333-8444-555555555555';
@@ -25,7 +25,8 @@ function fakeFetch(byRoute) {
 }
 
 const runPreview = (over = {}) => {
-  const request = { ...SCENARIOS['dataop-update'].build(Date.now()).request, simulation: false, ...(over.request ?? {}) };
+  // s50: a request carries the module's manifests (here the scenario's hand-written ones).
+  const request = withManifests({ ...SCENARIOS['dataop-update'].build(Date.now()).request, simulation: false, ...(over.request ?? {}) });
   // total_count 45: the scenario's counts.total, so the count shown is the count sent.
   return { ok: true, link_id: LINK, fingerprint: 'fp-1', total_count: 45, link: { version: 1, current: true }, sample: null, run: null, ...over, request };
 };

@@ -41,7 +41,7 @@ describe('every scenario renders through /run-sim/:scenario', () => {
     await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
     expect(screen.getByTestId('run-simulation')).toBeInTheDocument();
     expect(screen.getByTestId('run-problem')).toBeInTheDocument();
-    // "This run will:" on every page but a closed undo, which runs nothing and says why instead.
+    // "This run will:" on every page but one not offered (s51), which runs nothing and says why instead.
     expect(Boolean(screen.queryByTestId('run-will')) || Boolean(screen.queryByTestId('run-undo-closed'))).toBe(true);
     // The action and the red bar together, or neither; with the desktop not ready, never an action.
     expect(Boolean(screen.queryByTestId('run-approval-required'))).toBe(hasAction());
@@ -79,7 +79,15 @@ describe('simulation', () => {
     // s28: a pretend scenario's kind is 'pretend', and only when its request carries pretend.
     expect(s.kind).toBe(SCENARIOS[name].kind ?? 'sim');
     const page = await s.load();
-    expect(requestProblems(page.request)).toEqual([]);
+    // s50: a scenario made without its manifest, or with a wrong rerun_manifest, is refused for exactly that; s51: so
+    // is a retired kind (a delete's undo, queued before the restores went).
+    const why = SCENARIOS[name].noManifest ? /^Add (rerun_)?manifest:/ : SCENARIOS[name].manifests ? /^(Fix )?rerun_manifest/
+      : SCENARIOS[name].retired ? /^A delete has no undo run: a restore is done by hand/ : null;
+    const problems = requestProblems(page.request);
+    if (why) {
+      expect(problems.length).toBeGreaterThan(0);
+      problems.forEach((p) => expect(p).toMatch(why));
+    } else expect(problems).toEqual([]);
     expect(page.request.simulation).toBe(true);
     // The real source refuses it.
     expect(requestProblems(page.request, { real: true })[0]).toMatch(/simulation/);
@@ -226,11 +234,11 @@ describe('simulation', () => {
   });
 });
 
-describe("s38: a delete's and an undelete's pretend pre-check could back its data operation, as 259's queue compares them", () => {
+describe("s38: a delete's pretend pre-check could back its data operation, as 259's queue compares them", () => {
   // 259 (switchboard_queue_run_request): the operation, the selection minus its sandbox filter, and the counts minus
   // total, expected, skipped and undo_up_to must all match; nulls count as left out.
   const strip = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k, v]) => !keys.includes(k) && v !== null && v !== undefined));
-  test.each([['pretend-precheck-delete', 'dataop-delete'], ['pretend-precheck-undelete', 'dataop-undelete']])('%s backs %s', (pre, op) => {
+  test.each([['pretend-precheck-delete', 'dataop-delete']])('%s backs %s', (pre, op) => {
     const now = Date.now();
     const p = SCENARIOS[pre].build(now).request;
     const d = SCENARIOS[op].build(now).request;
