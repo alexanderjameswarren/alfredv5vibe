@@ -4435,4 +4435,58 @@ There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's 
     - Its point about an undo page's rerun doesn't apply. An undo never expires, on the page (pageExpired) or in consume (263:866), so it never offers or accepts a rerun.
   - **Deployed 2026-12-01, holding db:deploy (then released):** mcp v251 and switchboard-runner v40. Both are ACTIVE and answer.
 
+### 17.32 s55: 267, the code review's org from the target's org_type (the hub, from data runs; 2026-12-02)
+
+A logic run on a sandbox target (data runs' W6f, a logic walk on the actblue sandbox) showed its code review as production evidence. 267 fixes that, and has to be live before W6f. Data runs fixes its own copy (precheck.mjs:394).
+
+#### 17.32.1 What s55 found (read only)
+
+- **Where the label comes from now: only two places, both one literal.** On 2026-12-02 the live bodies were their last migrations' text exactly:
+  - switchboard_queue_run_request = 263's (prosrc md5 2a867195). At 263:314 a logic data operation's code_review entry is written with `'org', 'production'`.
+  - switchboard_correct_run_request = 266's (md5 4091b2c2). At 266:156 a data operation's code correction writes its new code_review entry the same way.
+- **switchboard_record_run_evidence** writes each check's org from the run's result (the module's own word) and takes only production or sandbox. 267 doesn't change it.
+- **No code reads a code_review entry's org.**
+  - The runner's SF_RUN_ORGS (core.ts:899) takes production or sandbox from the module's checks.
+  - runContract's STEPS orgs are code words that orgWord maps by org_type, as the run page does (6.pg2b).
+  - So no change in runContract, the runner or mcp.
+- **No stored entry needs repair:** all 6 code_review entries in switchboard_run_requests were on production targets (get_sql_read).
+
+#### 17.32.2 267 (numbered by claims.cmd number-migration; queued for its dry run, not applied)
+
+- **Both functions are restated** from their live text, 263's and 266's. The only change is the code_review entry's org:
+  - `'sandbox'` when the first object in request.orgs with role target has org_type sandbox, the org runContract's targetWord reads;
+  - `'production'` otherwise, a request with no target included, as on the run page.
+  - In each function the label is read from p_request, the request as queued or as corrected. A correction can't change the orgs: they are outside c_words and c_run, and 252's rule only lets a rehearsal org be added.
+- **Grants restated:** revoke from public and anon, execute to authenticated. Each function gets one "267:" comment sentence, added once.
+- **The smoke block (undone),** for a sandbox target and a production target: the queued data operation's code_review entry, and the new one a code correction writes, say the target's word. Then conformance.
+- **s55 stopped at the plan guard.** Restating 263's queue touches switchboard_run_samples (it moves the pre-check's sample to the data operation), and the scope's SQL list didn't name that table. s55b ran with it in scope.
+
+#### 17.32.3 Test 18 (supabase/tests/sb3_pages-h6v/18_org_type_label_test.sql; queued only after 267 is applied)
+
+For each target (sandbox, production), one pre-check with the rehearsal sandbox. The test checks:
+- the data operation's code_review label, with the target listed first and listed after the rehearsal (the label is the target's, by role);
+- that each entry keeps its own org (rehearsal and tests sandbox, beside a production code review);
+- the code correction's new label, with the old entry voided;
+- that every code_review entry made says production or sandbox;
+- the comments, the grants (anon none) and conformance.
+
+Everything is undone; the result comes back through set_config.
+
+#### 17.32.4 Cold review (one round, a fresh read-only agent, before queueing)
+
+Nothing blocking. It diffed both bodies against 263 and 266 (one hunk each), traced every refusal the smoke block and test 18 could hit, and confirmed the expected counts (8 and 6).
+- **Taken:**
+  - the first data operation is queued with the target listed first and the rehearsal after, so a label taken from the first or the last org fails a check;
+  - the label reads the first target, as targetWord does, rather than any target.
+- **Noted in the header:** with no target the label is production, as on the run page.
+- **Later, not this step:** the queue compares a data operation's target with its pre-check's by alias only (263:717-725), so a data operation could re-type a production target as a sandbox under the same alias. Its code review would then say sandbox beside production checks. Comparing {alias, org_type} would close it; the tool's runContract probably refuses it first (not traced).
+
+#### 17.32.5 Applied (s55c, 2026-12-02)
+
+- **267 applied:** run 6a1fbe10-16e3-482f-b170-23283c1b48fb, CONFORMANT.
+- **Live bodies are 267's exactly** (get_sql_read, prosrc md5), and both comments carry the "267:" sentence:
+  - switchboard_queue_run_request 8620d2d5e736e134ec22aaabe1632851;
+  - switchboard_correct_run_request c6f7c9a9747b5959e3b2a75b8c08778d.
+- **Test 18 queued with --test:** action 7908039e-095c-4e7c-b129-aacc77906a2e. Its result is not in yet.
+
 

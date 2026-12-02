@@ -453,6 +453,28 @@ Scope of this step:
 - SQL: switchboard_actions (one read-only check with get_sql_read; no db: items)
 Estimated run: 20m
 
+s55 (267, the code-review evidence's org from the target's org_type): stopped at the plan guard.
+- **Found:** switchboard_queue_run_request (live = 263's body) and switchboard_correct_run_request (live = 266's) each write `'org', 'production'` into a data operation's code_review entry. switchboard_record_run_evidence takes the module's own org. No code reads that entry's org, so nothing in code changes. No stored entry needs repair: all 6 are on production targets.
+- **Done:** db:fn claims for both functions; number-migration gave 267 (db:migration:267 held). 267 built and parsed in the scratchpad (9 statements, 4 PL/pgSQL bodies, brackets balanced); the only change from 263 and 266 is the label.
+- **Blocked:** writing 267 touches switchboard_run_samples (263's queue moves the pre-check's sample to the data operation), which the scope's SQL list doesn't name. Nothing written to 267, test 18 or the spec; the _pending_ file is still there.
+
+s55b (spec 17.32): 267 and test 18 written; both parse (DO and function bodies) with balanced brackets; the _pending_ file deleted.
+- **Cold review:** nothing blocking. Taken: the label reads the first target, as targetWord does; test 18 queues a data operation with the target first and the rehearsal after. Later: the queue compares targets by alias only (17.32.4).
+- **267 queued for its dry run** as action beb7f179-bea1-4206-96bf-1d9ebb506597. Not applied. Test 18 isn't queued: it waits for 267.
+- **Held:** db:fn:switchboard_queue_run_request, db:fn:switchboard_correct_run_request, db:migration:267 (Checkpoint releases them).
+
+s55c (spec 17.32.5): 267 applied (run 6a1fbe10, CONFORMANT). Both live bodies are 267's exactly (prosrc md5), with their "267:" comments. Test 18 queued with --test as action 7908039e-095c-4e7c-b129-aacc77906a2e; its result is not in yet. The db: claims are released.
+
+Next: Alex's Checkpoint (267, test 18, spec, progress), then C2 (6.pg1), once its gates are met (spec 14.2):
+
+Scope of this step:
+- create: nothing
+- update: supabase/functions/_shared/tools/switchboard.ts, supabase/functions/_shared/tools/switchboard.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp
+- SQL: switchboard_actions (one read-only check with get_sql_read; no db: items)
+Estimated run: 20m
+
 ## Timing log
 
 | Step | Phase | Start | End | Time |
@@ -636,3 +658,6 @@ Estimated run: 20m
 | s53 | salesforce-workflow 2026-12-01a (three edits), versions, cold review, progress, report | 20:58:08 | 20:59:00 | 0m52s |
 | s54 | Rerun row traced (runner, module, page, tools), live function bodies read, rerunRequest and rerunRunRow, checks, tests, cold review and fixes, full suites, spec 17.31.7, progress, report | 21:05:43 | 21:13:12 | 7m29s |
 | s54b | Runner's pickup hands the rerun row, runner test, spec, cold review, deploy mcp and runner, progress, report | 21:15:10 | 21:18:52 | 3m42s |
+| s55 | Live bodies, label sources, claims, number 267, build and parse 267; stopped at the plan guard (switchboard_run_samples) | 07:32:07 | 07:44:00 | 11m53s |
+| s55b | Write 267 and test 18, parse, cold review (waited) and its fixes, spec, queue 267, progress, report | 07:47:03 | 07:57:00 | 9m57s |
+| s55c | Live md5s, queue test 18, spec, release db: claims, progress, report | 08:18:39 | 08:19:30 | 0m51s |
