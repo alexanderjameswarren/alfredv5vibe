@@ -28,7 +28,8 @@ function ProblemBox({ r, closed }) {
   const t = targetOrg(r);
   const sel = r.selected_by ?? {};
   const knockOn = knockOnLines(r);
-  const undoScope = undoScopeLine(r);
+  // s52: a retired page undoes nothing, so it has no "Undoes" row.
+  const undoScope = closed ? null : undoScopeLine(r);
   // s40 (O35, O38): a logic run's class input and what happens to its class.
   const classInput = classInputLine(r);
   const tempCode = tempCodeLine(r);
@@ -630,7 +631,8 @@ export default function RunPage({ source }) {
     <RunShell source={source} approvable={canApprove}>
       <OrgBanners production={banners.production} sandbox={banners.sandbox} />
       {/* data-settled: the request and the desktop's first answer are both in, so the page is drawn whole. */}
-      <p data-testid="run-headline" data-settled={desktop ? 'true' : 'false'} className="font-bold text-dark mb-2 break-words">{r.headline}</p>
+      {/* s52: a retired kind's stored headline (e.g. "RESTORES … FROM THE RECYCLE BIN") would promise a run that never comes. */}
+      <p data-testid="run-headline" data-settled={desktop ? 'true' : 'false'} className="font-bold text-dark mb-2 break-words">{closed ? 'NO LONGER OFFERED' : r.headline}</p>
       <p className="text-sm text-dark">Project</p>
       <p
         className="font-mono text-dark mb-4 break-all" data-switchboard-project={r.project_code} data-switchboard-kind={marked ? 'run' : 'simulation'}
@@ -649,7 +651,8 @@ export default function RunPage({ source }) {
       {/* s38 (O26): what the undo can't put back, its own block before Approve. */}
       {!closed && cannotUndoLines(r).length > 0 && (
         <div data-testid="run-cannot-undo" className="mb-4 text-dark break-words">
-          <p className="m-0 font-bold">The undo can't put back:</p>
+          {/* s52: a delete has no undo run (s48d); its restore is by hand. */}
+          <p className="m-0 font-bold">{r.operation?.kind === 'delete' ? "A restore by hand can't put back:" : "The undo can't put back:"}</p>
           <ul className="list-disc pl-6 m-0">{cannotUndoLines(r).map((l) => <li key={l}>{l}</li>)}</ul>
         </div>
       )}

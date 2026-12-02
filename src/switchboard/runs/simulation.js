@@ -38,12 +38,20 @@ const SIM_TEXTS = {
     : 'Delete the TEST records.'),
   keep_test: () => 'Keep the TEST records in the sandbox for later.',
   skip_edited: () => 'Skip any record edited since the run, and list who changed it and when. It also saves changed-since.csv on your PC.',
-  still_match_backup: () => 'Confirm the records still match the backup.',
-  login_can_write: (r) => `Confirm the login can still write ${r.operation?.object ?? 'these'} records.`,
+  // s52: a delete's step 1 also counts what points at them, which its read_back recounts (cold review).
+  still_match_backup: (r) => (r.operation?.kind === 'delete'
+    ? 'Confirm the records still match the backup, and count the records that point at them: deleted with them, blocking the delete, or links cleared.'
+    : 'Confirm the records still match the backup.'),
+  login_can_write: (r) => `Confirm the login can still ${r.operation?.kind === 'delete' ? 'delete' : 'write'} ${r.operation?.object ?? 'these'} records.`,
   automation_unchanged: () => 'Confirm the triggers and flows are the same as when the pre-check read them. If they differ, the run stops with nothing changed.',
   type_count: (r) => `You type the count, ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`,
-  write: (r) => `Write the ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)} records. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`,
-  read_back: () => 'Read each record back and confirm the goal, and that nothing else changed.',
+  // s52: a delete's data operation in a delete's words (W6a's undo, a delete, is the module's example).
+  write: (r) => (r.operation?.kind === 'delete'
+    ? `Delete the ${num(r.counts?.total ?? r.counts?.expected)} records to the recycle bin (a bulk job), with their cascade children, and clear links to them. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`
+    : `Write the ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)} records. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`),
+  read_back: (r) => (r.operation?.kind === 'delete'
+    ? 'Confirm each record is in the recycle bin, and recount the children deleted with them that step 1 found.'
+    : 'Read each record back and confirm the goal, and that nothing else changed.'),
   save_results: () => "Save the run's results to your PC and to Alfred. It also saves results.json on your PC.",
 };
 const codeWords = (code) => `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}.`;
@@ -63,6 +71,7 @@ export function simManifest(r) {
   const codes = steps.map((s) => s.code);
   const pre = ['precheck', 'correction'].includes(r.page);
   const writes = ['dataop', 'undo', 'delete_test_data', 'remove_temp_code'].includes(r.page);
+  const del = r.operation?.kind === 'delete';
   const c = r.counts ?? {};
   const total = r.page === 'undo' ? c.undo_up_to ?? c.expected : c.total ?? c.expected;
   return {
@@ -71,7 +80,9 @@ export function simManifest(r) {
     identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user) and the object's description: ${(r.orgs ?? []).map((o) => `${o.alias} (${o.role === 'rehearsal' ? 'rehearsal' : 'target'}, ${o.org_type})`).join(', ')}.`,
     steps,
     reads: [{ org: t?.alias ?? '?', what: `${obj} records` }, ...(pre && sbx ? [{ org: sbx.alias, what: `TEST ${obj} records` }] : [])],
-    writes: [...(writes ? [{ org: t?.alias ?? '?', what: `writes ${obj} records` }] : []), ...(pre && sbx ? [{ org: sbx.alias, what: `creates and changes TEST ${obj} records` }] : [])],
+    // s52: a delete deletes to the recycle bin, and its rehearsal deletes its TEST records there.
+    writes: [...(writes ? [{ org: t?.alias ?? '?', what: del ? `deletes ${obj} records to the recycle bin` : `writes ${obj} records` }] : []),
+      ...(pre && sbx ? [{ org: sbx.alias, what: del ? `creates TEST ${obj} records and deletes them to the recycle bin` : `creates and changes TEST ${obj} records` }] : [])],
     counts: {
       ...(Number.isInteger(total) ? { records: total } : {}),
       ...(Number.isInteger(c.update) ? { update: c.update } : {}), ...(Number.isInteger(c.create) ? { create: c.create } : {}),
@@ -485,6 +496,8 @@ export const SCENARIOS = {
     build: (now) => dataop(now, {
       headline: `DATA OPERATION ${CODE}: DELETES 8 LIVE GIFTS IN example-prod TO THE RECYCLE BIN`,
       operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' },
+      // s52: a delete's side effects, as its pre-check's (the update's were carried over from dataop-update).
+      side_effects: "Deleting a gift deletes its 11 payment allocations with it and blanks 3 links to it; each donor's rollups recalculate.",
       selected_by: { kind: 'ids', text: 'The 8 duplicate gifts diagnosis listed.' },
       counts: { expected: 8, total: 8, children: 11, links_blanked: 3, links_blocking: 0 },
       // s51 (H1): a delete's undo is backup only; its restore is by hand.

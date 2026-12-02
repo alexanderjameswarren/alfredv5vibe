@@ -171,7 +171,9 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check", () => {
     // s48d: a delete's restore is by hand.
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin');
     const cu = screen.getByTestId('run-cannot-undo');
-    expect(cu).toHaveTextContent("The undo can't put back:");
+    // s52: a delete has no undo run; its restore is by hand.
+    expect(cu).toHaveTextContent("A restore by hand can't put back:");
+    expect(cu).not.toHaveTextContent("The undo can't put back:");
     expect(cu).toHaveTextContent('The 3 links on other records the delete leaves blank stay blank after a restore.');
     // eslint-disable-next-line no-bitwise
     expect(cu.compareDocumentPosition(screen.getByTestId('run-approve')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -241,6 +243,31 @@ describe('s51 (6.pg2c): the restores are gone', () => {
     await open('dataop-delete', { desktop: ['running'] });
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC.');
     expect(document.body.textContent).not.toMatch(/Undo possible until|days left/);
+    // s52 (Alex's walk): its cannot-undo list says a restore by hand, its fixture words are a delete's.
+    expect(screen.getByTestId('run-cannot-undo')).toHaveTextContent("A restore by hand can't put back:");
+    expect(screen.getAllByTestId('run-step').find((s) => s.dataset.code === 'read_back'))
+      .toHaveTextContent('Confirm each record is in the recycle bin, and recount the children deleted with them that step 1 found.');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-prod: deletes Gift__c records to the recycle bin');
+    expect(screen.getByTestId('run-side-effects')).toHaveTextContent('Deleting a gift deletes its 11 payment allocations with it');
+  });
+  test("s52 (Alex's walk): a delete pre-check's rehearsal deletes its TEST records to the recycle bin", async () => {
+    await open('precheck-delete', { desktop: ['running'] });
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-dev1: creates TEST Gift__c records and deletes them to the recycle bin');
+    expect(screen.getByTestId('run-reads-writes')).not.toHaveTextContent('creates and changes');
+  });
+  test("s52 (Alex's walk): a retired page drops its old headline and its Undoes row", async () => {
+    render(<RunPage source={simSource('undo-closed', { desktop: ['running'] })} />);
+    await screen.findByTestId('run-undo-closed');
+    expect(screen.getByTestId('run-headline')).toHaveTextContent(/^NO LONGER OFFERED$/);
+    expect(screen.queryByTestId('run-undo-scope')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/RESTORES UP TO/);
+  });
+  test("s52: an update's cannot-undo list keeps its heading", async () => {
+    const base = simSource('dataop-update', { desktop: ['running'] });
+    const page = await base.load();
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, request: { ...page.request, undo: { ...page.request.undo, cannot_undo: ['A formula field keeps no history.'] } } }) }} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(screen.getByTestId('run-cannot-undo')).toHaveTextContent("The undo can't put back:");
   });
 });
 

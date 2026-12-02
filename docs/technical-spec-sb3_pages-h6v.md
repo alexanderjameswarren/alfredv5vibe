@@ -4373,4 +4373,24 @@ There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's 
   - Noted: switchboard-runs.ts:202's refusal for an old data operation with no rehearsal sandbox still names "field" among the edits that rerun the rehearsal. It never shows for a delete, and that file was outside s51c's scope. It goes in the next step that touches that file.
 - **Deployed 2026-12-01, holding db:deploy (then released):** mcp v250 and switchboard-runner v39. Both are ACTIVE and answer.
 
+#### 17.31.6 s52: Alex's walk of /run-sim, and what it found (2026-12-01)
+
+- **Walked on the dev server:** dataop-update, dataop-delete, precheck-delete, dataop-update-expired, dataop-update-expired-bad-rerun-manifest, dataop-no-manifest and undo-closed. Everything 6.pg2 set out to show passed:
+  - the reads-and-writes section and its counts;
+  - the "Restore:" line;
+  - a delete pre-check's order, with no rehearse_undo;
+  - the rerun list;
+  - the bad-rerun_manifest and no-manifest boxes, with no Approve;
+  - the "No longer offered" box.
+- **Fixed from the walk:**
+  1. **The live page:** on a delete (pre-check, correction or data operation), the cannot-undo list is headed "A restore by hand can't put back:", since a delete has no undo run (s48d). The items stay, and other kinds keep "The undo can't put back:".
+  2. **/run-sim fixtures only** (a real page takes the module's words):
+     - dataop-delete's made-up step texts are a delete's. write deletes to the recycle bin with the cascade children; read_back reads "Confirm each record is in the recycle bin, and recount the children deleted with them that step 1 found."
+     - Its writes entry is "deletes Gift__c records to the recycle bin", and its side effects are a delete's.
+     - precheck-delete's sandbox writes entry is "creates TEST Gift__c records and deletes them to the recycle bin".
+  3. **A retired page** (a stored undelete or delete undo) shows the headline "NO LONGER OFFERED" in place of its stored one (e.g. "UNDO … RESTORES UP TO 8 LIVE GIFTS … FROM THE RECYCLE BIN"), and has no "Undoes" row. Its stored request is unchanged.
+- **Cold review** (one round, a fresh read-only agent): nothing blocks.
+  - Taken: the read_back words say "that step 1 found", so dataop-delete's fixture step 1 now also counts what points at the records, and its login step says delete.
+  - Noted, correct as it is: delete-test-data's fixture writes entry now says it deletes to the recycle bin.
+
 
