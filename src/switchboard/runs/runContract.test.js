@@ -10,7 +10,7 @@ import {
   DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
   DELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
   manifestProblems, manifestShapeProblems, manifestView, orgWord, targetWord, PRECHECK_ORDER, DELETE_RESTORE, knockOnLines,
-  precheckCodes, moduleRefusal,
+  precheckCodes, moduleRefusal, isRerunRow, rerunRunRow, ownManifestProblems,
 } from './runContract';
 import { simManifest, withManifests } from './simulation';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
@@ -397,14 +397,48 @@ describe('s50 (6.pg2b): request.manifest, the module\'s step texts and what the 
       .toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
     expect(PRECHECK_ORDER.delete).not.toContain('rehearse_undo');
     const d = whole(dataop());
-    expect(rerunRequest(d).manifest).toBe(d.rerun_manifest);
+    // s54 (data runs' s53 find): the module's rerun row keeps rerun_manifest, and manifest is the data operation's own.
+    expect(rerunRequest(d).rerun_manifest).toBe(d.rerun_manifest);
+    expect(rerunRequest(d).manifest).toBe(d.manifest);
     expect(rerunRequest(d).page).toBe('precheck');
-    expect(rerunRequest(d)).not.toHaveProperty('rerun_manifest');
+    expect(rerunRequest(d).base_page).toBe('dataop');
     // Whatever rerun_manifest lists is the rerun's list, in its order.
     const odd = { ...d, rerun_manifest: { ...d.rerun_manifest, steps: d.rerun_manifest.steps.slice(0, 3) } };
     expect(rerunRequest(odd).steps.map((s) => s.code)).toEqual(['count_listed', 'login_can_change', 'list_automation']);
     // No rerun_manifest: no rerun.
     expect(rerunRequest(dataop())).toBeNull();
+  });
+  test('s54 (data runs\' s53 find): a rerun row carries the data operation\'s rerun_manifest and own manifest; pages checks it on rerun_manifest', () => {
+    const d = whole(dataop());
+    const rerun = rerunRequest(d);
+    expect(isRerunRow(rerun)).toBe(true);
+    expect(rerun.rerun_manifest).toEqual(d.rerun_manifest);
+    expect(rerun.manifest).toEqual(d.manifest);
+    expect(rerun.steps.map((s) => s.code)).toEqual(d.rerun_manifest.steps.map((s) => s.code));
+    // Pages' check accepts it, on its rerun_manifest (the module's ownField), and its words and section are the rerun's.
+    expect(ownManifestProblems(rerun)).toEqual([]);
+    expect(groupedSteps(rerun).flatMap((g) => g.steps.map((s) => s.text))).toEqual(d.rerun_manifest.steps.map((s) => s.text));
+    // Without rerun_manifest: refused in the module's words.
+    const { rerun_manifest: _rm, ...bare } = rerun;
+    expect(ownManifestProblems(bare)).toEqual(['Add rerun_manifest: the request has no rerun_manifest (request.rerun_manifest, from sb manifest). No link was issued.']);
+    // The row the runner hands the helper: row.page precheck, base_page dataop, both manifests as stored.
+    const row = { id: 'r1', version: 2, page: 'dataop', base_page: 'dataop', evidence: [], request: d };
+    const out = rerunRunRow(row);
+    expect(out.page).toBe('precheck');
+    expect(out.base_page).toBe('dataop');
+    expect(out.request.page).toBe('precheck');
+    expect(out.request.rerun_manifest).toBe(d.rerun_manifest);
+    expect(out.request.manifest).toBe(d.manifest);
+    expect(out.request.steps.map((s) => s.code)).toEqual(d.rerun_manifest.steps.map((s) => s.code));
+    expect(out.request).not.toHaveProperty('base_page');
+    // A data operation with no rerun_manifest still goes as a rerun row (never as the write), for the module to refuse.
+    const { rerun_manifest: _none, ...noRm } = d;
+    const bareRow = rerunRunRow({ ...row, request: noRm });
+    expect(bareRow.page).toBe('precheck');
+    expect(bareRow.request.page).toBe('precheck');
+    expect(bareRow.request).not.toHaveProperty('rerun_manifest');
+    // Any other row as it is.
+    for (const other of [{ ...row, page: 'correction' }, { ...row, page: 'precheck', base_page: 'precheck' }, null]) expect(rerunRunRow(other)).toBe(other);
   });
   test('s50b: rerun_manifest\'s steps follow the pre-check\'s own step rules, and a data operation names the rehearsal sandbox', () => {
     const del = whole(dataop({ operation: { kind: 'delete', object: 'Gift' }, undo: { cannot_undo: ['x.'], level: 'standard' } }));

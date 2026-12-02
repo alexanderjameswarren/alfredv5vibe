@@ -4393,4 +4393,46 @@ There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's 
   - Taken: the read_back words say "that step 1 found", so dataop-delete's fixture step 1 now also counts what points at the records, and its login step says delete.
   - Noted, correct as it is: delete-test-data's fixture writes entry now says it deletes to the recycle bin.
 
+#### 17.31.7 s54: the rerun row carries rerun_manifest (data runs' s53 find; built, not deployed)
+
+- **The bug.**
+  - The module runs a data operation's rerun as a row with page "precheck" and base_page "dataop" (correction.mjs isRerun), and checks that row's own manifest in rerun_manifest (sfrun.mjs ownField). It reads a row as row.request plus the row's own columns (org.mjs:91-106).
+  - Pages' rerunRequest put the rerun's manifest in manifest and dropped rerun_manifest.
+  - Worse: nothing built the rerun row at all. The runner's pickup (switchboard-runner/core.ts:776-789) hands the helper the stored data operation row (page "dataop") for the rerun action too. The module reads that as the data operation, so a real "Run the pre-check and rehearsal again" can't run as a rerun today.
+  - Agreed with data runs: pages changes, and the module keeps its rule.
+- **Built (runContract.js):**
+  - isRerunRow.
+  - rerunRequest returns the module's rerun row: {…r, page precheck, base_page dataop, steps from rerun_manifest}, with rerun_manifest kept and manifest the data operation's own.
+  - goodManifest, and so the steps' words, the section and selectedByText's file path, reads a rerun row's manifest from rerun_manifest.
+  - ownManifestProblems checks a rerun row on its rerun_manifest. With none it refuses in the module's words: "Add rerun_manifest: the request has no rerun_manifest (request.rerun_manifest, from sb manifest). No link was issued."
+  - rerunRunRow(row) is the row for the runner to hand the helper on a data operation's rerun: page precheck at both levels, base_page dataop, steps from rerun_manifest, manifest and rerun_manifest as stored. With no rerun_manifest it still goes as a rerun row, never as the write, for the module to refuse. Any other row is returned as it is.
+- **Each place the row is built or passed on:**
+  - **rerunRequest:** changed.
+  - **The page's rerun button:** sends only token, fingerprint and desktop (liveSource, switchboard-run-pages /rerun). No change.
+  - **The queue and correct tools** never build a rerun row; rerunManifestProblems is unchanged in effect. No change.
+  - **The runner's pickup needs the change**, and core.ts wasn't in this step's scope. In sfRunPickup: `const run = action.action_id === link.rerun_action_id ? rerunRunRow(request) : request;` then hand `request: run`, importing rerunRunRow from runContract (core.ts:8 already imports from it). rerun_action_id is in RUN_LINK_COLUMNS (index.ts:147), and sfRunKind already takes the action as a pre-check (core.ts:1034). Plus a runner test: a rerun action gets the rerun row, and the Approve gets the stored row.
+- **The database keeps rerun_manifest** (get_sql_read on the live bodies):
+  - the queue stores the request less id, version, corrected_at, evidence and simulation;
+  - issue, consume and preview strip no request key;
+  - record_run_evidence strips only manifest and the base_* keys, and only when a correction returns;
+  - correct has it in c_words.
+  - No migration.
+- **Cold review** (one round, a fresh read-only agent): it ran the row through the module itself (runnerRow, rerunRunRow, requestOf, rerunProblems, a pretend run). rerunProblems gave [], the pretend rerun passed, and a tampered rerun_manifest was refused before step 1.
+  - Taken: selectedByText reads the row's own manifest; a test for the no-rerun_manifest branch.
+  - The open point is the core.ts wiring above.
+- **Not deployed.** Without the runner's wiring the deploy changes nothing live, so mcp and switchboard-runner deploy once, with it.
+- **s54b, the runner's wiring.** sfRunPickup (switchboard-runner/core.ts) hands `action.action_id === link.rerun_action_id ? rerunRunRow(request) : request`, importing rerunRunRow from runContract.
+  - A data operation's rerun reaches the module as page precheck with base_page dataop, rerun_manifest and manifest as stored, and steps from rerun_manifest. Any other action gets the stored row.
+  - Runner test:
+    - the rerun action gets the rerun row;
+    - the data operation's own action gets the stored row;
+    - a rerun with no rerun_manifest still goes as a rerun row, never as the write;
+    - a correction's Approve (page correction, also rerun_action_id) keeps its stored row.
+  - **Cold review** (one round, a fresh read-only agent): nothing blocks.
+    - The write's action_id and rerun_action_id are never the same id (263:1153-1155, 1349-1350).
+    - /result re-reads the stored row (core.ts:1137-1139), and nothing compares the handed row with it.
+    - The change also closes a gap: a rerun picked up late used to get the data operation row, which the module would have run as the write.
+    - Its point about an undo page's rerun doesn't apply. An undo never expires, on the page (pageExpired) or in consume (263:866), so it never offers or accepts a rerun.
+  - **Deployed 2026-12-01, holding db:deploy (then released):** mcp v251 and switchboard-runner v40. Both are ACTIVE and answer.
+
 

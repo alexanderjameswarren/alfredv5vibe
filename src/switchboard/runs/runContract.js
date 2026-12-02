@@ -499,7 +499,8 @@ export function selectedByText(r) {
       if (fs.length === 1) return `${t} The rows come from ${fs[0]}, a file of rows on your PC, not from a query of records.`.trim();
     }
     // s50 (spec 17.28.1 item 7): the full path, from the module's manifest, when it is valid.
-    const full = manifestShapeProblems(r.manifest, r).length ? null : r.manifest.pc.file_of_rows;
+    // s54: the row's own manifest (a rerun row's is its rerun_manifest).
+    const full = goodManifest(r)?.pc.file_of_rows ?? null;
     const f = r.operation?.kind === 'multi' ? null : full ?? r.operation?.file;
     return `${t} The rows come from ${f ? `${f}, ` : ''}a file of rows on your PC, not from a query of records.`.trim();
   }
@@ -595,14 +596,36 @@ export function precheckCodes(r) {
 }
 
 /**
+ * s48g (pages' Q4): a rerun row, page "precheck" with base_page "dataop", reruns that data operation's pre-check. The
+ * module checks its manifest in rerun_manifest, not manifest (its ownField), so a rerun row keeps both as the data
+ * operation has them.
+ */
+export const isRerunRow = (r) => r?.page === 'precheck' && r?.base_page === 'dataop';
+
+/**
  * The pre-check and rehearsal that "Run the pre-check and rehearsal again" runs, listed in full beneath it.
- * s50b (data runs' s48g item 1): its steps are rerun_manifest.steps' codes, never pages' own list, and its manifest is
- * rerun_manifest. Null when the request has no rerun_manifest with a steps list (the rerun isn't offered then).
+ * s50b (data runs' s48g item 1): its steps are rerun_manifest.steps' codes, never pages' own list. s54 (data runs'
+ * s53 find): it is the module's rerun row: page precheck, base_page dataop, rerun_manifest kept as the data
+ * operation's, and manifest the data operation's own. Null when the request has no rerun_manifest with a steps list
+ * (the rerun isn't offered then).
  */
 export function rerunRequest(r) {
-  const { rerun_manifest: rm, manifest: _m, ...rest } = r ?? {};
+  const rm = r?.rerun_manifest;
   if (!isPlain(rm) || !Array.isArray(rm.steps)) return null;
-  return { ...rest, page: 'precheck', steps: rm.steps.map((s) => ({ code: s?.code })), manifest: rm };
+  return { ...r, page: 'precheck', base_page: 'dataop', steps: rm.steps.map((s) => ({ code: s?.code })) };
+}
+
+/**
+ * s54: the row the runner hands the helper for a data operation's rerun (its link's rerun_action_id), as the module
+ * reads a row: row.request plus the row's own columns (page, base_page, ...). Page precheck at both levels, base_page
+ * dataop, steps from rerun_manifest, manifest and rerun_manifest as stored. Any other row is returned as it is.
+ */
+export function rerunRunRow(row) {
+  if (!isPlain(row) || row.page !== 'dataop' || row.base_page !== 'dataop' || !isPlain(row.request)) return row;
+  const rerun = rerunRequest({ ...row.request, base_page: 'dataop' });
+  if (!rerun) return { ...row, page: 'precheck', request: { ...row.request, page: 'precheck' } };
+  const { base_page: _b, ...request } = rerun;
+  return { ...row, page: 'precheck', request };
 }
 export const RERUN_LABEL = 'Run the pre-check and rehearsal again';
 
@@ -1042,6 +1065,11 @@ export function manifestProblems(r) {
 /** manifestProblems without the rerun's: whether the page can show this request's steps and section at all. */
 export function ownManifestProblems(r) {
   if (!isPlain(r)) return [];
+  // s54 (data runs' s48g): a rerun row is checked on its rerun_manifest, in the module's words when it has none.
+  if (isRerunRow(r)) {
+    if (!isPlain(r.rerun_manifest)) return [`Add rerun_manifest: the request has no rerun_manifest (request.rerun_manifest, from sb manifest). ${NO_LINK}`];
+    return manifestShapeProblems(r.rerun_manifest, r, 'rerun_manifest');
+  }
   const out = [];
   // A data operation's correction keeps its rerun_manifest for when it returns (checked there by the correction tool).
   if (r.rerun_manifest !== undefined && !['dataop', 'correction'].includes(r.page)) {
@@ -1082,7 +1110,9 @@ export function rerunManifestProblems(r) {
   return out;
 }
 /** The manifest when it is valid for this request, else null. */
-const goodManifest = (r) => (manifestShapeProblems(r?.manifest, r).length ? null : r.manifest);
+// s54: a rerun row's own manifest is its rerun_manifest (the module's ownField).
+const ownManifestOf = (r) => (isRerunRow(r) ? r.rerun_manifest : r?.manifest);
+const goodManifest = (r) => (manifestShapeProblems(ownManifestOf(r), r).length ? null : ownManifestOf(r));
 
 /**
  * "What this run reads and writes" (share item 3), in the module's words and order, or null without a valid manifest

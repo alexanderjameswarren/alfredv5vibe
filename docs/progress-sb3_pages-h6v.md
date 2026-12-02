@@ -346,6 +346,33 @@ s53: salesforce-workflow is at 2026-12-01a (no tool ever runs anonymous Apex; ha
 
 Next: Alex's Checkpoint, then C2 (6.pg1), behind its gates.
 
+s54 (spec 17.31.7): the rerun row carries rerun_manifest.
+- **Built:** runContract's rerunRequest is the module's rerun row; rerunRunRow is the runner's row; the checks read a rerun row's rerun_manifest.
+- **The database keeps rerun_manifest,** so no migration.
+- **The runner's pickup (core.ts) must call rerunRunRow,** and core.ts wasn't in scope. Until it does, a real rerun reaches the module as the data operation.
+- **Not deployed.**
+- **Tests:** app 4195 passed (7 skipped), run tools 30, runner 213, mcp 55.
+
+Next: s54b, wire rerunRunRow into the runner's pickup and deploy, as below.
+
+s54b, the runner hands a data operation's rerun the rerun row (spec 17.31.7):
+
+Scope of this step:
+- create: nothing
+- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner
+- SQL: none
+Estimated run: 10m
+
+s54b (spec 17.31.7): the runner's pickup hands a data operation's rerun the rerun row (rerunRunRow); every other action keeps the stored row.
+- **Tests:** runner 214, run pages 778, mcp 55.
+- **Cold review:** nothing blocking.
+- **Deployed:** mcp v251 and switchboard-runner v40.
+- **Not checkpointed:** one Checkpoint with s54's paths and everything since s50.
+
+Next: Alex's Checkpoint, then C2 (6.pg1), behind its gates (spec 14.2), as below.
+
 6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
 - the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
 - the four old links show why they lose Approve.
@@ -607,3 +634,5 @@ Estimated run: 20m
 | s51c | A field edit on a delete refused, tests, spec 17.31.5, cold review and fix, full suites, deploy mcp and runner, progress, report | 20:27:19 | 20:31:10 | 3m51s |
 | s52 | Walk recorded, a delete's cannot-undo heading, fixture words, retired headline and Undoes row, tests, spec 17.31.6, cold review and fix, full suite, progress, report | 20:45:28 | 20:50:59 | 5m31s |
 | s53 | salesforce-workflow 2026-12-01a (three edits), versions, cold review, progress, report | 20:58:08 | 20:59:00 | 0m52s |
+| s54 | Rerun row traced (runner, module, page, tools), live function bodies read, rerunRequest and rerunRunRow, checks, tests, cold review and fixes, full suites, spec 17.31.7, progress, report | 21:05:43 | 21:13:12 | 7m29s |
+| s54b | Runner's pickup hands the rerun row, runner test, spec, cold review, deploy mcp and runner, progress, report | 21:15:10 | 21:18:52 | 3m42s |
