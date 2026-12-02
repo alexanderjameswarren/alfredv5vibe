@@ -5,7 +5,7 @@
 import { ANSWERS, simulatedState } from './desktopCheck';
 import {
   DELETE_TEST_STEPS, EDIT_RERUNS, LOGIC_PRECHECK_STEPS, RECORDS_QUERY, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, SANDBOX_RECORDS_QUERY, logicDataopSteps,
-  precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
+  idFileName, precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
 } from './runContract';
 
 // ---------------------------------------------------------------------------
@@ -53,6 +53,16 @@ const SIM_TEXTS = {
     ? 'Confirm each record is in the recycle bin, and recount the children deleted with them that step 1 found.'
     : 'Read each record back and confirm the goal, and that nothing else changed.'),
   save_results: () => "Save the run's results to your PC and to Alfred. It also saves results.json on your PC.",
+  // s57 (data runs' s52d, the start marker): a removal page's two clean-up steps, in the module's words. Elsewhere
+  // (a logic data operation's delete_id_file, a delete page's confirm_gone) they keep the code's words.
+  delete_id_file: (r) => (r.page === 'remove_temp_code'
+    ? `Delete the Id file ${idFileName(r)} and the class's start marker from production.` : codeWords('delete_id_file')),
+  confirm_gone: (r) => {
+    if (r.page !== 'remove_temp_code') return codeWords('confirm_gone');
+    return (r.steps ?? []).some((s) => s.code === 'delete_id_file')
+      ? 'Confirm the class and its test class are gone, and, on its own, that the Id file is gone.'
+      : "Confirm the class and its test class are gone, then delete the class's start marker.";
+  },
 };
 const codeWords = (code) => `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}.`;
 

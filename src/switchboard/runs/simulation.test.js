@@ -142,6 +142,27 @@ describe('simulation', () => {
     expect(corr.evidence.filter((e) => e.voided).map((e) => e.check).sort()).toEqual(['backup', 'count', 'rehearsal', 'sample']);
   });
 
+  test("s57 (data runs' s52d): every removal page words delete_id_file and confirm_gone as the module does, start marker included", async () => {
+    const FILE_STEP = "Delete the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 and the class's start marker from production.";
+    const WITH_FILE = 'Confirm the class and its test class are gone, and, on its own, that the Id file is gone.';
+    const NO_FILE = "Confirm the class and its test class are gone, then delete the class's start marker.";
+    const shapes = new Set();
+    for (const name of scenarioNames()) {
+      const r = (await simSource(name).load()).request;
+      const text = (code) => (r.manifest?.steps ?? []).find((s) => s.code === code)?.text;
+      if (r.page !== 'remove_temp_code') {
+        if (text('delete_id_file') !== undefined) expect(text('delete_id_file')).toBe('Delete id file.');
+        if (text('confirm_gone') !== undefined) expect(text('confirm_gone')).toBe('Confirm gone.');
+        continue;
+      }
+      const hasFile = r.steps.some((s) => s.code === 'delete_id_file');
+      shapes.add(hasFile);
+      if (hasFile) expect(text('delete_id_file')).toBe(FILE_STEP);
+      expect(text('confirm_gone')).toBe(hasFile ? WITH_FILE : NO_FILE);
+    }
+    expect(shapes).toEqual(new Set([true, false]));
+  });
+
   test('s42b: the already-gone removal is pretend, passed, with test_count 0 and nothing left', async () => {
     const s = simSource('pretend-remove-temp-code-already-gone', { now: Date.parse('2026-11-30T12:00:00Z') });
     expect(s.kind).toBe('pretend');

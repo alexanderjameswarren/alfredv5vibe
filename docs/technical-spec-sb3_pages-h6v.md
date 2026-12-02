@@ -996,6 +996,21 @@ went to the extension's marks, the run's end, the sql bar and the run pages' wor
   - Left: the database's switchboard_issue_link still links these kinds over RPC (C3's guard).
 - Deployed mcp after the review.
 
+**6.pg1, s57 (2026-12-02): a removal page's start-marker wording (data runs' s52d).**
+- Data runs' s52d changed two step texts on the remove_temp_code page:
+  - confirm_gone, with no delete_id_file step: "Confirm the class and its test class are gone, then delete the class's start marker."
+  - confirm_gone, with a delete_id_file step, is unchanged: "Confirm the class and its test class are gone, and, on its own, that the Id file is gone."
+  - delete_id_file: "Delete the Id file X and the class's start marker from production."
+- Real pages take these texts from manifest.steps, so they show the new words already.
+- No place in src or supabase/functions had the old wording:
+  - runContract.js's step table (stepDef) holds only each step's group and org;
+  - RunPage.jsx shows manifest.steps[].text and falls back to the step code;
+  - the runner checks codes only.
+- The /run-sim fixtures showed placeholder words ("Delete id file.", "Confirm gone.").
+- simulation.js's SIM_TEXTS now gives the module's three texts on a remove_temp_code page. delete_id_file names the Id file by idFileName, from removal_of.run_tag. Other pages keep the placeholders.
+- simulation.test.js checks every removal scenario, in both shapes, and that no other page changed.
+- runContract.js is unchanged, so neither mcp nor switchboard-runner was deployed.
+
 **C3 (later, optional; not in the 2): remove what C2 kept.** It comes after C2 has held with no old data run action
 open:
 - the two renderers from ApprovePage;
