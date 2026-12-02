@@ -4360,4 +4360,17 @@ There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's 
     - pages accepts less than the module (a filter delete's records correction may not list count_listed);
     - zod answers first when sf_dataop's arguments are missing.
 
+#### 17.31.5 s51c: a field edit on a delete is refused (data runs' decision, s48h)
+
+- **The decision.** A delete changes no fields, so a field edit has nothing to correct. Mapping login_can_change to login_can_delete would make a correction that changes nothing look as if it checked something. Data runs' s48h makes the module refuse it too.
+- **Pages.** requestProblems refuses a request whose changed.edit_kind is field on a delete, with NO_DELETE_FIELD_EDIT alone: "A field edit doesn't apply to a delete: a delete changes no fields, so there is nothing to correct. No link was issued."
+  - It is an early return, like the retired kinds', so no step fix comes beside it.
+  - correct_switchboard_run_request therefore refuses it before anything is stored.
+  - Other kinds' field edits, and a delete's other edit kinds, are unchanged.
+- **Tests:** in runContract and in the correction tool, an update's field edit still reaches the database.
+- **Cold review** (one round, a fresh read-only agent): nothing blocks.
+  - Taken: a stale comment in runContract.
+  - Noted: switchboard-runs.ts:202's refusal for an old data operation with no rehearsal sandbox still names "field" among the edits that rerun the rehearsal. It never shows for a delete, and that file was outside s51c's scope. It goes in the next step that touches that file.
+- **Deployed 2026-12-01, holding db:deploy (then released):** mcp v250 and switchboard-runner v39. Both are ACTIVE and answer.
+
 

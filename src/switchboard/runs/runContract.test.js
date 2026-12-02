@@ -5,7 +5,7 @@ import {
   afterApproveLines, approveLabel, bannerLines, clientOrgLine, checkLine, checksExpired, codeReviewProblems, countSentence, EDIT_RERUNS, GROUPS, groupedSteps,
   LINE_TEXT_MAX, lineText, requestProblems, reviewChangesLine, reviewQuestionLine, reviewReviewedLine, runCancelledLine, runLine,
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, notOfferedReason, undoLine, validUntil, whatChanges,
-  NO_UNDELETE, NO_DELETE_UNDO, NO_LONGER_OFFERED, retiredKind,
+  NO_UNDELETE, NO_DELETE_UNDO, NO_LONGER_OFFERED, retiredKind, NO_DELETE_FIELD_EDIT,
   WRITE_CHECKS, outcomeView, filterQueryProblem, CHECK_JOBS, checkOutcomeView, checkResultProblem,
   DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
   DELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
@@ -1035,9 +1035,7 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
     expect(rerunSteps('records_filter', d('filter'))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'delete_test']);
     expect(rerunSteps('records_filter', d('filter', true))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'keep_test']);
     expect(rerunSteps('wording', d('ids'))).toEqual([]);
-    // A field edit keeps the module's login_can_change (cold review), which has no place in a delete's order, so it
-    // sorts last, as before this step; a delete's correction refuses it (for data runs, 17.31.4). An update's lists are unchanged.
-    expect(rerunSteps('field', d('ids'))).toEqual(['save_backup', 'create_test', 'rehearse_operation', 'delete_test', 'login_can_change']);
+    // An update's lists are unchanged.
     expect(rerunSteps('records', { operation: { kind: 'update' }, selected_by: { kind: 'ids' } })).toEqual(['count_listed', 'count_filter', 'save_backup']);
     // Each list is a whole correction pages accepts.
     const changed = (edit_kind) => ({ edit_kind, reason: 'r', items: [{ what: 'w', old: 'a', new: 'b' }] });
@@ -1046,6 +1044,17 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
         ...(keep ? { keep_test_records: true } : {}) });
       expect(rp({ ...base, page: 'correction', changed: changed(kind), steps: rerunSteps(kind, base).map((code) => ({ code })) })).toEqual([]);
     }
+  });
+  test('s51c (data runs\' s48h): a field edit on a delete is refused alone; an update\'s field edit still works', () => {
+    const changed = { edit_kind: 'field', reason: 'r', items: [{ what: 'w', old: 'a', new: 'b' }] };
+    const steps = ['login_can_change', 'save_backup', 'create_test', 'rehearse_operation', 'delete_test'].map((code) => ({ code }));
+    expect(rp(del({ page: 'correction', changed, steps }))).toEqual([NO_DELETE_FIELD_EDIT]);
+    expect(rp({ ...dataop({ operation: { kind: 'delete', object: 'Gift' }, undo: { level: 'backup_only', cannot_undo: CU } }), changed })).toEqual([NO_DELETE_FIELD_EDIT]);
+    expect(NO_DELETE_FIELD_EDIT).toBe("A field edit doesn't apply to a delete: a delete changes no fields, so there is nothing to correct. No link was issued.");
+    const update = precheck({ page: 'correction', changed, steps: rerunSteps('field').map((code) => ({ code })) });
+    expect(rp(update)).toEqual([]);
+    // Other edit kinds on a delete are unchanged.
+    expect(rp(del({ page: 'correction', changed: { ...changed, edit_kind: 'records' }, steps: rerunSteps('records', del()).map((code) => ({ code })) }))).toEqual([]);
   });
   test('the module\'s whole pre-check for the operation is its own codes', () => {
     expect(precheckCodes(del())).toEqual(del().steps.map((s) => s.code));

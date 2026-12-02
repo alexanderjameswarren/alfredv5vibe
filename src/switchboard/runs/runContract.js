@@ -28,6 +28,8 @@ export const OPERATIONS = ['update', 'insert', 'upsert', 'delete', 'multi', 'log
 export const NO_UNDELETE = "An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued.";
 export const NO_DELETE_UNDO = "A delete has no undo run: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued.";
 export const NO_LONGER_OFFERED = 'No longer offered: the module refuses this kind of run. Nothing runs.';
+/** s51c (data runs' s48h): a field edit on a delete. */
+export const NO_DELETE_FIELD_EDIT = "A field edit doesn't apply to a delete: a delete changes no fields, so there is nothing to correct. No link was issued.";
 /** 'undelete' or 'delete_undo' for a request of a kind the module no longer runs, else null. */
 export const retiredKind = (r) => (r?.operation?.kind === 'undelete' ? 'undelete'
   : r?.page === 'undo' && r?.operation?.kind === 'delete' ? 'delete_undo' : null);
@@ -141,8 +143,8 @@ const KIND_STEP_CHECKS = {
  * s51b (data runs' correction.mjs and s48f2): a delete's correction, as the module runs it. Its count is the
  * selection's one (count_listed for a list, count_filter for a filter; both when the request isn't known), with its
  * three knock-on counts after save_backup; no rehearse_undo; keep_test where it keeps its TEST records. records:
- * count, save_backup, then the three; records_filter: those, then the rehearsal. (A field edit's login check is left
- * as the module lists it, login_can_change, which a delete's correction refuses: for data runs, 17.31.4.)
+ * count, save_backup, then the three; records_filter: those, then the rehearsal. (s51c: a field edit on a delete is
+ * refused outright by requestProblems, NO_DELETE_FIELD_EDIT, 17.31.5.)
  */
 function deleteCodes(r, reruns, codes) {
   const sk = r?.selected_by?.kind;
@@ -1261,6 +1263,8 @@ export function requestProblems(r, opts = {}) {
   if (opts.real && r.simulation) out.push(`This request is marked as a simulation, so it can't reach a real page. ${NO_LINK}`);
   // s51 (6.pg2c): the restores are gone, each refused in its own words and alone, since nothing else would help (cold review).
   if (retiredKind(r)) return [...out, retiredKind(r) === 'undelete' ? NO_UNDELETE : NO_DELETE_UNDO];
+  // s51c (data runs' decision, s48h): a delete changes no fields, so a field edit has nothing to correct; refused alone.
+  if (r.changed?.edit_kind === 'field' && r.operation?.kind === 'delete') return [...out, NO_DELETE_FIELD_EDIT];
   if (!PAGES.includes(r.page)) out.push(`Add page: one of ${PAGES.join(', ')}.`);
   if (!text(r.project_code)) out.push('Add project_code.');
   if (!text(r.problem?.label) || !text(r.problem?.sentence)) {

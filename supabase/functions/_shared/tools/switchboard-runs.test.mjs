@@ -210,6 +210,22 @@ test("s50b (cold review): a data operation with no rehearsal sandbox, or another
     /Fix orgs: the rehearsal sandbox is demo-sb2, but its pre-check rehearsed on demo-sb/);
 });
 
+test("s51c (data runs' s48h): correct refuses a field edit on a delete before the database; an update's field edit still reaches it", async () => {
+  const changed = { reason: "A field was wrong.", items: [{ what: "Field", old: "A__c", new: "B__c" }] };
+  const del = { ...DATAOP(), operation: { kind: "delete", object: "Gift__c" }, undo: { level: "backup_only", cannot_undo: ["x."] },
+    steps: ["login_can_change", "save_backup", "create_test", "rehearse_operation", "delete_test"].map((code) => ({ code })) };
+  const db = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: del });
+  const err = await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "field", request: del, changed }, { db }).catch((e) => e);
+  assert.match(err.message, /refused before the database \(1 problem\): A field edit doesn't apply to a delete: a delete changes no fields, so there is nothing to correct\. No link was issued\.$/);
+  assert.equal(rpcs(db).length, 0);
+  const own = DATAOP();
+  const r = { ...own, operation: { ...own.operation, field: "Appeal__c" }, steps: ["login_can_change", "save_backup", "create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
+  // As the other correction tests: a row with no stored request, so the made-up manifests fit the stored one.
+  const ok = fakeDb();
+  await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "field", request: r, changed }, { db: ok });
+  assert.equal(rpcs(ok)[0][0], "switchboard_correct_run_request");
+});
+
 test("s51 (6.pg2c): an undelete and a delete's undo are refused before the database, in their own words", async () => {
   let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), operation: { kind: "undelete", object: "Gift__c" } } },
     /An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC\./);
