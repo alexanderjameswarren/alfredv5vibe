@@ -987,32 +987,21 @@ export function sfDataopHeadline(code: string, p: Record<string, unknown>): stri
   return `PRODUCTION DATA RUN ${code} ON ${p.alias}: ABOUT TO CHANGE ${n} LIVE RECORD${p.expected === 1 ? "" : "S"} OF ${p.object} ${how}`;
 }
 
+/**
+ * sb3_pages-h6v s51b (the hub; data runs' s48e disabled these paths in the module): no tool queues a run of
+ * anonymous Apex. sf_dataop is refused whole, and sf_datawrite's batch and undo kinds; sf_datawrite's bulk write
+ * stays. Refused before anything is read, queued or linked. C2 retires both tools fully later.
+ */
+export const NO_ANONYMOUS_APEX = "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.";
+
 export const queueSwitchboardSfDataopTool = defineTool({
   name: "queue_switchboard_sf_dataop",
   tier: 2,
   tables: { reads: ["switchboard_actions", "switchboard_settings"], writes: ["switchboard_actions"] },
-  handler: async (args: Record<string, unknown>, ctx) => {
-    const tool = "queue_switchboard_sf_dataop";
-    const code = typeof args.project_code === "string" ? args.project_code.trim() : "";
-    if (!PROJECT_CODE.test(code)) throw fail(tool, "`project_code` must be the data operation's project code, as sb printed it.");
-    const checked = sfDataopPayload(args);
-    if ("refused" in checked) throw fail(tool, `refused: ${checked.refused}`);
-    const headline = sfDataopHeadline(code, checked.payload);
-    // needs_click is always true for this kind, whoever queues it (the database sets it and refuses false).
-    const actionId = await queueHelper(tool, ctx, "sf_dataop", code, checked.payload, headline, chatOf(args));
-    const { data, error } = await ctx.db.rpc("switchboard_issue_link", { p_action_id: actionId });
-    if (error) {
-      if (REFUSALS.has(error.code ?? "")) throw fail(tool, `queued as ${actionId}, but no link: ${error.message}`);
-      throw dbError(tool, `issuing the link for ${actionId}`, error);
-    }
-    return {
-      ...(data as Record<string, unknown>), action_id: actionId, headline, payload: checked.payload,
-      next: "Give Alex the url whole, in its own reply; it lasts 30 minutes. ONLY HIS CLICK ON APPROVE STARTS THE RUN. The page " +
-        `shows the PRODUCTION banner, "About to change ${(checked.payload.expected as number).toLocaleString("en-US")} live records", ` +
-        "the problem, the stamp and the Before and Goal rows. After the click the desktop helper must pick it up within 15 minutes " +
-        "or it fails unrun; it checks the stamp and the sandbox pass against the plan before anything is written. " +
-        `The result line (dataop ${actionId} done or failed) arrives in this chat by itself, and the receipt as a clip.`,
-    };
+  // s51b: refused whole, before anything is read, queued or linked. sfDataopPayload and sfDataopHeadline stay
+  // exported, with their tests, until C2 retires the kind.
+  handler: async (_args: Record<string, unknown>, _ctx) => {
+    throw fail("queue_switchboard_sf_dataop", `refused: ${NO_ANONYMOUS_APEX}`);
   },
 });
 
@@ -1470,11 +1459,16 @@ export const queueSwitchboardSfDatawriteTool = defineTool({
   tables: { reads: ["switchboard_actions", "switchboard_settings"], writes: ["switchboard_actions"] },
   handler: async (args: Record<string, unknown>, ctx) => {
     const tool = "queue_switchboard_sf_datawrite";
+    // s51b: no anonymous Apex: the batch and undo kinds are refused first; only the bulk write is queued.
+    const kind = isObject(args.write) ? args.write.kind : undefined;
+    if (kind === "batch" || kind === "undo") throw fail(tool, `refused: ${NO_ANONYMOUS_APEX}`);
     const code = typeof args.project_code === "string" ? args.project_code.trim() : "";
     if (!PROJECT_CODE.test(code)) throw fail(tool, "`project_code` must be the data operation's project code, as sb printed it.");
     const checked = await sfDatawritePayload(code, args);
     if ("refused" in checked) throw fail(tool, `refused: ${checked.refused}`);
     const p = checked.payload;
+    // The payload as checked is the one queued: refuse any kind but bulk there too.
+    if ((p.write as { kind?: unknown } | undefined)?.kind !== "bulk") throw fail(tool, `refused: ${NO_ANONYMOUS_APEX}`);
     const headline = sfDatawriteHeadline(code, p);
     // needs_click is always true for this kind, whoever queues it (the database sets it and refuses false).
     const { data: queued, error: queueError } = await ctx.db.rpc("switchboard_queue_helper", {

@@ -122,7 +122,7 @@ const correctionCodes = (r, kind) => {
   const out = [...new Set(reruns.flatMap((c) => (isLogic(r) && c === 'rehearsal' ? LOGIC_REHEARSAL : CHECK_STEPS[c] ?? [])))];
   // A logic run selects by a filter only, so it never counts a list (cold review). s48d: a delete rehearses no restore.
   const kept = isLogic(r) ? out.filter((c) => c !== 'count_listed')
-    : r?.operation?.kind === 'delete' ? out.filter((c) => c !== 'rehearse_undo') : out;
+    : r?.operation?.kind === 'delete' ? deleteCodes(r, reruns, out) : out;
   // s50 (spec 17.28.3): in the module's order, as its pre-check runs them.
   const order = isLogic(r) ? LOGIC_PRECHECK_STEPS : PRECHECK_ORDER[r?.operation?.kind] ?? PRECHECK_ORDER.default;
   const at = (c) => { const i = order.indexOf(isLogic(r) ? c : orderSlot(c)); return i < 0 ? order.length : i; };
@@ -137,6 +137,22 @@ export const DELETE_PRECHECK_STEPS = ['count_children', 'check_blanked_links', '
 const KIND_STEP_CHECKS = {
   count_children: 'count', check_blanked_links: 'count', check_blocking_links: 'count', login_can_delete: 'login',
 };
+/**
+ * s51b (data runs' correction.mjs and s48f2): a delete's correction, as the module runs it. Its count is the
+ * selection's one (count_listed for a list, count_filter for a filter; both when the request isn't known), with its
+ * three knock-on counts after save_backup; no rehearse_undo; keep_test where it keeps its TEST records. records:
+ * count, save_backup, then the three; records_filter: those, then the rehearsal. (A field edit's login check is left
+ * as the module lists it, login_can_change, which a delete's correction refuses: for data runs, 17.31.4.)
+ */
+function deleteCodes(r, reruns, codes) {
+  const sk = r?.selected_by?.kind;
+  const drop = sk === 'filter' ? 'count_listed' : sk === 'ids' || sk === 'file' ? 'count_filter' : null;
+  const out = codes.filter((c) => c !== 'rehearse_undo' && c !== drop)
+    .map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
+  // Only the three knock-on counts (s48f2), with the count check; the login stays as the module lists it.
+  const extra = Object.entries(KIND_STEP_CHECKS).filter(([code, check]) => check === 'count' && reruns.includes(check) && !out.includes(code)).map(([code]) => code);
+  return [...out, ...extra];
+}
 /** The steps a correction runs again, as codes, for its "This run will:"; s40: a logic request's (`r`) its own. */
 export const rerunSteps = (editKind, r) => correctionCodes(r, editKind);
 

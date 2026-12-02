@@ -460,11 +460,16 @@ test("dataop_write-j5w: queue_switchboard_sf_datawrite takes sb's arguments, say
   assert.doesNotMatch(q.cfg.description, /Only an export labelled/);
   assert.doesNotMatch(q.cfg.description, /do not retry/i);
   assert.match(q.cfg.description, /Tier 2\.$/);
-  // v1 is unchanged.
+  // sb3_pages-h6v s51b: no anonymous Apex. v1 is refused whole; v2's batch and undo kinds are refused; bulk stays.
+  const NO_APEX = "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.";
+  const tools = readFileSync(join(HERE, "../_shared/tools/switchboard.ts"), "utf-8");
+  assert.ok(tools.includes(`export const NO_ANONYMOUS_APEX = "${NO_APEX}";`));
+  assert.ok(q.cfg.description.includes(`THE BATCH AND UNDO KINDS ARE REFUSED, before anything is queued: "${NO_APEX}" Only write.kind bulk is queued.`));
+  assert.match(q.cfg.description, /the write \(a bulk update\)/);
   const v1 = registered.find((r) => r.name === "queue_switchboard_sf_dataop");
   assert.deepEqual(Object.keys(v1.cfg.inputSchema).sort(),
     ["alias", "chat_url", "expected", "object", "plan", "preflight_at", "problem", "project_code", "rehearsal", "repo", "rows", "stamp", "write"]);
-  assert.match(v1.cfg.description, /The result line \(dataop <action id> done or failed\)/);
+  assert.ok(v1.cfg.description.startsWith(`REFUSED, WHATEVER THE ARGUMENTS: "${NO_APEX}" Nothing is queued and no link is issued`));
 });
 
 test("switchboard s89e: the Salesforce read tools say ask the least, never SOQL, rows once, never to a CLI", () => {
