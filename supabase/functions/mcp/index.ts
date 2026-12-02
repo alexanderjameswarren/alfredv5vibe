@@ -3614,7 +3614,7 @@ export function createMcpServer(token: string) {
       title: "Issue Switchboard Link",
       description:
         "Issue the single-use approval link for a queued action, after reviewing its SQL with get_switchboard_run. Pass the fingerprint you reviewed: a different one is refused and no link is made. The link lasts 30 minutes, and Alex clicks it to approve; nothing runs until then. " +
-        "One live link at a time per project code: a second for that project is refused until the first is used or expires; another project's link doesn't stop it. An action already consumed is refused; queue it again. Returns { action_id, url, expires_at, headline }. Give the url whole: its kind and exp tell Alex's tile what the link is. The url appears only here; the database keeps its hash. Tier 2.",
+        "One live link at a time per project code: a second for that project is refused until the first is used or expires; another project's link doesn't stop it. An action already consumed is refused; queue it again. An sf_dataop or sf_datawrite action is refused whatever the fingerprint: those links are retired; a data run goes through queue_switchboard_run_request and issue_switchboard_run_link. Returns { action_id, url, expires_at, headline }. Give the url whole: its kind and exp tell Alex's tile what the link is. The url appears only here; the database keeps its hash. Tier 2.",
       inputSchema: {
         action_id: z.string().describe("UUID of the action."),
         fingerprint: z.string().describe("The action's fingerprint as get_switchboard_run showed it."),
@@ -3815,35 +3815,23 @@ export function createMcpServer(token: string) {
     async (args: Record<string, unknown>) => runToolForMcp(queueSwitchboardSfReadTool, args, token),
   );
 
-  // dataops_alfred-d4x A1: the production data run by link (switchboard spec D1).
+  // dataops_alfred-d4x A1, retired by sb3_pages-h6v C2 (spec 14.2): registered for one release so an old skill's call
+  // gets the pointer. No arguments are declared, so whatever arguments are passed reach the handler's refusal.
+  // The description of both retired tools; its quoted sentence is switchboard.ts's DATA_RUN_LINKS_RETIRED, word for
+  // word (index.test.mjs checks it).
+  const RETIRED_DATA_LINK_DESCRIPTION =
+    "RETIRED: DON'T CALL THIS TOOL. Every call is refused, whatever arguments are passed, and nothing is queued or linked: " +
+    "\"The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with queue_switchboard_run_request " +
+    "(the pre-check, then its data operation on the same request; the runner runs it as an sf_run) and give Alex its /run/ " +
+    "page with issue_switchboard_run_link.\" " +
+    "It stays registered for one release so an old skill's call is turned round. Runs already made stay readable with " +
+    "get_switchboard_run and get_switchboard_sf_result. Tier 2.";
   server.registerTool(
     "queue_switchboard_sf_dataop",
     {
-      title: "Queue Switchboard Sf Dataop",
-      description:
-        "REFUSED, WHATEVER THE ARGUMENTS: \"No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.\" Nothing is queued and no link is issued; C2 retires this tool. What follows describes the run it used to queue. " +
-        "Queue a PRODUCTION Salesforce data run (switchboard's Runner 2) and issue its single-use approval link in the same call. ONLY ALEX'S CLICK ON APPROVE STARTS IT: no tool, CLI or Claude session can approve or run it. " +
-        "THE ARGUMENTS COME FROM SB: pass every argument sb printed for this plan, verbatim; never write, edit, round or reorder one. The desktop helper refuses the run if any of them differs from the stamped plan. " +
-        "Use only after a sandbox PASS for the same stamp, in its own reply. The link carries no Ids, SOQL or scripts: the stamp covers them. " +
-        "The approve page shows the PRODUCTION banner, \"About to change N live records\", the problem, the stamp and the Before and Goal rows. After the click the helper must pick it up within 15 minutes or it fails unrun. " +
-        "One live link per project code. Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (dataop <action id> done or failed) arrives in this chat by itself, and the receipt as a clip. Tier 2.",
-      inputSchema: {
-        project_code: z.string().describe("The data operation's project code, as sb printed it."),
-        alias: z.string().describe("As sb printed it: the production org's alias."),
-        repo: z.string().describe("As sb printed it: the checkout's absolute path."),
-        plan: z.string().describe("As sb printed it: the plan file's path inside repo."),
-        stamp: z.string().describe("As sb printed it: the full preflight stamp, 64 hex characters."),
-        preflight_at: z.string().describe("As sb printed it: the preflight time."),
-        object: z.string().describe("As sb printed it: the object the write changes."),
-        problem: z.string().describe("As sb printed it: the plan's problem sentence."),
-        expected: z.number().int().describe("As sb printed it: how many live records the write changes."),
-        write: z.object({ kind: z.enum(["bulk", "batch"]), class: z.string().optional() })
-          .describe("As sb printed it: {kind: bulk} or {kind: batch, class}."),
-        rows: z.array(z.object({ label: z.string(), before: z.number().int(), goal: z.number().int(), knock_on: z.boolean().optional() }))
-          .describe("As sb printed it: the state rows with Before and Goal, knock-on rows last."),
-        rehearsal: z.object({ sandbox: z.string(), at: z.string() }).optional().describe("As sb printed it, if it printed one: the sandbox pass."),
-        chat_url: z.string().optional().describe("Optional; don't guess it. Only a https://claude.ai/chat/<uuid> address is used."),
-      },
+      title: "Queue Switchboard Sf Dataop (retired)",
+      description: RETIRED_DATA_LINK_DESCRIPTION,
+      inputSchema: {},
     },
     async (args: Record<string, unknown>) => runToolForMcp(queueSwitchboardSfDataopTool, args, token),
   );
@@ -3880,55 +3868,13 @@ export function createMcpServer(token: string) {
     async (args: Record<string, unknown>) => runToolForMcp(queueSwitchboardSfDataqueryTool, args, token),
   );
 
-  // dataop_write-j5w A2: Data run v2's write link (gate, write, after export and after counts under one approval).
+  // dataop_write-j5w A2, retired by sb3_pages-h6v C2 (spec 14.2), bulk included: as queue_switchboard_sf_dataop above.
   server.registerTool(
     "queue_switchboard_sf_datawrite",
     {
-      title: "Queue Switchboard Sf Datawrite",
-      description:
-        "Queue a Data run v2 WRITE link (a production or sandbox org): the gate, the write (a bulk update), the after export and the after counts, all under one approval, and issue its single-use link in the same call. ONLY ALEX'S CLICK ON APPROVE STARTS IT: no tool, CLI or Claude session can approve or run it, and the desktop helper asks him for Enter before the live write and before any upload. " +
-        "THE BATCH AND UNDO KINDS ARE REFUSED, before anything is queued: \"No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.\" Only write.kind bulk is queued. " +
-        "THE ARGUMENTS COME FROM SB: pass every argument sb printed, verbatim, SOQL included; never write, edit, trim, round or reorder one. Each query's sha256 must be the SHA-256 of its soql's exact bytes. " +
-        "Queries go gate, then after, then after-counts. A Salesforce query takes at most 200 listed Ids, so selection.soql, \"after: selection\", each after-count and each export labelled \"... broad snapshot\" may list up to 200 Ids each; every other export lists none and selects by criteria. There is no Id limit across the link. The payload is at most 200,000 characters. A refusal says what to fix. " +
-        "The approve page shows a PRODUCTION or SANDBOX banner from org_type, how many records the run changes (expected), the write, every query in full and the files it uploads. After the click the helper must pick it up within 15 minutes or it fails unrun. " +
-        "One live link per project code. Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (datawrite <action id> done or failed) arrives in this chat by itself. Only counts and pass or fail come back, never records: read them with get_switchboard_run, run.result.pass and run.result.datawrite. Tier 2.",
-      inputSchema: {
-        project_code: z.string().describe("The data operation's project code, as sb printed it."),
-        alias: z.string().describe("As sb printed it: the org's alias."),
-        org_type: z.enum(["sandbox", "production"]).describe("As sb printed it: the org's type, sandbox or production."),
-        repo: z.string().describe("As sb printed it: the client checkout's absolute path."),
-        run: z.string().describe("As sb printed it: the run folder inside repo, data-ops/<project code>/<run>."),
-        run_tag: z.string().describe("As sb printed it: the run tag of the CLI step that asked for the link."),
-        request_sha256: z.string().describe("As sb printed it: request.json's SHA-256."),
-        selection_sha256: z.string().describe("As sb printed it: selection.soql's SHA-256."),
-        object: z.string().describe("As sb printed it: the object the write changes."),
-        problem: z.string().optional().describe("As sb printed it, if it printed one: the request's problem sentence."),
-        expected: z.number().int().describe("As sb printed it: how many records the write changes."),
-        write: z.object({
-          kind: z.enum(["batch", "bulk", "undo"]),
-          class: z.string().optional(),
-          operation: z.string().optional(),
-          csv: z.string().optional(),
-          csv_sha256: z.string().optional(),
-          ids_file: z.string().optional(),
-          ids_sha256: z.string().optional(),
-        }).passthrough().describe("As sb printed it: {kind: batch, class}, {kind: bulk, operation: update, csv, csv_sha256} or {kind: undo, class, ids_file, ids_sha256}."),
-        uploads: z.array(z.object({
-          purpose: z.enum(["exclude", "undo-ids"]),
-          file: z.string(),
-          sha256: z.string(),
-          rows: z.number().int(),
-        }).passthrough()).optional().describe("As sb printed it, if it printed any: the files the run uploads, each {purpose, file, sha256, rows}."),
-        queries: z.array(z.object({
-          step: z.enum(["gate", "after", "after-counts"]),
-          soql: z.string(),
-          sha256: z.string(),
-          file: z.string().optional(),
-          label: z.string().optional(),
-          wait: z.object({ stable_minutes: z.number().int(), limit_minutes: z.number().int() }).passthrough().optional(),
-        }).passthrough()).describe("As sb printed it: 2 to 44 queries, each {step, soql, sha256, file or label, wait?}."),
-        chat_url: z.string().optional().describe("Optional; don't guess it. Only a https://claude.ai/chat/<uuid> address is used."),
-      },
+      title: "Queue Switchboard Sf Datawrite (retired)",
+      description: RETIRED_DATA_LINK_DESCRIPTION,
+      inputSchema: {},
     },
     async (args: Record<string, unknown>) => runToolForMcp(queueSwitchboardSfDatawriteTool, args, token),
   );

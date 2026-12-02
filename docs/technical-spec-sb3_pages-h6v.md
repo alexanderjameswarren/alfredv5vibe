@@ -969,6 +969,33 @@ went to the extension's marks, the run's end, the sql bar and the run pages' wor
   - a simulated run request goes queue → link → page → `SIMULATION run <id>`.
 - Roll back: revert and redeploy mcp. Nothing in the database changed.
 
+**C2 done (s56, 2026-12-02, Task 6.pg1).** Built as above, with these details:
+- The gates:
+  - Alex lifted them in the s56 prompt: Common Defense Fix D and iwh_ab_codefix-p8v don't need the old links, and L3 was reinstalled Nov 25 (extension 1.2.40).
+  - claude.ai's two read-only checks passed: no open old action, and cd_bulk_proof-b7p's sf_run insert, update and delete on the actblue sandbox all passed (the latest 2026-12-02 16:09 UTC).
+  - Re-run just before the change (get_sql_read): sf_dataop has 1 failed; sf_datawrite has 1 failed and 2 succeeded. None is queued, link_issued or consumed.
+- switchboard.ts:
+  - `DATA_RUN_LINKS_RETIRED` replaces s51b's `NO_ANONYMOUS_APEX`. It reads: "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an sf_run) and give Alex its /run/ page with issue_switchboard_run_link."
+  - Both handlers throw it on every call, bulk included, before anything is read, queued or linked.
+  - issue_switchboard_link now reads the action's kind with its fingerprint. It refuses an sf_dataop or sf_datawrite action whatever the fingerprint, naming the action and the same sentence. A refused action gets no link.
+  - The database's switchboard_issue_link is unchanged (no SQL in this step), so a refusal there waits for C3's guard.
+  - The payload checks and headlines stay exported, with their tests.
+- mcp/index.ts:
+  - Both tools stay registered with "(retired)" in the title.
+  - Both descriptions start "RETIRED: DON'T CALL THIS TOOL" and quote the sentence.
+  - Both have an empty inputSchema, so any call reaches the refusal instead of a schema error.
+  - issue_switchboard_link's description says it refuses those kinds.
+- Tests:
+  - switchboard.test.mjs: each tool's refusal, with no database call for any kind or argument; issue's refusal for both kinds and both fingerprints, while sql, sf_read, sf_dataquery and git still link.
+  - index.test.mjs: the descriptions, the empty schemas, the sentence equal to switchboard.ts's, and the four tools the sentence names are registered.
+  - The run-request path is unchanged: switchboard-runs.ts isn't touched and its tests pass, and so do ApprovePage's and the fixture's.
+- Cold review (one round, fresh read-only Agent): nothing blocking. Taken:
+  - the file header and the two section banners in switchboard.ts now say the tools are retired;
+  - the description says "whatever arguments are passed" (a client that sends no arguments object gets the SDK's input error, as every no-argument tool does; the platform's call budget is checked before the handler, as before);
+  - the description constant moved out of the imports.
+  - Left: the database's switchboard_issue_link still links these kinds over RPC (C3's guard).
+- Deployed mcp after the review.
+
 **C3 (later, optional; not in the 2): remove what C2 kept.** It comes after C2 has held with no old data run action
 open:
 - the two renderers from ApprovePage;
