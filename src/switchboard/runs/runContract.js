@@ -842,8 +842,11 @@ export function cannotUndoLines(r) {
   return cu.map((s) => s.trim());
 }
 
-/** s38 (O25): the keys of a pre-check's result.reads, and of its knock_on_counts. */
-export const READS_KEYS = ['knock_on_counts', 'undo_until', 'days_left'];
+/** s38 (O25): the keys of a pre-check's result.reads, and of its knock_on_counts. s49 (6.pg2a): an upsert's blank_fields. */
+export const READS_KEYS = ['knock_on_counts', 'undo_until', 'days_left', 'blank_fields'];
+/** s49 (6.pg2a): a field's API name in an upsert's reads.blank_fields, and how many fields it may name. */
+const API_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+export const BLANK_FIELDS_MAX = 800;
 export const KNOCK_ON_KEYS = ['children', 'links_blanked', 'links_blocking'];
 /** The recycle bin keeps a record 15 days, so an undelete has 0 to 15 days left. */
 export const RECYCLE_BIN_DAYS = 15;
@@ -859,11 +862,24 @@ const realDate = (s) => {
  * s38 (O25): why a pre-check's result.reads can't be kept, or null. Its shape, by the operation (kind):
  * a delete reads {knock_on_counts: {children, links_blanked, links_blocking}, undo_until}, each count a whole number
  * 0 or more and undo_until an ISO date and time with its zone (when the recycle bin empties); an undelete reads
- * {days_left}, a whole number 0 to 15. Nothing else, and only from a delete's or an undelete's pre-check.
+ * {days_left}, a whole number 0 to 15. s49 (6.pg2a, data runs' Q6): an upsert reads exactly {blank_fields: {field: n}},
+ * each field an API name and n the records whose empty cell would clear a value the org holds, 1 or more; no field
+ * names none. Nothing else, and only from a delete's, an undelete's or an upsert's pre-check.
  */
 export function readsProblem(reads, kind) {
-  if (!['delete', 'undelete'].includes(kind)) return "reads come only from a delete's or an undelete's pre-check; leave them out.";
-  if (!isPlain(reads)) return 'reads must be an object: {knock_on_counts, undo_until} on a delete, {days_left} on an undelete.';
+  if (!['delete', 'undelete', 'upsert'].includes(kind)) return "reads come only from a delete's, an undelete's or an upsert's pre-check; leave them out.";
+  if (!isPlain(reads)) return 'reads must be an object: {knock_on_counts, undo_until} on a delete, {days_left} on an undelete, {blank_fields} on an upsert.';
+  if (kind === 'upsert') {
+    const extra = Object.keys(reads).filter((k) => k !== 'blank_fields');
+    if (extra.length) return `reads on an upsert has blank_fields only; leave out ${extra.join(', ')}.`;
+    const b = reads.blank_fields;
+    if (b === undefined) return 'reads on an upsert needs blank_fields.';
+    const fields = isPlain(b) ? Object.keys(b) : [];
+    if (!isPlain(b) || fields.length > BLANK_FIELDS_MAX || !fields.every((f) => API_FIELD.test(f) && Number.isInteger(b[f]) && b[f] >= 1 && b[f] <= 999_999_999)) {
+      return `reads.blank_fields must be {field: count}: each field an API name, each count a whole number from 1 to 999,999,999; at most ${BLANK_FIELDS_MAX} fields.`;
+    }
+    return null;
+  }
   const want = kind === 'delete' ? ['knock_on_counts', 'undo_until'] : ['days_left'];
   const extra = Object.keys(reads).filter((k) => !want.includes(k));
   if (extra.length) return `reads on ${kind === 'delete' ? 'a delete' : 'an undelete'} has ${want.join(' and ')} only; leave out ${extra.join(', ')}.`;
@@ -891,7 +907,8 @@ export function readsProblem(reads, kind) {
 export function readsView(r, run) {
   if (!['precheck', 'correction'].includes(r?.page) || run?.reads === undefined) return null;
   const kind = r.operation?.kind;
-  if (readsProblem(run.reads, kind)) return null;
+  // s49 (6.pg2a): an upsert's blank_fields reach the page through manifest.counts (6.pg2b), never drawn here.
+  if (kind === 'upsert' || readsProblem(run.reads, kind)) return null;
   const x = run.reads;
   if (kind === 'undelete') {
     return { knock_on: [], undo_until: null, days_left: `${n(x.days_left)} ${plural(x.days_left, 'day')} left before Salesforce empties the recycle bin.` };

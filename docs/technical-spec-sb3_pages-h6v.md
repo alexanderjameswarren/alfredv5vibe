@@ -4019,4 +4019,147 @@ The prompt called this section 17.27. That number is s47's, so this is 17.28.
 - **Checked, no change:** the delete order matches the module's PRECHECK_STEPS; c_words is the only gate on a correction's keys; neither queue has a list of allowed keys; the fingerprint covers the manifest; run-pages imports nothing from runContract.
 - 266 stays named ahead of number-migration, guarded by "stop if it isn't 266", so the plan guard can see the file.
 
+### 17.29 s49: 6.pg2a, migration 266 and an upsert's blank_fields (task 6.pg2a, 2026-12-01)
+
+#### 17.29.1 The answers (final)
+
+**From data runs:**
+- **Q1:** s48c builds request.manifest version 1 exactly as the shape is written: pc.file_of_rows is null when there's no file (an undo's is null), there is no pc.folder, and writes entries are {org, what}. No widening.
+- **Q3:** s48d takes rehearse_undo out of a delete's pre-check codes (6.pg2c).
+- **Q4:** comes in data runs' s48d. 6.pg2a doesn't depend on it.
+- **Q5:** the module refuses both a request with no manifest and one whose manifest differs.
+- **Q6:** an upsert pre-check's result carries reads exactly {blank_fields: {field: n}}: field names, counts of 1 or more, and no other keys beside it. It must be live before data runs' W6c.
+
+**From the hub:**
+- **H1:** yes. A delete's undo is level backup_only, with the line telling Alex to restore by hand in the Salesforce Recycle Bin.
+- **H2:** yes. Pages refuses an undelete and a delete's undo at 6.pg2b's deploy, without waiting for s48d. 6.pg2c deploys with 6.pg2b.
+- **Sizes:** 6.pg2a 1.25, 6.pg2b 2, 6.pg2c 0.75.
+
+#### 17.29.2 Migration 266 (queued, not applied)
+
+- **Live first.** Both live bodies are 261's exactly (prosrc md5 e5285a0e and c82904b5), so 266 is 261's text with only these lines changed:
+  - **switchboard_correct_run_request:** c_words gains manifest, rerun_manifest and base_manifest.
+    - A wording edit on a correction page keeps the stored base_manifest unless it sends one.
+    - A wording edit elsewhere drops a base_manifest it sends.
+    - An edit that reruns a check stores only the base_manifest it sends. A stored one may describe other counts, so it isn't kept.
+  - **switchboard_record_run_evidence:** on the return to the base page, manifest becomes base_manifest. With no base_manifest, the correction's manifest is taken out. base_manifest goes, as base_steps does.
+- **Grants** are restated as 261 has them, and anon gets nothing. Each function's comment gains one "266:" sentence.
+- **A smoke block, undone:**
+  - a records correction with a changed manifest and a base_manifest;
+  - a wording edit keeping the stored one;
+  - a key outside c_words still refused;
+  - the return taking base_manifest.
+  Then the conformance check.
+- **Checks before queueing:** Postgres 17's parser (libpg_query) parsed 9 statements, 4 PL/pgSQL bodies and 290 expressions. Brackets counted per statement: 0 unbalanced. Both checks catch a copy with one extra bracket. The numbered file is byte-identical to the checked draft.
+- **The pending file:** it held only a header. The draft was built and checked in the scratchpad by a script that applies each change to 261's text as an exact, single replacement. The pending file was then deleted.
+
+**Test 17** (supabase/tests/sb3_pages-h6v/17_manifest_words_test.sql) has 16 checks:
+- a: a records correction with a manifest and base_manifest is accepted and stored;
+- b: wording keeps, or replaces, base_manifest;
+- c: a key outside c_words is refused;
+- d: the return takes base_manifest;
+- e: a return without base_manifest drops the manifest;
+- f: a wording edit on a pre-check changes manifest and rerun_manifest, and drops base_manifest;
+- g: a second rerun correction drops a stale base_manifest;
+- h: a request with no manifests is unchanged;
+- the comments, the grants and conformance.
+It parses clean (87 expressions, brackets balanced). It is queued with --test only after 266 is applied.
+
+#### 17.29.3 An upsert's reads.blank_fields
+
+- **readsProblem** (runContract, which the runner bundles) accepts exactly {blank_fields: {field: n}} on an upsert's pre-check:
+  - each field an API name (a letter, then letters, digits or _, up to 80 characters);
+  - each n a whole number from 1 to 999,999,999 (the cap, from the cold review);
+  - at most 800 fields;
+  - nothing beside it.
+  {blank_fields: {}} is accepted, meaning no field blanks.
+- **Refusals:** anything else on an upsert is refused, naming it. Insert, update, multi and logic still report no reads.
+- **readsView** returns null for an upsert. The page shows blank_fields through manifest.counts (6.pg2b). Without that guard, readsView would now take an upsert's accepted reads into its delete branch and read a knock_on_counts that isn't there (cold review).
+- **The mcp description** says what an upsert reads.
+- **Deploy:** mcp and switchboard-runner, in a follow-up after 266 is applied and test 17 passes, and after Alex confirms he isn't in client work. It must be live before data runs' W6c.
+
+#### 17.29.4 For 6.pg2b: the module changes live in s48c
+
+Data runs reports these as live. Each is marked **accept** where the runner, tool or page must take something it refuses or drops today, and **display** where the page only shows it.
+
+1. **Refusal before step 1** ("nothing ran: the request has no manifest …" or "nothing ran: its manifest's <key or step N (code)> isn't the module's; run sb manifest again"). A pretend request may leave the manifest out, so the tool must not require one on a pretend request. Key order doesn't matter, but array order does.
+   - **accept:** manifestProblems lets a pretend request have no manifest.
+   - **display:** the stop's why.
+2. **An undo's pc.file_of_rows is null.** accept: manifestProblems takes null.
+3. **A delete pre-check's save_backup text** ("…, work out the undo date from the recycle bin's 15 days (Salesforce's fixed period, not read from the org), and send one sample record to Alfred."). display, through manifest.steps.
+4. **The rehearsal sandbox's banner** for keep_test_records and for a logic run. display.
+   - bannerLines' own sandbox sentences should take the module's words: "TEST records are created, changed and kept here for later, as the request asks. Nothing else changes." and the logic one.
+5. **The people-name rule in every sample of Contact, Lead and person Account.**
+   - Name fields are gone, and the first field is {name: "Id", now: <Id>, after: <Id>}. A new record's sample may have fewer fields, or none.
+   - **accept:** the runner and switchboard_store_run_sample check only {records: 1 or 2}, so both already take it. The page draws `rec.fields ?? []`, so no fields renders an empty table.
+   - **display:** with no fields the page should say so, not draw an empty table.
+6. **A stop's why may carry Salesforce's scrubbed words**, e.g. "Salesforce refused (DUPLICATE_VALUE: … record with id: …)".
+   - **accept:** the runner keeps only listed result keys, so a result's why is dropped. It reaches Alfred only in the helper's summary, capped at 300 characters, with Ids blanked by blankIds.
+   - 6.pg2b decides whether the run row keeps why (capped and blanked) or the summary stays the one place.
+7. **New refusals before step 1** for a logic re-run and a removal on a real org. accept as 1 (ok false, nothing ran); display the why.
+8. **A crash in the module:** {ok: false, why: "the run hit an error in the module (<kind>); its words stay off the log"}.
+   - **accept:** ok false with why and no checks. The runner takes ok false today, and why is dropped as in 6.
+   - **display:** the why.
+9. **A step stop past 10,000 cascade children** for one group of 200. accept as any step stop (a FAIL at a step); display.
+
+So 6.pg2b must accept 1 (no manifest on a pretend request), 2 (file_of_rows null) and 6 to 8 (where a result's why is kept). 3, 4, 5 and 9 are display only; 5 and 9 need no new acceptance.
+
+#### 17.29.5 Queued, tests, cold review
+
+**Queued:** 266 for its dry run, action 0abf1caa-f4e7-428b-a6d2-f577141b0ddd. Not applied. Test 17 is queued with --test only after 266 is applied (s49b).
+
+**Tests:** runContract 162, the runner 212, mcp 55, the full app 4179 passed (7 skipped), scripts 77.
+
+**Cold review:** one round, by a fresh read-only agent. Nothing had to be fixed.
+- The two bodies differ from 261 only as intended.
+- Each smoke and test 17 expectation was traced against the live queue, issue, preview, consume and evidence bodies.
+- **Taken:**
+  - 17.29.3's readsView sentence corrected;
+  - blank_fields counts capped at 999,999,999.
+- **Noted, by design:**
+  - a chat-sent base_manifest on a correction page isn't checked by the database (6.pg2b's tool does; the worst case is the module refusing the returned page);
+  - manifest and rerun_manifest are free under every edit kind until 6.pg2b's check;
+  - the queue doesn't refuse a base_manifest sent at queue time (harmless: no return reads it, and the first correction drops or replaces it);
+  - {blank_fields: {}} is accepted.
+- **Checked, not a risk:** a request on a correction page before 266 would lose its manifest on return. Live (get_sql_read) shows 0 requests on a correction page and 0 carrying a manifest.
+
+#### 17.29.6 s49b: test 17 queued, mcp and the runner deployed (2026-12-01)
+
+- 266 is applied: run d27cc545-4dcd-4928-bded-a90fdaf5429a, CONFORMANT.
+- **Test 17 queued with --test:** action 5764617e-3602-4332-9790-b5819274826a. Its result isn't in yet. The deploy didn't wait for it: the test checks 266's functions, and the deployed code doesn't change them.
+- **Deployed, holding db:deploy, with main in HEAD:** mcp v247 and switchboard-runner v37. Both are ACTIVE and answer (mcp 401 without OAuth, the runner's JSON 404 on an unknown route).
+- **The live runner and an upsert's reads.** It is built from this worktree's runContract, so its tests are the evidence; no org was touched. core.test's s49 test keeps {blank_fields: {Phone: 2, Email: 1}} and {blank_fields: {}} on the run row. Its refusal cases refuse a count of 0, days_left beside blank_fields ("reads on an upsert has blank_fields only; leave out days_left") and a delete's keys. 212 of 212 pass.
+
+#### 17.29.7 For 6.pg2b and 6.pg2c: data runs' s48d and s48g
+
+s48d is checkpointed into switchboard's main and arrives in the installed copy at the next reinstall. s48g comes after it.
+
+1. **No undelete, and no undo for a delete.** The module refuses both before step 1:
+   - "an undelete isn't run by this module: a rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC; nothing ran";
+   - "a delete has no undo run: …; nothing ran".
+
+   Pages stops offering them:
+   - requestProblems refuses operation.kind undelete;
+   - the undo page isn't offered or built for a delete (rerunRequest, the RunPage undo phase and "Undo: not offered" for a delete; undo stays for the other kinds);
+   - ApprovePage drops a delete's undo line.
+2. **Codes gone.**
+   - check_in_bin, check_parents_exist and check_unique_unused: the step table drops them, and requestProblems refuses a request that lists one.
+   - rehearse_undo on a delete: refused if listed. A delete's pre-check rehearsal is create_test, rehearse_operation, then delete_test (or keep_test).
+   - rerunRequest and a correction's rerun drop rehearse_undo for a delete; simulation.js's DELETE_PRECHECK follows.
+3. **No days_left in reads.** The helper refuses it.
+   - readsProblem drops the undelete branch. A delete's reads stay {knock_on_counts, undo_until}.
+   - RunPage drops run-reads-days-left and the sample's "days left in the recycle bin". The runner's comment at core.ts:967 changes with it.
+   - A delete's undo_until keeps its name. It now means the date the recycle bin keeps the records until, for a restore by hand, so RunPage's words say that, not an undo deadline.
+4. **Wording, through manifest.steps.** Pages draws these from the manifest and hard-codes none of them:
+   - save_backup: "…, work out until when the recycle bin keeps them for a restore by hand (Salesforce's fixed 15 days, not read from the org), and send one sample record to Alfred." This replaces 17.29.4's item 3.
+   - A delete's delete_test: "Delete any TEST record still live (for a filter, the 1 that doesn't match) and confirm none is; the rest stay in the sandbox's recycle bin until Salesforce empties it."
+   - The problem box's "Undo: <mechanics>" line becomes "Restore: A rare restore is done by Alex by hand in the Salesforce Recycle Bin; a delete still saves its full backup to his PC." That line is pages' own, so 6.pg2b changes it for a delete.
+   - A delete stopped part-way: "Nothing more runs; tap the tile so the thread checks the records already deleted, which only a restore by hand in the Recycle Bin brings back."
+5. **Q4 is agreed (s48g).**
+   - A row with page "precheck" and base_page "dataop" runs as a pre-check in that data operation's pre-check folder.
+   - `sb manifest` adds rerun_manifest on a data operation and base_manifest on a correction. The module refuses a run if either differs.
+   - Pages shows rerun_manifest's steps under "Run the pre-check and rehearsal again".
+   - Pages refuses a data operation without rerun_manifest and a correction without base_manifest. This doesn't apply to a pretend request (17.29.4 item 1).
+6. **6.pg2b's deploy checks gain s48g.** 17.28.4's checks 1 and 3 run for s48g as for s48c: its commit is on switchboard's main, and it is an ancestor of the installed copy's commit. Check 4's `sb manifest` must print rerun_manifest on a data-operation fixture and base_manifest on a correction fixture.
+
 

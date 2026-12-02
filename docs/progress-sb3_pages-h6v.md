@@ -245,7 +245,30 @@ s48, 6.pg2 planned (spec 17.28; a plan only, no code). cli-workflow went to 2026
 
 Next: answers to Q1 to Q6 and H1 and H2. Then 6.pg2a, which can go now; 6.pg2b's deploy waits for s48c (spec 17.28.4); 6.pg2c's waits for s48d.
 
-6.pg2a, the migration and test 17 (spec 17.28.5), and readsProblem accepting an upsert's blank_fields, deployed before s48c (17.28.1 item 4; after Q6 is answered). The database part runs at the just-in-time steps: check, gitsync, drift check, then claim db:fn:switchboard_correct_run_request and db:fn:switchboard_record_run_evidence. number-migration must give 266; if it gives another number, stop and report.
+s49, 6.pg2a (spec 17.29): data runs' and the hub's answers recorded (Q1, Q3 to Q6, H1, H2; sizes 6.pg2a 1.25, 6.pg2b 2, 6.pg2c 0.75).
+- **266:** built from 261's live bodies. The correction's c_words gain the three manifests, base_manifest is kept on a correction page, and the evidence return takes base_manifest as the manifest.
+- **Checks:** parsed with libpg_query, brackets counted, smoke block. db:fn ×2 and db:migration:266 held.
+- **Test 17** written (16 checks).
+- **readsProblem** takes an upsert's {blank_fields}; readsView returns null for an upsert; the mcp description updated.
+- **The s48c module changes for 6.pg2b** recorded in 17.29.4.
+- **Queued:** 266, action 0abf1caa-f4e7-428b-a6d2-f577141b0ddd, not applied.
+- **Tests:** runContract 162, runner 212, mcp 55, app 4179 (7 skipped), scripts 77.
+- **Cold review:** one round, nothing to fix; two small fixes taken.
+- **Not deployed.**
+
+Next: Alex approves 266. Then s49b: test 17 with --test, then the deploy of mcp and switchboard-runner once test 17 passes and Alex confirms he isn't in client work. It must be live before data runs' W6c. Then Checkpoint (266, test 17, the runs files, spec, progress), which releases the db: claims. Then 6.pg2b and 6.pg2c, deployed together after s48c.
+
+s49b, test 17 and the deploy (after 266 is applied):
+
+Scope of this step:
+- create: nothing
+- update: docs/technical-spec-sb3_pages-h6v.md
+- delete: nothing
+- deploy: mcp, switchboard-runner
+- SQL: switchboard_run_requests, switchboard_run_links, switchboard_code_reviews, switchboard_actions, switchboard_runs (test 17 with --test, undone; db:deploy for the two deploys)
+Estimated run: 10m
+
+6.pg2a (done at s49), the migration and test 17 (spec 17.28.5), and readsProblem accepting an upsert's blank_fields, deployed before s48c (17.28.1 item 4; after Q6 is answered). The database part runs at the just-in-time steps: check, gitsync, drift check, then claim db:fn:switchboard_correct_run_request and db:fn:switchboard_record_run_evidence. number-migration must give 266; if it gives another number, stop and report.
 
 Scope of this step:
 - create: supabase/migrations/_pending_sb3_pages-h6v_manifest_words.sql, supabase/migrations/266_manifest_words.sql, supabase/tests/sb3_pages-h6v/17_manifest_words_test.sql
@@ -255,7 +278,11 @@ Scope of this step:
 - SQL: switchboard_run_requests, switchboard_run_links, switchboard_code_reviews, switchboard_actions, switchboard_runs (266 queued; test 17 with --test after it is applied)
 Estimated run: not recorded (6.pg2 is over 1.75 steps, spec 17.28.6)
 
-6.pg2b, the manifest, the step texts, the section, the sandbox wording, rerunRequest and the correction shape (spec 17.28.1 to 17.28.4). Deploy only after the four s48c checks in 17.28.4 pass.
+s49b (spec 17.29.6, 17.29.7): test 17 queued with --test (action 5764617e-3602-4332-9790-b5819274826a; result not in yet). mcp v247 and switchboard-runner v37 deployed, holding db:deploy; the upsert's blank_fields is live, with unit evidence and no org touched. Data runs' s48d and s48g recorded for 6.pg2b and 6.pg2c.
+
+Next: test 17's result. Then Checkpoint (266, test 17, the runs files, spec, progress), which releases db:fn ×2, db:migration:266 and db:deploy. Then 6.pg2b and 6.pg2c, deployed together after s48c and s48g pass the checks.
+
+6.pg2b, the manifest, the step texts, the section, the sandbox wording, rerunRequest and the correction shape (spec 17.28.1 to 17.28.4). s48d: the dropped codes and rehearse_undo on a delete, and the wording through manifest.steps (17.29.7 items 2 and 4). s48g: rerun_manifest on a data operation and base_manifest on a correction, both required, and rerun_manifest's steps under "Run the pre-check and rehearsal again" (item 5). Deploy only after 17.28.4's four checks pass for s48c, and checks 1, 3 and 4 for s48g (item 6).
 
 Scope of this step:
 - create: nothing
@@ -265,11 +292,11 @@ Scope of this step:
 - SQL: switchboard_run_links, switchboard_run_requests (one read-only check with get_sql_read for open links on requests without a manifest; no db: items)
 Estimated run: not recorded (6.pg2 is over 1.75 steps, spec 17.28.6)
 
-6.pg2c, the restores removed (spec 17.28.1 item 8). Deploy after s48d, or with 6.pg2b if the hub says so (H2).
+6.pg2c, the restores removed (spec 17.28.1 item 8): no undelete, no undo for a delete, no days_left, undo_until as the recycle bin's date (17.29.7 items 1 and 3). Deploys with 6.pg2b (H2).
 
 Scope of this step:
 - create: nothing
-- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, src/switchboard/runs/pretend.test.jsx, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
+- update: src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js, src/switchboard/runs/pretend.test.jsx, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, docs/technical-spec-sb3_pages-h6v.md
 - delete: nothing
 - deploy: mcp, switchboard-runner
 - SQL: none
@@ -493,3 +520,5 @@ Estimated run: 20m
 | s47 | Live check, test 16 queued, runner, tools, mcp, page, skills, tests, screenshot, cold review and fixes, deploy both, progress, report | 12:42:09 | 12:59:50 | 17m41s |
 | s47b | Find the brackets, fix 32 cases, bracket count, libpg_query parse and its proof, requeue, spec, progress, report | 13:12:48 | 13:16:33 | 3m45s |
 | s48 | Read the share, pages' code, the database functions and the module; skill edits; spec 17.28; progress; cold review and fixes; report | 13:55:27 | 14:08:10 | 12m43s |
+| s49 | Sync and claims, live md5s, build 266 and test 17, parse and bracket checks, number 266, readsProblem, tests, spec 17.29, cold review and fixes, queue 266, full suites, progress, report | 14:30:14 | 14:45:00 | 14m46s |
+| s49b | Sync check, queue test 17, claim db:deploy, deploy mcp and runner, versions, runner tests, spec 17.29.6 and 17.29.7, progress, report | 18:35:34 | 18:38:46 | 3m12s |

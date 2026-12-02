@@ -3017,6 +3017,19 @@ test("s36b O24: a delete page's run that succeeded must send write; kept_test_re
 const DEL_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: { kind: "delete", object: "Gift__c" } } };
 const UNDEL_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: { kind: "undelete", object: "Gift__c" } } };
 const DEL_READS = { knock_on_counts: { children: 11, links_blanked: 3, links_blocking: 0 }, undo_until: "2026-12-12T09:30:00Z" };
+// s49 (6.pg2a, data runs' Q6): an upsert's pre-check reads exactly {blank_fields: {field: n}}.
+const UPS_PRE = { ...REQ_ROW, request: { ...REQ_ROW.request, operation: { kind: "upsert", object: "Contact" } } };
+
+test("s49 6.pg2a: an upsert pre-check's reads.blank_fields is kept on the run row", async () => {
+  const { deps, calls } = srFakes({ request: UPS_PRE });
+  const reads = { blank_fields: { Phone: 2, Email: 1 } };
+  const res = await handle(srResult({ reads }), deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls.finished[0].result, { ok: true, pass: true, checks: CHECKS, reads });
+  const e = srFakes({ request: UPS_PRE });
+  assert.equal((await handle(srResult({ reads: { blank_fields: {} } }), e.deps)).status, 200);
+  assert.deepEqual(e.calls.finished[0].result.reads, { blank_fields: {} });
+});
 
 test("s38 O25: a delete's and an undelete's reads are kept on the run row, beside the checks", async () => {
   const { deps, calls } = srFakes({ request: DEL_PRE });
@@ -3039,7 +3052,10 @@ test("s38 O25: a delete's and an undelete's reads are kept on the run row, besid
 
 test("s38 O25: reads in any other place or shape is refused before anything is stored", async () => {
   for (const [request, over, why] of [
-    [REQ_ROW, { reads: { days_left: 9 } }, /reads come only from a delete's or an undelete's pre-check/],
+    [REQ_ROW, { reads: { days_left: 9 } }, /reads come only from a delete's, an undelete's or an upsert's pre-check/],
+    [UPS_PRE, { reads: { blank_fields: { Phone: 0 } } }, /reads\.blank_fields must be \{field: count\}/],
+    [UPS_PRE, { reads: { blank_fields: { Phone: 2 }, days_left: 9 } }, /reads on an upsert has blank_fields only; leave out days_left/],
+    [UPS_PRE, { reads: DEL_READS }, /reads on an upsert has blank_fields only/],
     [DEL_PRE, { reads: { days_left: 9 } }, /reads on a delete has knock_on_counts and undo_until only; leave out days_left/],
     [UNDEL_PRE, { reads: DEL_READS }, /reads on an undelete has days_left only/],
     [DEL_PRE, { reads: { knock_on_counts: DEL_READS.knock_on_counts } }, /reads on a delete needs undo_until/],

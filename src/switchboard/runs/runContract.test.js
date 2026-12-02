@@ -968,7 +968,8 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
     expect(readsProblem({ knock_on_counts: k, undo_until: T }, 'delete')).toBeNull();
     expect(readsProblem({ days_left: 9 }, 'undelete')).toBeNull();
     expect(readsProblem({ days_left: 0 }, 'undelete')).toBeNull();
-    expect(readsProblem({ days_left: 9 }, 'update')).toMatch(/^reads come only from a delete's or an undelete's pre-check/);
+    expect(readsProblem({ days_left: 9 }, 'update')).toMatch(/^reads come only from a delete's, an undelete's or an upsert's pre-check/);
+    expect(readsProblem({ blank_fields: { Phone: 2 } }, 'insert')).toMatch(/^reads come only from/);
     expect(readsProblem([], 'delete')).toMatch(/^reads must be an object/);
     expect(readsProblem({ knock_on_counts: k, undo_until: T, days_left: 3 }, 'delete')).toBe('reads on a delete has knock_on_counts and undo_until only; leave out days_left.');
     expect(readsProblem({ knock_on_counts: k }, 'delete')).toBe('reads on a delete needs undo_until.');
@@ -980,6 +981,22 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
       expect(readsProblem({ knock_on_counts: k, undo_until: bad }, 'delete')).toMatch(/^reads\.undo_until must be an ISO date and time/);
     }
     for (const bad of [16, -1, 2.5, '9']) expect(readsProblem({ days_left: bad }, 'undelete')).toBe('reads.days_left must be a whole number from 0 to 15.');
+  });
+  test('s49 (6.pg2a, Q6): an upsert pre-check reads exactly {blank_fields: {field: n}}, n 1 or more', () => {
+    expect(readsProblem({ blank_fields: { Phone: 2, Email: 1, Ext_Key__c: 40 } }, 'upsert')).toBeNull();
+    expect(readsProblem({ blank_fields: {} }, 'upsert')).toBeNull();
+    expect(readsProblem({}, 'upsert')).toBe('reads on an upsert needs blank_fields.');
+    expect(readsProblem({ blank_fields: { Phone: 2 }, days_left: 3 }, 'upsert')).toBe('reads on an upsert has blank_fields only; leave out days_left.');
+    expect(readsProblem({ knock_on_counts: { children: 0, links_blanked: 0, links_blocking: 0 }, undo_until: '2026-12-12T09:30:00Z' }, 'upsert'))
+      .toBe('reads on an upsert has blank_fields only; leave out knock_on_counts, undo_until.');
+    expect(readsProblem([{ Phone: 2 }], 'upsert')).toMatch(/^reads must be an object/);
+    const many = Object.fromEntries(Array.from({ length: 801 }, (_, i) => [`F${i}__c`, 1]));
+    for (const bad of [{ Phone: 0 }, { Phone: -1 }, { Phone: 1.5 }, { Phone: 1e20 }, { Phone: '2' }, { Phone: null }, { '1Phone': 2 }, { 'Ph one': 2 }, { 'a.b': 1 },
+      { ['x'.repeat(81)]: 1 }, [['Phone', 2]], 'Phone', null, many]) {
+      expect(readsProblem({ blank_fields: bad }, 'upsert')).toMatch(/^reads\.blank_fields must be \{field: count\}/);
+    }
+    // The page doesn't draw them: they reach it through manifest.counts (6.pg2b).
+    expect(readsView({ page: 'precheck', operation: { kind: 'upsert' } }, { reads: { blank_fields: { Phone: 2 } } })).toBeNull();
   });
   test('the page shows the reads in plain words, only when whole, only on a pre-check', () => {
     const T = '2026-12-12T09:30:00Z';

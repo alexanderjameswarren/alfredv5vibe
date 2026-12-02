@@ -315,6 +315,8 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /login_can_delete in place of login_can_change/);
   assert.match(q.cfg.description, /\{knock_on_counts: \{children, links_blanked, links_blocking\}/);
   assert.match(q.cfg.description, /on an undelete \{days_left, 0 to 15\}/);
+  // s49 (6.pg2a, Q6): an upsert's pre-check reads blank_fields.
+  assert.match(q.cfg.description, /on an upsert \{blank_fields: \{field: n\}\}, each field an API name and n, 1 or more/);
   assert.match(q.cfg.description, /undo\.cannot_undo is a list of sentences in diagnosis's words/);
   assert.match(q.cfg.description, /a delete needs at least one/);
   // s39: O28, O30's rest, O6, O7, the undo page by kind, no count_listed on an undelete, and no empty cannot_undo.

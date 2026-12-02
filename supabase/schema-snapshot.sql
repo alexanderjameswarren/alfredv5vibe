@@ -1,4 +1,4 @@
--- schema snapshot 2026-11-30 13:25, through migration 265 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-01 18:43, through migration 266 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -9837,11 +9837,16 @@ declare
   v_rv      public.switchboard_code_reviews;
   v_cr_ev   jsonb;
   v_commit  text;
+  -- 266: the base page's manifest that a wording edit keeps on a correction page.
+  v_bm      jsonb;
   -- Words only: what every kind may change (250's wording rule), what the database sets, (252) the base steps and
   -- phases the database keeps, (s26b) pretend, which the database keeps as stored (v_keep below), and (s27b, O2) the
-  -- structured allows, which changes as diagnosis_allows does.
+  -- structured allows, which changes as diagnosis_allows does. 266: the module's manifests (request.manifest, a data
+  -- operation's rerun_manifest, a correction page's base_manifest), rebuilt by the module for whatever a correction
+  -- changes; their shape is the tool's to check (runContract's manifestProblems).
   c_words   constant text[] := array['headline', 'side_effects', 'problem', 'diagnosis_allows', 'allows', 'changed', 'page', 'id', 'version',
-                                     'corrected_at', 'simulation', 'pretend', 'base_steps', 'base_phases'];
+                                     'corrected_at', 'simulation', 'pretend', 'base_steps', 'base_phases',
+                                     'manifest', 'rerun_manifest', 'base_manifest'];
   -- What a correction run carries of its own, for a kind that reruns a check: its steps and phases, its run folder and
   -- hashes, what it keeps, its run tag, and the still-valid list.
   c_run     constant text[] := array['steps', 'phases', 'details', 'kept', 'run_tag', 'still_valid'];
@@ -10192,6 +10197,12 @@ begin
                    || case when v_row.request ? 'phases' then jsonb_build_object('base_phases', v_row.request->'phases') else '{}'::jsonb end end;
   -- s26b: the stored request.pretend, kept as it was (the chat's is dropped by c_set), so the column still matches.
   v_keep := case when v_row.request ? 'pretend' then jsonb_build_object('pretend', v_row.request->'pretend') else '{}'::jsonb end;
+  -- 266: a wording edit on a correction page keeps the stored base_manifest (the manifest of the page it returns to)
+  -- unless it sends its own: wording changes no step or count. Off a correction page a wording edit's is dropped below.
+  v_bm := case when jsonb_typeof(p_request->'base_manifest') is not null and jsonb_typeof(p_request->'base_manifest') <> 'null'
+                 then jsonb_build_object('base_manifest', p_request->'base_manifest')
+               when v_row.request ? 'base_manifest' then jsonb_build_object('base_manifest', v_row.request->'base_manifest')
+               else '{}'::jsonb end;
 
   if cardinality(v_reruns) = 0 then
     -- Wording or what diagnosis allows: nothing runs again, nothing is voided, no page of its own; the next page carries
@@ -10200,13 +10211,13 @@ begin
     -- correction page the correction's own changed block stays (the page shows what it reruns), the wording edit
     -- under changed.wording.
     update public.switchboard_run_requests
-       set request = (p_request - c_set)
+       set request = ((p_request - c_set) - 'base_manifest')
                      || jsonb_build_object('page', v_row.page,
                                            'changed', case when v_row.page = 'correction' and jsonb_typeof(v_row.request->'changed') = 'object'
                                                            then (v_row.request->'changed') || jsonb_build_object('wording',
                                                                   p_changed || jsonb_build_object('edit_kind', p_edit_kind, 'from_version', v_row.version))
                                                            else p_changed || jsonb_build_object('edit_kind', p_edit_kind, 'from_version', v_row.version) end)
-                     || case when v_row.page = 'correction' then v_base else '{}'::jsonb end
+                     || case when v_row.page = 'correction' then v_base || v_bm else '{}'::jsonb end
                      || v_keep,
            updated_at = now()
      where id = v_row.id;
@@ -10258,7 +10269,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows; from 260, a wording edit''s undo.cannot_undo, on a pre-check, data operation or correction page, as one or more non-blank sentences and never taken out of a delete) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}. 261: a logic run has no value, file, records or field edit; its code edit reruns the rehearsal, the code review and the tests, needs a reviewed code_review of the new class.commit (brought in as evidence on a data operation) and supersedes reviews of other commits; a removal page takes wording and allows edits only.';
+COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows; from 260, a wording edit''s undo.cannot_undo, on a pre-check, data operation or correction page, as one or more non-blank sentences and never taken out of a delete) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}. 261: a logic run has no value, file, records or field edit; its code edit reruns the rehearsal, the code review and the tests, needs a reviewed code_review of the new class.commit (brought in as evidence on a data operation) and supersedes reviews of other commits; a removal page takes wording and allows edits only. 266: any edit may change manifest, rerun_manifest and base_manifest (the module''s request.manifest, its shape the tool''s to check); a wording edit on a correction page keeps the stored base_manifest unless it sends one, and drops one sent off a correction page; an edit that reruns a check stores only the base_manifest it sends.';
 
 
 
@@ -12384,7 +12395,15 @@ begin
       v_req := (v_req - array['steps', 'phases']) || jsonb_build_object('steps', v_steps)
                || case when jsonb_typeof(v_req->'base_phases') = 'array' then jsonb_build_object('phases', v_req->'base_phases') else '{}'::jsonb end;
     end if;
-    v_req := v_req - array['base_steps', 'base_phases'];
+    -- 266: the manifest of the page it returns to, kept by switchboard_correct_run_request as base_manifest. Without
+    -- one, the correction's own manifest goes too, so no page shows a manifest of other steps: the page then says it has
+    -- none, and the module refuses it, until a wording correction adds one.
+    if jsonb_typeof(v_req->'base_manifest') = 'object' then
+      v_req := v_req || jsonb_build_object('manifest', v_req->'base_manifest');
+    else
+      v_req := v_req - 'manifest';
+    end if;
+    v_req := v_req - array['base_steps', 'base_phases', 'base_manifest'];
   end if;
   update public.switchboard_run_requests
      set evidence = v_evid,
@@ -12401,7 +12420,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_evidence"("p_run_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_evidence"("p_run_id" "uuid") IS 'Switchboard 3: record the passed checks of a finished run page pre-check run (the link''s approval on a pre-check page, or its rerun, which a correction page''s Approve is) as its request''s evidence. Reads only that run''s own switchboard_runs row: result {ok: true, pass: true, checks: [{check, org, commit?}]}, passed_at = finished_at; nothing from the caller but the run id. A run that stopped at the sandbox rehearsal (s31, item b) reports {ok: true, pass: false, failed_check: "rehearsal", checks: [the production checks that passed]}: those are recorded, never a rehearsal, and any rehearsal still in use is voided, so its pre-check backs no data operation until a rehearsal passes; failed_check is refused on any other result. Refused for a run not finished or not passed, a malformed check, a plain simulation, a voided link or one for an older version, a run finished before the last correction, and a data operation''s own run; recorded once per run. A pretend run (s26) records only on a pretend request, and a pretend request only from a pretend run. Older entries for the same checks are kept, voided. A correction returns to its base page once every check it voided is in use again (and every write check, for a data operation), and (252) gets its own steps and phases back from base_steps and base_phases, a multi-object run''s write_step entries following operation.steps. Returns {recorded, already, request_id, page, rehearsal_failed}, already true with recorded 0 on a repeat. Service role only: called by switchboard-runner after a helper''s result (Alex''s option A, s12). 261: takes the tests check {check: tests, org: sandbox, count, commit?} from a logic run''s pre-check only, keeps its count, and refuses a check at another commit than the class''s; a logic data operation''s correction returns once tests and code_review are in use too.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_evidence"("p_run_id" "uuid") IS 'Switchboard 3: record the passed checks of a finished run page pre-check run (the link''s approval on a pre-check page, or its rerun, which a correction page''s Approve is) as its request''s evidence. Reads only that run''s own switchboard_runs row: result {ok: true, pass: true, checks: [{check, org, commit?}]}, passed_at = finished_at; nothing from the caller but the run id. A run that stopped at the sandbox rehearsal (s31, item b) reports {ok: true, pass: false, failed_check: "rehearsal", checks: [the production checks that passed]}: those are recorded, never a rehearsal, and any rehearsal still in use is voided, so its pre-check backs no data operation until a rehearsal passes; failed_check is refused on any other result. Refused for a run not finished or not passed, a malformed check, a plain simulation, a voided link or one for an older version, a run finished before the last correction, and a data operation''s own run; recorded once per run. A pretend run (s26) records only on a pretend request, and a pretend request only from a pretend run. Older entries for the same checks are kept, voided. A correction returns to its base page once every check it voided is in use again (and every write check, for a data operation), and (252) gets its own steps and phases back from base_steps and base_phases, a multi-object run''s write_step entries following operation.steps. Returns {recorded, already, request_id, page, rehearsal_failed}, already true with recorded 0 on a repeat. Service role only: called by switchboard-runner after a helper''s result (Alex''s option A, s12). 261: takes the tests check {check: tests, org: sandbox, count, commit?} from a logic run''s pre-check only, keeps its count, and refuses a check at another commit than the class''s; a logic data operation''s correction returns once tests and code_review are in use too. 266: a correction returning to its base page takes its manifest from base_manifest, or loses the correction''s manifest when there is none; base_manifest goes with base_steps.';
 
 
 
