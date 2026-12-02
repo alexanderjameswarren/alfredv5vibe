@@ -342,6 +342,10 @@ The app suite has 4194 passed (7 skipped). Nothing is deployed; the page goes li
 
 Next: Alex's Checkpoint of everything since s50. Then C2 (6.pg1), behind its gates (spec 14.2), as below.
 
+s53: salesforce-workflow is at 2026-12-01a (no tool ever runs anonymous Apex; hand-run Apex is Alex's flagged exception), with the hub's three edits word for word. The cold review found all three matching and nothing else changed.
+
+Next: Alex's Checkpoint, then C2 (6.pg1), behind its gates.
+
 6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
 - the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
 - the four old links show why they lose Approve.
@@ -602,3 +606,4 @@ Estimated run: 20m
 | s51b | No anonymous Apex in two tools, mcp words, a delete's correction lists, tests, cold review and fixes, open-action read, full suites, deploy mcp, spec 17.31.4, progress, report | 20:10:26 | 20:21:11 | 10m45s |
 | s51c | A field edit on a delete refused, tests, spec 17.31.5, cold review and fix, full suites, deploy mcp and runner, progress, report | 20:27:19 | 20:31:10 | 3m51s |
 | s52 | Walk recorded, a delete's cannot-undo heading, fixture words, retired headline and Undoes row, tests, spec 17.31.6, cold review and fix, full suite, progress, report | 20:45:28 | 20:50:59 | 5m31s |
+| s53 | salesforce-workflow 2026-12-01a (three edits), versions, cold review, progress, report | 20:58:08 | 20:59:00 | 0m52s |

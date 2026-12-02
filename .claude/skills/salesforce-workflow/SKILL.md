@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-11-30a (several queries in one read)
+Skill version: 2026-12-01a (no tool ever runs anonymous Apex; hand-run Apex is Alex's flagged exception)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -22,16 +22,28 @@ for a Salesforce client repo.
 1. **Claude never touches production.** No deploy, no test run, no data, no
    scheduling. Production steps are Alex's, in his own terminal or in Setup, from
    steps this chat writes. The guard refuses anything aimed at production anyway.
-   **The one way production data changes is Alex's click** on an `sf_dataop`
-   approval link, or, for a Data run v2, on an `sf_datawrite` approval link (see
-   "Data operations"). No Claude session, chat or CLI, ever starts a production
+   **Production data changes only by Alex's own action:** his click on an
+   `sf_dataop` approval link, or, for a Data run v2, on an `sf_datawrite`
+   approval link (see "Data operations"), or a HAND-RUN APEX step he runs
+   himself (rule 2). No Claude session, chat or CLI, ever starts a production
    run.
 2. **Claude never runs anonymous Apex, never writes records, and never schedules
    or aborts a job.** Claude reads records only through Switchboard reads by link
    (see "Salesforce reads"), never through a CLI. Scheduling is always a step for
    Alex (see "Scheduled jobs"). Read-only diagnosis Apex that Alex runs is allowed
-   (see "Diagnosis scripts"). No free-form Apex ever writes production data: the
-   runners write only by a bulk dataop or a named, deployed Batch class (D5).
+   (see "Diagnosis scripts").
+   **No tool ever runs anonymous Apex, in any org:** not Switchboard, Alfred, a
+   runner, Claude or the CLI. Runners write only by a bulk data operation or a
+   named, reviewed, deployed class, called through the class's own invocable
+   entry points (to count, to start its batch), never by an anonymous Apex line
+   (D5).
+   **When a fix truly needs Apex that writes**, Claude writes the code and Alex
+   reviews it and runs it himself in the Developer Console's Execute Anonymous
+   window, sandbox first. The step is marked **HAND-RUN APEX**, names the org and
+   exactly what the code writes, and the exact code is saved in the fix's repo
+   record (`data-ops/<thread code>/run.apex`, one file per run) before it runs.
+   Treat it as the rare, careful exception it is: prefer a run by link whenever
+   one can do the job.
 3. **One fix, one project code, one worktree, one branch.** Even two tiny fixes
    with no overlap get two worktrees, so each can be reviewed, deployed and rolled
    back on its own.
