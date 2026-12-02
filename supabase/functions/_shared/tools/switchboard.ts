@@ -12,8 +12,8 @@
 //   queue_switchboard_sb_setup  tier 2  queue sb client start or org add answers and issue its link (§11.5)
 //   queue_switchboard_sf_read   tier 2  queue one Salesforce read and issue its link (§10)
 //   get_switchboard_sf_result   tier 1  take a Salesforce read's rows, once (§10)
-//   queue_switchboard_sf_dataop tier 2  queue a production data run and issue its link (dataops_alfred-d4x)
-//   queue_switchboard_sf_datawrite tier 2  queue a Data run v2 write link and issue it (dataop_write-j5w)
+//   queue_switchboard_sf_dataop tier 2  retired by C2: refuses every call (dataops_alfred-d4x)
+//   queue_switchboard_sf_datawrite tier 2  retired by C2: refuses every call (dataop_write-j5w)
 //
 // Database access ONLY through ctx.db, except get_sql_read's query itself: see readerSeam.
 // ============================================================================
@@ -136,10 +136,15 @@ export const issueSwitchboardLinkTool = defineTool({
     if (typeof args.fingerprint !== "string" || !args.fingerprint.trim()) {
       throw fail(tool, "`fingerprint` is required: the fingerprint get_switchboard_run showed for the SQL you reviewed.");
     }
-    const { data: action, error: readError } = await ctx.db.from("switchboard_actions").select("fingerprint")
+    const { data: action, error: readError } = await ctx.db.from("switchboard_actions").select("fingerprint, kind")
       .eq("id", actionId).maybeSingle();
     if (readError) throw dbError(tool, "reading the action", readError);
     if (!action) throw fail(tool, `no such action: ${actionId}.`);
+    // C2: an sf_dataop or sf_datawrite already in the queue gets no new link, whatever the fingerprint.
+    const kind = (action as Record<string, unknown>).kind;
+    if (typeof kind === "string" && RETIRED_LINK_KINDS.includes(kind)) {
+      throw fail(tool, `refused: ${actionId} is an ${kind} action, and no link is issued for one now. ${DATA_RUN_LINKS_RETIRED}`);
+    }
     if ((action as Record<string, unknown>).fingerprint !== args.fingerprint.trim()) {
       throw fail(tool, "refused: the fingerprint does not match this action. Read it again with get_switchboard_run and review that SQL.");
     }
@@ -914,7 +919,7 @@ export const queueSwitchboardSfReadTool = defineTool({
 // queue_switchboard_sf_dataop (dataops_alfred-d4x A1): the production data run, started only by Alex's click on its
 // link (switchboard spec D1). The payload is the contract in docs/technical-spec-dataops_alfred-d4x.md, checked here
 // first so a refusal says why, then by the database's switchboard_actions_sf_dataop_payload, then by the helper against
-// the stamped plan. This tool queues and issues the link; nothing here can approve it.
+// the stamped plan. Retired by C2: the tool refuses every call; the payload check and headline are kept for one release.
 // ---------------------------------------------------------------------------
 
 const DATAOP_KEYS = ["alias", "repo", "plan", "stamp", "preflight_at", "object", "problem", "expected", "write", "rows", "rehearsal"];
@@ -988,20 +993,23 @@ export function sfDataopHeadline(code: string, p: Record<string, unknown>): stri
 }
 
 /**
- * sb3_pages-h6v s51b (the hub; data runs' s48e disabled these paths in the module): no tool queues a run of
- * anonymous Apex. sf_dataop is refused whole, and sf_datawrite's batch and undo kinds; sf_datawrite's bulk write
- * stays. Refused before anything is read, queued or linked. C2 retires both tools fully later.
+ * sb3_pages-h6v C2 (s56, spec 14.2; replaces s51b's anonymous-Apex refusals): the old data run links are retired.
+ * queue_switchboard_sf_dataop and queue_switchboard_sf_datawrite refuse every call, every kind, before anything is
+ * read, queued or linked, and issue_switchboard_link refuses a link for an sf_dataop or sf_datawrite action already
+ * in the queue. The payload checks and headlines stay exported, with their tests, for one release (C3 removes them).
  */
-export const NO_ANONYMOUS_APEX = "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.";
+export const DATA_RUN_LINKS_RETIRED = "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with " +
+  "queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an " +
+  "sf_run) and give Alex its /run/ page with issue_switchboard_run_link.";
+/** The action kinds whose links are retired (C2). */
+export const RETIRED_LINK_KINDS = ["sf_dataop", "sf_datawrite"];
 
 export const queueSwitchboardSfDataopTool = defineTool({
   name: "queue_switchboard_sf_dataop",
   tier: 2,
   tables: { reads: ["switchboard_actions", "switchboard_settings"], writes: ["switchboard_actions"] },
-  // s51b: refused whole, before anything is read, queued or linked. sfDataopPayload and sfDataopHeadline stay
-  // exported, with their tests, until C2 retires the kind.
   handler: async (_args: Record<string, unknown>, _ctx) => {
-    throw fail("queue_switchboard_sf_dataop", `refused: ${NO_ANONYMOUS_APEX}`);
+    throw fail("queue_switchboard_sf_dataop", `refused: ${DATA_RUN_LINKS_RETIRED}`);
   },
 });
 
@@ -1170,7 +1178,8 @@ export const queueSwitchboardSfDataqueryTool = defineTool({
 // update or undo), the after export and the after counts under one approval, started only by Alex's click. The payload
 // is docs/technical-spec-dataop_write-j5w.md part 2. sfDatawriteProblem is the database's
 // switchboard_datawrite_payload_problem rule for rule, check for check, in the same order and with the same sentences,
-// so a refusal here is the refusal the database would give. Change the two together.
+// so a refusal here is the refusal the database would give. Change the two together. Retired by C2: the tool refuses
+// every call; the payload check and headline are kept for one release.
 // ---------------------------------------------------------------------------
 
 const DATAWRITE_KEYS = ["alias", "org_type", "repo", "run", "run_tag", "request_sha256", "selection_sha256", "object", "problem",
@@ -1457,49 +1466,9 @@ export const queueSwitchboardSfDatawriteTool = defineTool({
   name: "queue_switchboard_sf_datawrite",
   tier: 2,
   tables: { reads: ["switchboard_actions", "switchboard_settings"], writes: ["switchboard_actions"] },
-  handler: async (args: Record<string, unknown>, ctx) => {
-    const tool = "queue_switchboard_sf_datawrite";
-    // s51b: no anonymous Apex: the batch and undo kinds are refused first; only the bulk write is queued.
-    const kind = isObject(args.write) ? args.write.kind : undefined;
-    if (kind === "batch" || kind === "undo") throw fail(tool, `refused: ${NO_ANONYMOUS_APEX}`);
-    const code = typeof args.project_code === "string" ? args.project_code.trim() : "";
-    if (!PROJECT_CODE.test(code)) throw fail(tool, "`project_code` must be the data operation's project code, as sb printed it.");
-    const checked = await sfDatawritePayload(code, args);
-    if ("refused" in checked) throw fail(tool, `refused: ${checked.refused}`);
-    const p = checked.payload;
-    // The payload as checked is the one queued: refuse any kind but bulk there too.
-    if ((p.write as { kind?: unknown } | undefined)?.kind !== "bulk") throw fail(tool, `refused: ${NO_ANONYMOUS_APEX}`);
-    const headline = sfDatawriteHeadline(code, p);
-    // needs_click is always true for this kind, whoever queues it (the database sets it and refuses false).
-    const { data: queued, error: queueError } = await ctx.db.rpc("switchboard_queue_helper", {
-      p_kind: "sf_datawrite", p_project_code: code, p_payload: p, p_headline: headline, p_chat_url: chatOf(args),
-    });
-    if (queueError) {
-      if (REFUSALS.has(queueError.code ?? "") || queueError.code === "23514") throw fail(tool, `refused: ${queueError.message}`);
-      throw fail(tool, `queueing the write link failed: ${queueError.message ?? "(no message)"}` +
-        `${queueError.code ? ` [${queueError.code}]` : ""}. Nothing was queued; the same call can be made again.`);
-    }
-    const actionId = (queued as Record<string, unknown> | null)?.action_id as string | undefined;
-    if (!actionId) throw fail(tool, "the queue returned no action id; the same call can be made again.");
-    const { data, error } = await ctx.db.rpc("switchboard_issue_link", { p_action_id: actionId });
-    if (error) {
-      if (REFUSALS.has(error.code ?? "")) throw fail(tool, `queued as ${actionId}, but no link: ${error.message}`);
-      throw fail(tool, `queued as ${actionId}, but issuing its link failed: ${error.message ?? "(no message)"}` +
-        `${error.code ? ` [${error.code}]` : ""}. Issue it again with issue_switchboard_link for ${actionId}.`);
-    }
-    const sandbox = p.org_type === "sandbox";
-    const n = fmt(p.expected as number);
-    return {
-      ...(data as Record<string, unknown>), action_id: actionId, headline, payload: p,
-      next: "Give Alex the url whole, in its own reply; it lasts 30 minutes. ONLY HIS CLICK ON APPROVE STARTS THIS " +
-        `${sandbox ? "SANDBOX" : "PRODUCTION"} WRITE. The page shows the ${sandbox ? "SANDBOX" : "PRODUCTION"} banner, ` +
-        `"about to change ${n} ${sandbox ? "records in the sandbox" : "live records"}", the write, every query in full and the files ` +
-        "it uploads. After the click the desktop helper must pick it up within 15 minutes or it fails unrun; it asks Alex for " +
-        "Enter before the write and before any upload. " +
-        `The result line (datawrite ${actionId} done or failed) arrives in this chat by itself. Only counts and pass or fail come ` +
-        "back: read them with get_switchboard_run, run.result.pass and run.result.datawrite (query_counts in payload order, " +
-        "gate, write, check).",
-    };
+  // C2: refused whole (bulk included), before anything is read, queued or linked.
+  handler: async (_args: Record<string, unknown>, _ctx) => {
+    throw fail("queue_switchboard_sf_datawrite", `refused: ${DATA_RUN_LINKS_RETIRED}`);
   },
 });
 

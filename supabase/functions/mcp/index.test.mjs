@@ -431,45 +431,35 @@ test("dataop_link-k7d: queue_switchboard_sf_dataquery takes sb's arguments, says
   assert.match(q.cfg.description, /Tier 2\.$/);
 });
 
-test("dataop_write-j5w: queue_switchboard_sf_datawrite takes sb's arguments, says only the click starts it, the line and counts only", () => {
-  const q = registered.find((r) => r.name === "queue_switchboard_sf_datawrite");
-  assert.ok(q, "queue_switchboard_sf_datawrite is not registered");
-  assert.deepEqual(Object.keys(q.cfg.inputSchema).sort(),
-    ["alias", "chat_url", "expected", "object", "org_type", "problem", "project_code", "queries", "repo", "request_sha256",
-     "run", "run_tag", "selection_sha256", "uploads", "write"]);
-  // zod is stubbed, so read the registration source for the required fields and the enums.
-  const src = readFileSync(join(HERE, "index.ts"), "utf-8");
-  const block = src.split(`server.registerTool(\n    "queue_switchboard_sf_datawrite",`)[1].split("server.registerTool(")[0];
-  const field = (name) => block.split("\n").find((l) => l.trim().startsWith(`${name}:`));
-  assert.match(field("org_type"), /z\.enum\(\["sandbox", "production"\]\)/);
-  for (const name of ["org_type", "request_sha256", "selection_sha256", "object", "expected"]) {
-    assert.ok(!field(name).includes(".optional()"), `${name} must be required`);
+test("sb3_pages-h6v C2: the old data run link tools say RETIRED and where to go, take no arguments, and refuse every call", async () => {
+  const RETIRED = "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with " +
+    "queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an " +
+    "sf_run) and give Alex its /run/ page with issue_switchboard_run_link.";
+  // The tool modules are stubbed here, so the sentence is checked against switchboard.ts's source; the refusal itself is
+  // tested in switchboard.test.mjs.
+  const tools = readFileSync(join(TOOLS, "switchboard.ts"), "utf-8");
+  const constant = tools.split("export const DATA_RUN_LINKS_RETIRED = ")[1].split(";\n")[0];
+  assert.equal(constant.split(/"\s*\+\s*"/).join("").replace(/^"|"$/g, ""), RETIRED);
+  for (const name of ["queue_switchboard_sf_dataop", "queue_switchboard_sf_datawrite"]) {
+    const t = registered.find((r) => r.name === name);
+    assert.ok(t, `${name} is still registered, for one release`);
+    assert.match(t.cfg.title, /\(retired\)$/);
+    assert.ok(t.cfg.description.startsWith(`RETIRED: DON'T CALL THIS TOOL. Every call is refused, whatever arguments are passed, and nothing is queued or linked: "${RETIRED}" `), `${name}: ${t.cfg.description}`);
+    assert.match(t.cfg.description, /get_switchboard_run and get_switchboard_sf_result\. Tier 2\.$/);
+    // Nothing of the old run's instructions is left for a session to follow.
+    assert.doesNotMatch(t.cfg.description, /ONLY ALEX'S CLICK|THE ARGUMENTS COME FROM SB|Give Alex the url|anonymous Apex|bulk path/);
+    // No declared arguments: every call reaches the handler's refusal, never a schema error.
+    assert.deepEqual(t.cfg.inputSchema, {});
   }
-  assert.match(block, /kind: z\.enum\(\["batch", "bulk", "undo"\]\)/);
-  assert.match(block, /step: z\.enum\(\["gate", "after", "after-counts"\]\)/);
-  // Extra keys reach the handler, which refuses them with a sentence, rather than being dropped by zod.
-  assert.equal((block.match(/\.passthrough\(\)/g) ?? []).length, 4);
-  assert.match(q.cfg.description, /ONLY ALEX'S CLICK ON APPROVE STARTS IT/);
-  assert.match(q.cfg.description, /THE ARGUMENTS COME FROM SB/);
-  assert.match(q.cfg.description, /Give Alex the url whole/);
-  assert.match(q.cfg.description, /datawrite <action id> done or failed\) arrives in this chat by itself/);
-  assert.match(q.cfg.description, /Only counts and pass or fail come back/);
-  assert.match(q.cfg.description, /a PRODUCTION or SANDBOX banner from org_type/);
-  assert.match(q.cfg.description, /A Salesforce query takes at most 200 listed Ids/);
-  assert.match(q.cfg.description, /selection\.soql, "after: selection", each after-count and each export labelled "\.\.\. broad snapshot" may list up to 200 Ids each; every other export lists none/);
-  assert.doesNotMatch(q.cfg.description, /Only an export labelled/);
-  assert.doesNotMatch(q.cfg.description, /do not retry/i);
-  assert.match(q.cfg.description, /Tier 2\.$/);
-  // sb3_pages-h6v s51b: no anonymous Apex. v1 is refused whole; v2's batch and undo kinds are refused; bulk stays.
-  const NO_APEX = "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.";
-  const tools = readFileSync(join(HERE, "../_shared/tools/switchboard.ts"), "utf-8");
-  assert.ok(tools.includes(`export const NO_ANONYMOUS_APEX = "${NO_APEX}";`));
-  assert.ok(q.cfg.description.includes(`THE BATCH AND UNDO KINDS ARE REFUSED, before anything is queued: "${NO_APEX}" Only write.kind bulk is queued.`));
-  assert.match(q.cfg.description, /the write \(a bulk update\)/);
-  const v1 = registered.find((r) => r.name === "queue_switchboard_sf_dataop");
-  assert.deepEqual(Object.keys(v1.cfg.inputSchema).sort(),
-    ["alias", "chat_url", "expected", "object", "plan", "preflight_at", "problem", "project_code", "rehearsal", "repo", "rows", "stamp", "write"]);
-  assert.ok(v1.cfg.description.startsWith(`REFUSED, WHATEVER THE ARGUMENTS: "${NO_APEX}" Nothing is queued and no link is issued`));
+  const src = readFileSync(join(HERE, "index.ts"), "utf-8");
+  assert.match(src, /runToolForMcp\(queueSwitchboardSfDataopTool, args, token\)/);
+  assert.match(src, /runToolForMcp\(queueSwitchboardSfDatawriteTool, args, token\)/);
+  // The pointer names tools that are registered.
+  for (const name of ["queue_switchboard_run_request", "issue_switchboard_run_link", "get_switchboard_run", "get_switchboard_sf_result"]) {
+    assert.ok(registered.some((r) => r.name === name), `${name} is registered`);
+  }
+  const il = registered.find((r) => r.name === "issue_switchboard_link");
+  assert.ok(il.cfg.description.includes("An sf_dataop or sf_datawrite action is refused whatever the fingerprint: those links are retired; a data run goes through queue_switchboard_run_request and issue_switchboard_run_link."));
 });
 
 test("switchboard s89e: the Salesforce read tools say ask the least, never SOQL, rows once, never to a CLI", () => {

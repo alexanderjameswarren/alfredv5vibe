@@ -475,6 +475,19 @@ Scope of this step:
 - SQL: switchboard_actions (one read-only check with get_sql_read; no db: items)
 Estimated run: 20m
 
+s56, 6.pg1 = C2 (spec 14.2, "C2 done"): the old data run links are retired, and mcp is deployed.
+- The open-action read, just before the change and again before the deploy: none queued, link_issued or consumed.
+- queue_switchboard_sf_dataop and queue_switchboard_sf_datawrite refuse every call, bulk included, pointing to queue_switchboard_run_request and issue_switchboard_run_link. issue_switchboard_link refuses either kind.
+- The descriptions say RETIRED. Tests cover it, and the full suites pass.
+- One cold review; its comment fixes were taken.
+- Deployed mcp holding db:deploy, then released it. The live tool refuses with the new sentence.
+- Skills not touched: the hub's salesforce-workflow update after W6f rewrites that section.
+
+Next: Alex's Checkpoint of switchboard.ts, switchboard.test.mjs, mcp/index.ts, mcp/index.test.mjs, the spec and this file. No CLI step of this thread follows yet. C3 (spec 14.2, optional) waits until C2 has held, and gets its scope when the hub plans it.
+
+Scope of this step:
+- none planned
+
 ## Timing log
 
 | Step | Phase | Start | End | Time |
@@ -661,3 +674,4 @@ Estimated run: 20m
 | s55 | Live bodies, label sources, claims, number 267, build and parse 267; stopped at the plan guard (switchboard_run_samples) | 07:32:07 | 07:44:00 | 11m53s |
 | s55b | Write 267 and test 18, parse, cold review (waited) and its fixes, spec, queue 267, progress, report | 07:47:03 | 07:57:00 | 9m57s |
 | s55c | Live md5s, queue test 18, spec, release db: claims, progress, report | 08:18:39 | 08:19:30 | 0m51s |
+| s56 | Open-action read, refusals in the tools and issue link, mcp words, tests, spec, cold review (waited) and fixes, full suites, read again, deploy mcp, live check, progress, report | 11:11:30 | 11:22:30 | 11m00s |

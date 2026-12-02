@@ -500,6 +500,25 @@ test("issue: a different fingerprint is refused before any link", async () => {
   assert.ok(!db.calls.some((c) => c[0] === "rpc"));
 });
 
+test("sb3_pages-h6v C2: issue refuses an sf_dataop or sf_datawrite action already queued, whatever the fingerprint; other kinds still link", async () => {
+  for (const kind of ["sf_dataop", "sf_datawrite"]) {
+    for (const fp of [FP, "b".repeat(64)]) {
+      const db = fakeDb({ tables: { switchboard_actions: ok({ fingerprint: FP, kind }) }, rpc: ok({}) });
+      await assert.rejects(m.issueSwitchboardLinkTool.handler({ action_id: ACTION_ID, fingerprint: fp }, { db }),
+        (e) => e.message === `issue_switchboard_link: refused: ${ACTION_ID} is an ${kind} action, and no link is issued for one now. ` +
+          "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with queue_switchboard_run_request " +
+          "(the pre-check, then its data operation on the same request; the runner runs it as an sf_run) and give Alex its " +
+          "/run/ page with issue_switchboard_run_link.");
+      assert.ok(!db.calls.some((c) => c[0] === "rpc"));
+      assert.ok(db.calls.some((c) => c[0] === "switchboard_actions" && c[1] === "select" && c[2] === "fingerprint, kind"));
+    }
+  }
+  for (const kind of ["sql", "sf_read", "sf_dataquery", "git"]) {
+    const db = fakeDb({ tables: { switchboard_actions: ok({ fingerprint: FP, kind }) }, rpc: ok({ url: "u" }) });
+    assert.deepEqual(await m.issueSwitchboardLinkTool.handler({ action_id: ACTION_ID, fingerprint: FP }, { db }), { url: "u" });
+  }
+});
+
 test("issue: bad arguments and an unknown action make no link", async () => {
   const run = m.issueSwitchboardLinkTool.handler;
   const db = fakeDb({ tables: { switchboard_actions: ok(null) } });
@@ -1378,16 +1397,22 @@ const DATAOP = { alias: "cd-prod", repo: "C:\\Users\\Alex\\projects\\common-defe
   rehearsal: { sandbox: "cd-dev1", at: "2026-11-18T16:00:00Z" } };
 const queueDataop = (args, db = helperDb()) => m.queueSwitchboardSfDataopTool.handler(args, { db });
 
-test("sb3_pages-h6v s51b: sf_dataop is refused whole: no tool runs anonymous Apex; nothing is read, queued or linked", async () => {
+const RETIRED = "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with " +
+  "queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an " +
+  "sf_run) and give Alex its /run/ page with issue_switchboard_run_link.";
+
+test("sb3_pages-h6v C2: sf_dataop is refused whole with the pointer to the run pages; nothing is read, queued or linked", async () => {
   assert.equal(m.queueSwitchboardSfDataopTool.tier, 2);
-  assert.equal(m.NO_ANONYMOUS_APEX, "No tool runs anonymous Apex (salesforce-workflow 2026-12-01a); use v2's bulk path or a logic run.");
+  assert.equal(m.DATA_RUN_LINKS_RETIRED, RETIRED);
+  assert.deepEqual(m.RETIRED_LINK_KINDS, ["sf_dataop", "sf_datawrite"]);
+  assert.equal(m.NO_ANONYMOUS_APEX, undefined);
   for (const args of [{ project_code: "cd_ab_link_installments-q8d", chat_url: "x", ...DATAOP },
-    { project_code: "p-x", ...DATAOP, write: { kind: "bulk" } }, {}]) {
+    { project_code: "p-x", ...DATAOP, write: { kind: "bulk" } }, { project_code: "Bad Code" }, {}]) {
     const db = helperDb();
-    await assert.rejects(queueDataop(args, db), (e) => e.message.endsWith(`refused: ${m.NO_ANONYMOUS_APEX}`));
+    await assert.rejects(queueDataop(args, db), (e) => e.message === `queue_switchboard_sf_dataop: refused: ${RETIRED}`);
     assert.equal(db.calls.length, 0);
   }
-  // The headline still builds; nothing outside the tests calls it now, until C2 removes it (the payload's rules are tested below).
+  // The headline still builds; nothing outside the tests calls it now, until C3 removes it (the payload's rules are tested below).
   assert.equal(m.sfDataopHeadline("cd_ab_link_installments-q8d", DATAOP),
     "PRODUCTION DATA RUN cd_ab_link_installments-q8d ON cd-prod: ABOUT TO CHANGE 26,571 LIVE RECORDS OF Demo_Gift__c BY BATCH FixCLinkBatch");
 });
@@ -1675,39 +1700,25 @@ test("sf_datawrite: the Id pattern counts 15- and 18-character quoted literals o
   assert.equal(m.datawriteIdCount("WHERE Name = 'a0D0000000000012' OR Name = 'Closed Won' OR Id = a0D000000000001AAA"), 0);
 });
 
-// s51b: the bulk write is the one kind still queued; a production one for the queue path.
 const DW_PBULK = { ...DW_BULK, org_type: "production" };
 
-test("sb3_pages-h6v s51b: sf_datawrite's batch and undo kinds are refused: no tool runs anonymous Apex; nothing is read, queued or linked", async () => {
-  for (const p of [DW_BATCH, DW_BATCHX, DW_UNDO, { ...DW_BATCH, project_code: undefined }]) {
-    const db = helperDb();
-    await assert.rejects(queueDw({ project_code: DW_CODE, ...p }, db), (e) => e.message.endsWith(`refused: ${m.NO_ANONYMOUS_APEX}`));
-    assert.equal(db.calls.length, 0);
-  }
-  // The bulk write still goes through (below); the batch and undo payload rules stay, unused outside the tests, until C2.
-  assert.deepEqual(await m.sfDatawritePayload(DW_CODE, DW_BATCH), { payload: DW_BATCH });
-});
-
-test("sf_datawrite: tier 2, literal tables; queued as sf_datawrite with its project code, then the link; nothing else", async () => {
+test("sb3_pages-h6v C2: sf_datawrite is refused whole, bulk included, with the pointer to the run pages; nothing is read, queued or linked", async () => {
   assert.equal(m.queueSwitchboardSfDatawriteTool.tier, 2);
   assert.deepEqual(m.queueSwitchboardSfDatawriteTool.tables, { reads: ["switchboard_actions", "switchboard_settings"], writes: ["switchboard_actions"] });
-  const db = helperDb();
-  const out = await queueDw({ project_code: DW_CODE, chat_url: "x", ...DW_PBULK }, db);
-  assert.deepEqual(db.calls.map((c) => c[0]), ["switchboard_queue_helper", "switchboard_issue_link"]);
-  const [, params] = db.calls[0];
-  assert.equal(params.p_kind, "sf_datawrite");
-  assert.equal(params.p_project_code, DW_CODE);
-  assert.deepEqual(params.p_payload, DW_PBULK);
-  assert.equal(params.p_chat_url, null);
-  assert.equal(params.p_headline, `PRODUCTION DATA WRITE ${DW_CODE} ON cd-prod: ABOUT TO CHANGE 45 LIVE RECORDS OF GiftTransaction BY BULK UPDATE`);
-  assert.deepEqual(db.calls[1][1], { p_action_id: ACTION_ID });
-  assert.equal(out.url, LINK.url);
-  assert.equal(out.action_id, ACTION_ID);
-  assert.match(out.next, /Give Alex the url whole/);
-  assert.match(out.next, /ONLY HIS CLICK ON APPROVE STARTS THIS PRODUCTION WRITE/);
-  assert.match(out.next, /about to change 45 live records/);
-  assert.match(out.next, new RegExp(`datawrite ${ACTION_ID} done or failed\\) arrives in this chat by itself`));
-  assert.match(out.next, /Only counts and pass or fail come back/);
+  for (const p of [DW_BULK, DW_PBULK, DW_BATCH, DW_BATCHX, DW_UNDO, { ...DW_BULK, org_type: "prod" }, { ...DW_BATCH, project_code: undefined }]) {
+    const db = helperDb();
+    await assert.rejects(queueDw({ project_code: DW_CODE, chat_url: "x", ...p }, db),
+      (e) => e.message === `queue_switchboard_sf_datawrite: refused: ${RETIRED}`);
+    assert.equal(db.calls.length, 0);
+  }
+  // Even a queue and link that would succeed, or fail, are never reached.
+  for (const db of [helperDb(), helperDb({ queue: { data: null, error: { code: "57014", message: "timeout" } } })]) {
+    await assert.rejects(queueDw({ project_code: DW_CODE, ...DW_PBULK }, db), (e) => e.message.endsWith(RETIRED));
+    assert.equal(db.calls.length, 0);
+  }
+  // The payload rules stay for one release, unused outside the tests (C3 removes them).
+  assert.deepEqual(await m.sfDatawritePayload(DW_CODE, DW_BATCH), { payload: DW_BATCH });
+  assert.deepEqual(await m.sfDatawritePayload(DW_CODE, DW_PBULK), { payload: DW_PBULK });
 });
 
 test("sf_datawrite: the headline says SANDBOX or PRODUCTION, how many, and how it writes", () => {
@@ -1717,13 +1728,6 @@ test("sf_datawrite: the headline says SANDBOX or PRODUCTION, how many, and how i
     "PRODUCTION DATA WRITE p-x ON cd-prod: ABOUT TO CHANGE 26,571 LIVE RECORDS OF GiftTransaction BY BATCH FixCLinkBatch");
   assert.equal(m.sfDatawriteHeadline("p-x", { ...DW_BULK, expected: 1 }), "SANDBOX DATA WRITE p-x ON cd-prod: ABOUT TO CHANGE 1 RECORD OF GiftTransaction BY BULK UPDATE");
   assert.doesNotMatch(m.sfDatawriteHeadline("p-x", DW_BULK), /PRODUCTION|LIVE/);
-});
-
-test("sf_datawrite: a sandbox bulk link's next text says SANDBOX, never PRODUCTION", async () => {
-  const out = await queueDw({ project_code: DW_CODE, ...DW_BULK });
-  assert.match(out.next, /STARTS THIS SANDBOX WRITE/);
-  assert.match(out.next, /records in the sandbox/);
-  assert.doesNotMatch(out.next, /PRODUCTION|live records/);
 });
 
 test("sf_datawrite: valid batch, bulk and undo payloads, and the edges of every limit, are accepted", async () => {
@@ -1854,11 +1858,6 @@ test("sf_datawrite: every refusal gives the database's sentence, and nothing is 
     assert.equal(await dwProblem(p), sentence, JSON.stringify(p).slice(0, 160));
     assert.deepEqual(await m.sfDatawritePayload(DW_CODE, p), { refused: sentence });
   }
-  const db = helperDb();
-  await assert.rejects(queueDw({ project_code: DW_CODE, ...DW_BULK, org_type: "prod" }, db),
-    /^Error: queue_switchboard_sf_datawrite: refused: org_type must be exactly "sandbox" or "production"/);
-  await assert.rejects(queueDw({ ...DW_BULK }, db), /`project_code`/);
-  assert.equal(db.calls.length, 0);
 });
 
 test("sf_datawrite: a label with a quote or backslash is named as Postgres quote_literal names it", async () => {
@@ -1868,22 +1867,7 @@ test("sf_datawrite: a label with a quote or backslash is named as Postgres quote
     "the query E'a\\\\b' takes no wait: only an after-count labelled \"...: wait\" does.");
 });
 
-test("sf_datawrite: refusals say what to fix; operational failures say the call can be made again; neither says do not retry", async () => {
-  await assert.rejects(queueDw({ project_code: DW_CODE, ...DW_PBULK },
-    helperDb({ queue: { data: null, error: { code: "23514", message: "switchboard_queue_helper: refused: the query 'x' lists 1 Id" } } })),
-    /refused: switchboard_queue_helper: refused: the query 'x' lists 1 Id/);
-  const opQueue = await queueDw({ project_code: DW_CODE, ...DW_PBULK },
-    helperDb({ queue: { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } } })).catch((e) => e);
-  assert.match(opQueue.message, /queueing the write link failed: canceling statement due to statement timeout \[57014\]\. Nothing was queued; the same call can be made again\./);
-  await assert.rejects(queueDw({ project_code: DW_CODE, ...DW_PBULK },
-    helperDb({ link: { data: null, error: { code: "55000", message: "another link is live" } } })), new RegExp(`queued as ${ACTION_ID}, but no link: another link is live`));
-  const opLink = await queueDw({ project_code: DW_CODE, ...DW_PBULK },
-    helperDb({ link: { data: null, error: { code: "08006", message: "connection failure" } } })).catch((e) => e);
-  assert.match(opLink.message, new RegExp(`queued as ${ACTION_ID}, but issuing its link failed: connection failure \\[08006\\]\\. Issue it again with issue_switchboard_link for ${ACTION_ID}\\.`));
-  for (const e of [opQueue, opLink]) assert.doesNotMatch(e.message, /not retry|don't retry|do not/i);
-});
-
-test("sf_datawrite: v1 sf_dataop's payload and headline are as before (s51b: its tool refuses to queue)", async () => {
+test("sf_datawrite: v1 sf_dataop's payload and headline are as before (C2: its tool refuses to queue)", async () => {
   assert.deepEqual(m.sfDataopPayload(DATAOP), { payload: DATAOP });
   assert.match(m.sfDataopPayload({ ...DATAOP, queries: DW_BATCH.queries }).refused, /does not take queries/);
   assert.equal(m.sfDataopHeadline("p-x", DATAOP),
