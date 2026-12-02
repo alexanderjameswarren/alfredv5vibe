@@ -5,8 +5,93 @@
 import { ANSWERS, simulatedState } from './desktopCheck';
 import {
   DELETE_TEST_STEPS, EDIT_RERUNS, LOGIC_PRECHECK_STEPS, RECORDS_QUERY, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, SANDBOX_RECORDS_QUERY, logicDataopSteps,
-  rerunSteps,
+  precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
 } from './runContract';
+
+// ---------------------------------------------------------------------------
+// s50 (6.pg2b, spec 17.28.1 item 1): each scenario's request.manifest, hand-written in the module's shape after data
+// runs' two examples. Scenarios are never queued, so the module never builds theirs; on a real request the module's
+// own manifest is the only source of the step texts.
+// ---------------------------------------------------------------------------
+
+const num = (v) => (typeof v === 'number' ? v.toLocaleString('en-US') : '?');
+/** The made-up step words, the module's where its examples give them (a delete's pre-check, W6a's undo; s48d's). */
+const SIM_TEXTS = {
+  count_listed: (r) => `Count how many of the ${num(r.counts?.expected)} records listed still exist.`,
+  count_filter: (r) => `Count what the filter matches now, against diagnosis's expected ${num(r.counts?.expected)}.`,
+  login_can_change: (r) => `Check the login doing the run may change ${r.operation?.object ?? 'these'} records.`,
+  login_can_delete: (r) => `Check the login doing the delete may delete ${r.operation?.object ?? 'these'} records.`,
+  list_automation: () => 'List the triggers and flows that fire on save. It also saves automation.json on your PC.',
+  save_backup: (r) => (r.operation?.kind === 'delete'
+    ? "Save a full copy of every record and its children to your PC, count the records that point at them: deleted with them, blocking the delete, or links cleared, work out until when the recycle bin keeps them for a restore by hand (Salesforce's fixed 15 days, not read from the org), and send one sample record to Alfred. It also reads the integration users; saves backup.csv, children-<object>.csv, delete-reads.json, ids.csv and integrations.json on your PC."
+    : "Save the records' current values to your PC as the backup, and send one sample record to Alfred. It also saves backup.csv on your PC."),
+  count_children: (r) => `Count the child records that would be deleted with the ${num(r.counts?.expected)} records. It also reads the records that point at them.`,
+  check_blanked_links: () => 'Count the links on other records that the delete would leave blank. It also reads the records that point at them.',
+  check_blocking_links: () => 'Count the links on other records that would stop the delete. It also reads the records that point at them.',
+  create_test: () => 'Create 3 TEST records like the sample. It also saves rehearsal-ids.csv on your PC.',
+  rehearse_operation: (r) => (r.operation?.kind === 'delete'
+    ? 'Run the same delete and confirm each one is in the recycle bin. It also reads the records in the sandbox.'
+    : 'Run the same operation and confirm each one changed. It also reads the records in the sandbox.'),
+  rehearse_undo: () => 'Run the standard undo and confirm each one is back.',
+  delete_test: (r) => (r.operation?.kind === 'delete'
+    ? "Delete any TEST record still live (for a filter, the 1 that doesn't match) and confirm none is; the rest stay in the sandbox's recycle bin until Salesforce empties it."
+    : 'Delete the TEST records.'),
+  keep_test: () => 'Keep the TEST records in the sandbox for later.',
+  skip_edited: () => 'Skip any record edited since the run, and list who changed it and when. It also saves changed-since.csv on your PC.',
+  still_match_backup: () => 'Confirm the records still match the backup.',
+  login_can_write: (r) => `Confirm the login can still write ${r.operation?.object ?? 'these'} records.`,
+  automation_unchanged: () => 'Confirm the triggers and flows are the same as when the pre-check read them. If they differ, the run stops with nothing changed.',
+  type_count: (r) => `You type the count, ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`,
+  write: (r) => `Write the ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)} records. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`,
+  read_back: () => 'Read each record back and confirm the goal, and that nothing else changed.',
+  save_results: () => "Save the run's results to your PC and to Alfred. It also saves results.json on your PC.",
+};
+const codeWords = (code) => `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}.`;
+
+/** A scenario request's manifest, version 1. */
+export function simManifest(r) {
+  const t = targetOrg(r);
+  const sbx = rehearsalOrg(r);
+  const prod = (r.orgs ?? []).some((o) => o.org_type === 'production');
+  const obj = r.operation?.object ?? 'the records';
+  const steps = (r.steps ?? []).map((s) => {
+    const g = stepDef(s.code, r.page)?.group ?? 'Steps';
+    const text = (SIM_TEXTS[s.code]?.(r) ?? (s.code === 'write_step' ? `${s.object ?? '?'}: ${s.kind ?? '?'} ${num(s.count)} records.` : codeWords(s.code)));
+    // The module never says production on a run on sandboxes only (share item 6).
+    return { code: s.code, group: prod ? g : g.replace(/^Production /, 'Target '), text: prod ? text : text.replace(/production/gi, 'the target') };
+  });
+  const codes = steps.map((s) => s.code);
+  const pre = ['precheck', 'correction'].includes(r.page);
+  const writes = ['dataop', 'undo', 'delete_test_data', 'remove_temp_code'].includes(r.page);
+  const c = r.counts ?? {};
+  const total = r.page === 'undo' ? c.undo_up_to ?? c.expected : c.total ?? c.expected;
+  return {
+    version: 1,
+    orgs: (r.orgs ?? []).map(({ alias, role, org_type }) => ({ alias, role, org_type })),
+    identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user) and the object's description: ${(r.orgs ?? []).map((o) => `${o.alias} (${o.role === 'rehearsal' ? 'rehearsal' : 'target'}, ${o.org_type})`).join(', ')}.`,
+    steps,
+    reads: [{ org: t?.alias ?? '?', what: `${obj} records` }, ...(pre && sbx ? [{ org: sbx.alias, what: `TEST ${obj} records` }] : [])],
+    writes: [...(writes ? [{ org: t?.alias ?? '?', what: `writes ${obj} records` }] : []), ...(pre && sbx ? [{ org: sbx.alias, what: `creates and changes TEST ${obj} records` }] : [])],
+    counts: {
+      ...(Number.isInteger(total) ? { records: total } : {}),
+      ...(Number.isInteger(c.update) ? { update: c.update } : {}), ...(Number.isInteger(c.create) ? { create: c.create } : {}),
+      ...(r.page === 'dataop' && Number.isInteger(c.children) ? { children_deleted: c.children, links_blanked: c.links_blanked ?? 0, links_blocking: c.links_blocking ?? 0 } : {}),
+    },
+    pc: { files: [...(codes.includes('save_backup') ? ['backup.csv'] : []), 'results.json'], file_of_rows: r.operation?.file ? `C:\\Users\\you\\Switchboard\\files\\${r.operation.file}` : null },
+    alfred: ['the counts and pass or fail of each step', ...(codes.includes('save_backup') ? ['one sample record (its fields named in the window), kept 24 hours'] : []),
+      'where it stopped and why, if it stops (names and counts only)'],
+  };
+}
+/** A scenario's request with its manifests: its own; a data operation's rerun_manifest; a correction's base_manifest. */
+export function withManifests(r) {
+  if (!r || typeof r !== 'object') return r;
+  return {
+    ...r, manifest: simManifest(r),
+    // s50b: the module's whole pre-check, as `sb manifest` prints a data operation's rerun_manifest.
+    ...(r.page === 'dataop' ? { rerun_manifest: simManifest({ ...r, page: 'precheck', steps: precheckCodes(r).map((code) => ({ code })) }) } : {}),
+    ...(r.page === 'correction' ? { base_manifest: simManifest({ ...r, steps: r.base_steps ?? r.steps }) } : {}),
+  };
+}
 
 const HOUR = 60 * 60 * 1000;
 const iso = (t) => new Date(t).toISOString();
@@ -45,7 +130,6 @@ const codes = (list) => list.map((code) => ({ code }));
 const passedEvidence = (now, hoursAgo) => ['count', 'login', 'automation', 'backup', 'sample', 'rehearsal']
   .map((check, i) => ({ check, org: check === 'rehearsal' ? 'sandbox' : 'production', passed_at: iso(now - hoursAgo * HOUR + i * 60 * 1000) }));
 
-const dayDate = (now, days) => new Date(now + days * 24 * HOUR).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 /** A data operation page on the update scenario's frame, with its own operation, counts, undo and sample. */
 function dataop(now, over, records) {
@@ -55,15 +139,14 @@ function dataop(now, over, records) {
 
 const UNDO_STEPS = ['skip_edited', 'login_can_write', 'automation_unchanged', 'type_count', 'write', 'read_back', 'save_results'];
 /**
- * The undo page, 1 hour after the run. An update's undo restores from the backup on the PC and has no deadline; a
- * delete's (`base: 'dataop-delete'`) ends when the records leave the recycle bin. No undo has a 24-hour expiry.
+ * The undo page, 1 hour after the run. An undo restores from the backup on the PC and has no deadline, and no
+ * 24-hour expiry. s51: a delete has no undo run (`base: 'dataop-delete'` makes the stored, retired one).
  */
 // s39 (data runs' w24): each undo page's headline, by the kind of run it undoes.
 const UNDO_HEADLINES = {
   delete: (up) => `UNDO ${CODE}: RESTORES UP TO ${up} LIVE GIFTS IN example-prod FROM THE RECYCLE BIN`,
   insert: (up) => `UNDO ${CODE}: DELETES UP TO ${up} GIFTS THE RUN CREATED IN example-prod`,
   upsert: (up, c) => `UNDO ${CODE}: PUTS BACK UP TO ${c.update} UPDATED GIFTS AND DELETES UP TO ${c.create} CREATED IN example-prod`,
-  undelete: (up) => `UNDO ${CODE}: DELETES AGAIN, TO THE RECYCLE BIN, UP TO ${up} GIFTS THE RUN RESTORED IN example-prod`,
 };
 const GONE_AGAIN = (label) => ({ role: 'record', id_label: label, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] });
 function undoPage(now, undoOf, base = 'dataop-update') {
@@ -81,7 +164,6 @@ function undoPage(now, undoOf, base = 'dataop-update') {
     insert: [GONE_AGAIN('Gift G-000901, created by the run')],
     // Two records: the one put back from the backup and the one deleted again, each as a record the undo changes.
     upsert: [{ ...updated, role: 'record', id_label: 'Gift G-000123, updated by the run' }, GONE_AGAIN('Gift G-000902 (Import_Ref__c IMP-0107), created by the run')],
-    undelete: [GONE_AGAIN('Gift G-000777, restored by the run')],
   }[kind] ?? [{ ...updated, role: 'record' }];
   return {
     request: {
@@ -161,17 +243,14 @@ function deleteTestPage(now) {
   };
 }
 
-// s38 (O25, O26): a delete's and an undelete's pre-check, each with its own codes, its undo's limits and, once run,
-// what it read (result.reads).
+// s38 (O25, O26): a delete's pre-check, with its own codes, its undo's limits and, once run, what it read (result.reads).
 const DELETE_CANNOT_UNDO = [
   'The 3 links on other records the delete leaves blank stay blank after a restore.',
   'Rollup totals on the donors recalculate on delete, and again on restore, so their history shows both.',
 ];
-const DELETE_PRECHECK = ['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete',
-  'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
-// s39 (O25 as closed at data runs' s13b): check_in_bin is an undelete's count, so no count_listed.
-const UNDELETE_PRECHECK = ['check_in_bin', 'check_parents_exist', 'check_unique_unused', 'login_can_change',
-  'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
+// s50 (spec 17.28.3): the module's order; s48d: no rehearse_undo on a delete.
+const DELETE_PRECHECK = ['count_listed', 'login_can_delete', 'list_automation', 'save_backup', 'count_children', 'check_blanked_links',
+  'check_blocking_links', 'create_test', 'rehearse_operation', 'delete_test'];
 /** s45: the pre-check of a data operation scenario (insert, upsert, multi): its request on the pre-check page, pretend. */
 function filePrecheck(now, name, scenario, headline) {
   const { evidence: _e, sample: _s, ...r } = SCENARIOS[name].build(now).request;
@@ -184,38 +263,29 @@ function filePrecheck(now, name, scenario, headline) {
     },
   };
 }
-/** A delete's or an undelete's pre-check, waiting, or (`reads`) finished with a PASS and what it read. */
-function kindPrecheck(now, kind, reads) {
-  const del = kind === 'delete';
-  const s = SCENARIOS[del ? 'dataop-delete' : 'dataop-undelete'].build(now).request;
+/** A delete's pre-check, waiting, or (`reads`) finished with a PASS and what it read. s51: no undelete any more. */
+function deletePrecheck(now, reads) {
+  const s = SCENARIOS['dataop-delete'].build(now).request;
   return {
     request: base({
       page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
-      headline: del
-        ? `PRE-CHECK AND REHEARSAL ${CODE}: READS 8 GIFTS IN example-prod BEFORE A DELETE, REHEARSES ON example-dev1`
-        : `PRE-CHECK AND REHEARSAL ${CODE}: READS 8 GIFTS IN THE example-prod RECYCLE BIN BEFORE A RESTORE, REHEARSES ON example-dev1`,
-      // 259's queue compares the operation whole: an undelete's pre-check carries the data operation's days_left.
-      operation: del ? s.operation : { kind: 'undelete', object: 'Gift__c', object_label: 'Gift', days_left: 9 },
+      headline: `PRE-CHECK AND REHEARSAL ${CODE}: READS 8 GIFTS IN example-prod BEFORE A DELETE, REHEARSES ON example-dev1`,
+      operation: s.operation,
       selected_by: s.selected_by,
-      problem: del
-        ? { label: 'P2', sentence: 'The Spring import created 8 duplicate gifts, so those donors are thanked and counted twice.' }
-        : { label: 'P3', sentence: 'A clean-up on 17 November deleted 8 real gifts by mistake, so their donors show no giving this year.' },
-      side_effects: del
-        ? "Deleting a gift deletes its 11 payment allocations with it and blanks 3 links to it; each donor's rollups recalculate."
-        : "Restoring a gift brings back its payment allocations; each donor's rollups recalculate.",
+      problem: { label: 'P2', sentence: 'The Spring import created 8 duplicate gifts, so those donors are thanked and counted twice.' },
+      side_effects: "Deleting a gift deletes its 11 payment allocations with it and blanks 3 links to it; each donor's rollups recalculate.",
       // 259's queue compares the counts too: a delete's pre-check carries the data operation's knock-on counts.
       counts: s.counts,
-      ...(del ? { undo: { cannot_undo: DELETE_CANNOT_UNDO } } : {}),
-      steps: codes(del ? DELETE_PRECHECK : UNDELETE_PRECHECK), evidence: reads ? passedEvidence(now, 0.5) : [],
+      undo: { cannot_undo: DELETE_CANNOT_UNDO },
+      steps: codes(DELETE_PRECHECK), evidence: reads ? passedEvidence(now, 0.5) : [],
       phases: [{ name: 'Pre-check and rehearsal', state: reads ? 'passed' : 'waiting', ...(reads ? { at: iso(now - 30 * MIN) } : {}) },
         { name: 'Data operation', state: 'not_started' }],
-      details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'request.json', sha256: hash(del ? 8 : 9) }], queries: [{ label: RECORDS_QUERY, soql: IDS_SOQL }] },
+      details: { run_folder: `data-ops/${CODE}/2026-11-28`, hashes: [{ name: 'request.json', sha256: hash(8) }], queries: [{ label: RECORDS_QUERY, soql: IDS_SOQL }] },
     }),
     ...(reads ? { run: { consumed_at: iso(now - 40 * MIN), picked_up_at: iso(now - 39 * MIN), finished_at: iso(now - 30 * MIN), status: 'succeeded', ok: true, pass: true, reads } } : {}),
   };
 }
 const DELETE_READS = (now) => ({ knock_on_counts: { children: 11, links_blanked: 3, links_blocking: 0 }, undo_until: new Date(now + 15 * 24 * HOUR).toISOString() });
-const UNDELETE_READS = { days_left: 9 };
 
 // s40 (O31 to O40): a logic run, a re-run of logic by a temporary batch class, on gifts a filter matches.
 const LOGIC_COMMIT = '4f9c2ab71d03e5c8';
@@ -266,7 +336,8 @@ function logicDataop(now, input) {
     { check: 'tests', org: 'sandbox', count: 14, passed_at: iso(now - 2 * HOUR + 7 * MIN) },
     { check: 'code_review', passed_at: iso(now - 3 * HOUR), commit: LOGIC_COMMIT }];
   return {
-    request: { ...logicRequest(now, 'dataop', input), orgs: [PROD], steps: codes(logicDataopSteps(input)), evidence,
+    // s50b: a data operation names its pre-check's rehearsal sandbox, where its rerun rehearses.
+    request: { ...logicRequest(now, 'dataop', input), orgs: [PROD, SANDBOX], steps: codes(logicDataopSteps(input)), evidence,
       code_review: { review_id: LOGIC_REVIEW_ID, commit: LOGIC_COMMIT },
       phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 2 * HOUR + 7 * MIN) }, { name: 'Data operation', state: 'waiting' }],
       pretend: { scenario: input === 'ids' ? 'logic_ids_ok' : 'logic_search_ok' } },
@@ -358,7 +429,8 @@ export const SCENARIOS = {
     title: 'Data operation, update',
     build: (now) => ({
       request: base({
-        page: 'dataop', version: 1, orgs: [PROD],
+        // s50b: the pre-check's rehearsal sandbox too, where "Run the pre-check and rehearsal again" rehearses.
+        page: 'dataop', version: 1, orgs: [PROD, SANDBOX],
         headline: `DATA OPERATION ${CODE}: UPDATES 45 LIVE GIFTS IN example-prod`,
         steps: codes(DATAOP_STEPS), evidence: passedEvidence(now, 3),
         phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 3 * HOUR) }, { name: 'Data operation', state: 'waiting' }],
@@ -415,18 +487,9 @@ export const SCENARIOS = {
       operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' },
       selected_by: { kind: 'ids', text: 'The 8 duplicate gifts diagnosis listed.' },
       counts: { expected: 8, total: 8, children: 11, links_blanked: 3, links_blocking: 0 },
-      undo: { level: 'standard', mechanics: 'Restores them, with their children, from the recycle bin.', deadline: dayDate(now, 15), cannot_undo: DELETE_CANNOT_UNDO },
+      // s51 (H1): a delete's undo is backup only; its restore is by hand.
+      undo: { level: 'backup_only', cannot_undo: DELETE_CANNOT_UNDO },
     }, [{ role: 'record', id_label: 'Gift G-000777', child_count: 2, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] }]),
-  },
-  'dataop-undelete': {
-    title: 'Data operation, undelete from the recycle bin',
-    build: (now) => dataop(now, {
-      headline: `DATA OPERATION ${CODE}: RESTORES 8 GIFTS IN example-prod FROM THE RECYCLE BIN`,
-      operation: { kind: 'undelete', object: 'Gift__c', object_label: 'Gift', days_left: 9 },
-      selected_by: { kind: 'ids', text: 'The 8 gifts deleted by mistake on 17 November.' },
-      counts: { expected: 8, total: 8 },
-      undo: { level: 'standard', mechanics: 'Deletes them to the recycle bin again.' },
-    }, [{ role: 'record', id_label: 'Gift G-000777', deleted_by: 'Sam Example', deleted_at: iso(now - 6 * 24 * HOUR), days_left: 9, fields: [{ name: 'IsDeleted', now: 'true', after: 'false' }] }]),
   },
   'dataop-multi': {
     title: 'Data operation, a run across several objects',
@@ -456,15 +519,13 @@ export const SCENARIOS = {
     title: 'Undo after a stopped run: only what it changed',
     build: (now) => undoPage(now, { stopped: true, changed: 20 }),
   },
-  'undo-delete': {
-    title: 'Undo of the delete, before the recycle bin empties',
-    build: (now) => undoPage(now, { deadline: iso(now + 14 * 24 * HOUR), deadline_reason: 'the deleted gifts left the recycle bin after 15 days' }, 'dataop-delete'),
-  },
+  // s51 (6.pg2c): a delete's undo queued before the restores went: the page says it is no longer offered, and offers nothing.
   'undo-closed': {
-    title: 'Undo of the delete after its deadline: no undo offered',
-    build: (now) => undoPage(now, { deadline: iso(now - 2 * 24 * HOUR), deadline_reason: 'the deleted gifts left the recycle bin after 15 days' }, 'dataop-delete'),
+    title: "A delete's undo, queued before the restores went: no longer offered",
+    retired: true,
+    build: (now) => undoPage(now, {}, 'dataop-delete'),
   },
-  // s39 (data runs' w24): the undo of an insert, an upsert and an undelete, each worded by what it undoes, as pretend
+  // s39 (data runs' w24): the undo of an insert and an upsert, each worded by what it undoes, as pretend
   // runs. Still made up here: nothing leaves the browser.
   'pretend-undo-insert': {
     title: 'Pretend undo of the insert: deletes what the run created, by the Ids it saved',
@@ -480,14 +541,6 @@ export const SCENARIOS = {
     build: (now) => {
       const s = undoPage(now, {}, 'dataop-upsert');
       return { ...s, request: { ...s.request, pretend: { scenario: 'undo_upsert_ok' } } };
-    },
-  },
-  'pretend-undo-undelete': {
-    title: 'Pretend undo of the undelete: deletes again, to the recycle bin, what the run restored',
-    kind: 'pretend',
-    build: (now) => {
-      const s = undoPage(now, {}, 'dataop-undelete');
-      return { ...s, request: { ...s.request, pretend: { scenario: 'undo_undelete_ok' } } };
     },
   },
   // s39 (O6, O7, O28, O30): a run across three objects from files of rows, each step matched by a field, the later
@@ -858,15 +911,11 @@ export const SCENARIOS = {
       return { ...s, request: { ...s.request, pretend: { scenario: 'count_ok' } } };
     },
   },
-  // s38 (O25, O26): a delete's and an undelete's pre-check, waiting; and each as a pretend run that finished, with
-  // what it read. Still made up here: nothing leaves the browser.
+  // s38 (O25, O26): a delete's pre-check, waiting; and as a pretend run that finished, with what it read. Still made
+  // up here: nothing leaves the browser. s51: the undelete's went with the restores.
   'precheck-delete': {
     title: "Pre-check and rehearsal before a delete: its own checks, and what the undo can't put back",
-    build: (now) => kindPrecheck(now, 'delete', null),
-  },
-  'precheck-undelete': {
-    title: 'Pre-check and rehearsal before an undelete: the recycle bin, parents and unique values',
-    build: (now) => kindPrecheck(now, 'undelete', null),
+    build: (now) => deletePrecheck(now, null),
   },
   // s45 (data runs' step texts): an insert's, an upsert's and a multi's pre-check, each made from its data operation,
   // pretend, waiting; their steps read in their own kind's words.
@@ -889,16 +938,8 @@ export const SCENARIOS = {
     title: 'Pretend pre-check before a delete, finished: PASS, with the knock-on counts and the recycle bin date it read',
     kind: 'pretend',
     build: (now) => {
-      const s = kindPrecheck(now, 'delete', DELETE_READS(now));
+      const s = deletePrecheck(now, DELETE_READS(now));
       return { ...s, request: { ...s.request, pretend: { scenario: 'delete_precheck_ok' } } };
-    },
-  },
-  'pretend-precheck-undelete': {
-    title: 'Pretend pre-check before an undelete, finished: PASS, with the days left it read',
-    kind: 'pretend',
-    build: (now) => {
-      const s = kindPrecheck(now, 'undelete', UNDELETE_READS);
-      return { ...s, request: { ...s.request, pretend: { scenario: 'undelete_precheck_ok' } } };
     },
   },
   // s34 (O18): a pre-check that keeps its TEST records, after its run: keep_test in place of delete_test, and the
@@ -958,6 +999,18 @@ export const SCENARIOS = {
     desktop: ['no_answer'],
     build: (now) => SCENARIOS['dataop-update'].build(now),
   },
+  // s50 (spec 17.28.4): a request queued before 6.pg2b, without a manifest: the page says so and offers no Approve.
+  'dataop-no-manifest': {
+    title: 'Data operation, update, queued without a manifest',
+    noManifest: true,
+    build: (now) => SCENARIOS['dataop-update'].build(now),
+  },
+  // s50 (spec 17.28.3): a data operation whose rerun_manifest isn't the rerun's: the rerun isn't offered.
+  'dataop-update-expired-bad-rerun-manifest': {
+    title: 'Data operation, update, checks expired, rerun_manifest of other steps',
+    build: (now) => SCENARIOS['dataop-update-expired'].build(now),
+    manifests: (r) => ({ ...withManifests(r), rerun_manifest: simManifest(r) }),
+  },
 };
 
 /** The made-up desktop answers a scenario can give: the same four states the real check gives. */
@@ -974,7 +1027,9 @@ export const scenarioNames = () => Object.keys(SCENARIOS);
 export function simSource(name, { now = Date.now(), desktop } = {}) {
   const scenario = SCENARIOS[name];
   if (!scenario) return null;
-  const built = scenario.build(now);
+  const made = scenario.build(now);
+  // s50: every scenario's request carries its manifests, but one made to show a request without.
+  const built = scenario.noManifest ? made : { ...made, request: (scenario.manifests ?? withManifests)(made.request) };
   const answers = [...(desktop ?? scenario.desktop ?? ['running'])];
   const linkId = `sim-${name}`.slice(0, 44);
   return {

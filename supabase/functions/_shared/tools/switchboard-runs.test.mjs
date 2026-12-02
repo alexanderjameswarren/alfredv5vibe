@@ -28,6 +28,41 @@ async function load() {
   return await import(pathToFileURL(t).href);
 }
 const m = await load();
+const contract = await import(pathToFileURL(CONTRACT).href);
+
+// s50 (6.pg2b): every request a thread sends carries the module's manifests. These tests are of every other rule, so
+// each request gets a made-up, well-formed set in place (the same object, so "reaches the database unchanged" still
+// compares like with like), unless the call says noManifest. The manifest's own tests are at the end.
+const manifestOf = (r) => ({
+  version: 1, orgs: (r.orgs ?? []).map(({ alias, role, org_type }) => ({ alias, role, org_type })),
+  identity_line: "Before its first step on each org, the run reads the org's identity.",
+  steps: (Array.isArray(r.steps) ? r.steps : []).map((s) => ({ code: s?.code, group: "Steps", text: `Step ${s?.code}.` })),
+  reads: [], writes: [], counts: {}, pc: { files: [], file_of_rows: null }, alfred: ["the counts and pass or fail of each step"],
+});
+// s50b: a data operation's rerun_manifest is the module's whole pre-check, as `sb manifest` prints it.
+const rerunOf = (r) => manifestOf({ ...r, page: "precheck", steps: contract.precheckCodes(r).map((code) => ({ code })) });
+function addManifests(r, row) {
+  const reruns = contract.EDIT_RERUNS[r.__edit_kind];
+  const page = row && Array.isArray(reruns) ? (reruns.length ? "correction" : row.page) : r.page;
+  const as = { ...r, page };
+  r.manifest = manifestOf(as);
+  const basePage = row ? row.base_page : r.page;
+  if (page === "correction") r.base_manifest = manifestOf(as);
+  if (page === "dataop" || (page === "correction" && basePage === "dataop")) r.rerun_manifest = rerunOf(r);
+}
+for (const tool of [m.queueSwitchboardRunRequestTool, m.correctSwitchboardRunRequestTool]) {
+  const handler = tool.handler;
+  tool.handler = (args, ctx) => {
+    const { noManifest, ...rest } = args ?? {};
+    const r = rest.request;
+    if (!noManifest && r && typeof r === "object" && !Array.isArray(r) && !("manifest" in r)) {
+      r.__edit_kind = rest.edit_kind;
+      addManifests(r, tool === m.correctSwitchboardRunRequestTool ? ctx.db.row : null);
+      delete r.__edit_kind;
+    }
+    return handler(rest, ctx);
+  };
+}
 
 const REQ_ID = "26f0cc8f-6ef0-4f14-81da-a915ad086e5b";
 const PRE_ID = "11111111-2222-4333-8444-555555555555";
@@ -37,7 +72,7 @@ const REVIEW_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 function fakeDb(reply = { data: { ok: true }, error: null }, row = { page: "dataop", base_page: "dataop" }) {
   const calls = [];
   return {
-    calls,
+    calls, row,
     rpc(name, params) { calls.push([name, params]); return Promise.resolve(reply); },
     from(table) {
       const b = { select: () => b, eq: () => b, maybeSingle: () => { calls.push(["read", table]); return Promise.resolve({ data: row, error: null }); } };
@@ -79,7 +114,8 @@ const LOGIC_CLASS = { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchT
 const LOGIC_OP = { kind: "logic", object: "Gift__c", object_label: "Gift", fields: ["Stage__c"], class: LOGIC_CLASS };
 const TEMP_CODE = { delete_after: true, from: "client", removal_test: "GiftTriggerHandlerTest" };
 const LOGIC = () => ({
-  ...DATAOP(), orgs: [DATAOP().orgs[0]], operation: LOGIC_OP,
+  // s50b: a data operation names its pre-check's rehearsal sandbox (DATAOP's two orgs).
+  ...DATAOP(), operation: LOGIC_OP,
   selected_by: { kind: "filter", text: "Pledged gifts paid before November." },
   details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE Stage__c = 'Pledged'" }] },
   code_review: { review_id: REVIEW_ID, commit: LOGIC_CLASS.commit }, temp_code: TEMP_CODE,
@@ -139,10 +175,59 @@ test("queue: a good request reaches switchboard_queue_run_request unchanged, pre
   const r = { ...DATAOP(), pre_check_request_id: PRE_ID.toUpperCase() };
   const { out, db } = await run(m.queueSwitchboardRunRequestTool, { request: r });
   assert.deepEqual(out, { ok: true });
-  assert.equal(db.calls.length, 1);
-  assert.equal(db.calls[0][0], "switchboard_queue_run_request");
-  assert.equal(db.calls[0][1].p_request.pre_check_request_id, PRE_ID);
-  assert.ok(!("evidence" in db.calls[0][1].p_request) && !("sample" in db.calls[0][1].p_request));
+  // s50b: the pre-check is read first, for its rehearsal sandbox; then the one database call.
+  assert.deepEqual(db.calls[0], ["read", "switchboard_run_requests"]);
+  assert.equal(rpcs(db).length, 1);
+  assert.equal(rpcs(db)[0][0], "switchboard_queue_run_request");
+  assert.equal(rpcs(db)[0][1].p_request.pre_check_request_id, PRE_ID);
+  assert.ok(!("evidence" in rpcs(db)[0][1].p_request) && !("sample" in rpcs(db)[0][1].p_request));
+});
+
+test("s50b (question a): a data operation names its pre-check's rehearsal sandbox; another one, or none, is refused", async () => {
+  const pre = { request: { orgs: [DATAOP().orgs[0], { alias: "demo-sb", org_type: "sandbox", role: "rehearsal" }] } };
+  const ok = fakeDb(undefined, pre);
+  await m.queueSwitchboardRunRequestTool.handler({ request: { ...DATAOP(), pre_check_request_id: PRE_ID } }, { db: ok });
+  assert.equal(rpcs(ok).length, 1);
+  const other = fakeDb(undefined, pre);
+  const r = { ...DATAOP(), pre_check_request_id: PRE_ID, orgs: [DATAOP().orgs[0], { alias: "demo-sb2", org_type: "sandbox", role: "rehearsal" }] };
+  await assert.rejects(m.queueSwitchboardRunRequestTool.handler({ request: r }, { db: other }),
+    /Fix orgs: the rehearsal sandbox is demo-sb2, but its pre-check rehearsed on demo-sb; name demo-sb/);
+  assert.equal(rpcs(other).length, 0);
+  await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), orgs: [DATAOP().orgs[0]] } },
+    /Add the rehearsal sandbox to orgs \(role rehearsal, org_type sandbox\), the one its pre-check named/);
+});
+
+test("s50b (cold review): a data operation with no rehearsal sandbox, or another one than its pre-check's, can't be corrected into one", async () => {
+  const changed = { reason: "Clearer words.", items: [{ what: "Headline", old: "a", new: "b" }] };
+  const old = { ...DATAOP(), orgs: [DATAOP().orgs[0]] };
+  const db = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: old });
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "wording", request: { ...old, headline: "NEW" }, changed }, { db }),
+    /this data operation names no rehearsal sandbox, which its rerun needs; only an edit that runs the rehearsal again .* may add its pre-check's one to orgs, or queue the data operation again/);
+  assert.equal(rpcs(db).length, 0);
+  const pre = { page: "dataop", base_page: "dataop", request: { orgs: [DATAOP().orgs[0], { alias: "demo-sb", org_type: "sandbox", role: "rehearsal" }] } };
+  const other = { ...DATAOP(), pre_check_request_id: PRE_ID, orgs: [DATAOP().orgs[0], { alias: "demo-sb2", org_type: "sandbox", role: "rehearsal" }] };
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "wording", request: other, changed }, { db: fakeDb(undefined, pre) }),
+    /Fix orgs: the rehearsal sandbox is demo-sb2, but its pre-check rehearsed on demo-sb/);
+});
+
+test("s51 (6.pg2c): an undelete and a delete's undo are refused before the database, in their own words", async () => {
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), operation: { kind: "undelete", object: "Gift__c" } } },
+    /An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC\./);
+  assert.equal(rpcs(db).length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), page: "undo", operation: { kind: "delete", object: "Gift__c" }, undo_of: { run_tag: "x" } } },
+    /A delete has no undo run: a restore is done by hand/);
+  assert.equal(rpcs(db).length, 0);
+});
+
+test("s50b (question b): a correction returning to a pre-check carries no rerun_manifest", async () => {
+  const changed = { reason: "Wrong value.", items: [{ what: "Value", old: "Spring", new: "Summer" }] };
+  const own = { ...DATAOP(), page: "precheck", steps: contract.precheckCodes(DATAOP()).map((code) => ({ code })) };
+  const r = { ...own, steps: ["create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
+  const stored = { ...r, page: "correction" };
+  const bad = { ...r, manifest: manifestOf(stored), base_manifest: manifestOf(own), rerun_manifest: rerunOf(own) };
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: bad, changed },
+    { db: fakeDb(undefined, { page: "precheck", base_page: "precheck", request: own }) }),
+  /Leave rerun_manifest out: this correction returns to a precheck page, which has no rerun/);
 });
 
 test("queue: runContract's rules refuse first, naming each problem; the database is never called", async () => {
@@ -369,4 +454,64 @@ test("record review: codeReviewProblems first (a note off the changed lines), th
   assert.equal(none.calls.length, 0);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), commit: "xyz" } }, /Add commit/);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), status: "reviewed" } }, /only Alex's answer/);
+});
+
+test("s50 (6.pg2b): queue refuses a request with no manifest, or a data operation with no rerun_manifest, carrying the rerun to build it from", async () => {
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: DATAOP(), noManifest: true }, /Add manifest: run `sb manifest <request\.json>`/);
+  assert.equal(db.calls.length, 0);
+  const r = DATAOP();
+  r.manifest = manifestOf(r);
+  const err = await m.queueSwitchboardRunRequestTool.handler({ request: r, noManifest: true }, { db: fakeDb() }).catch((e) => e);
+  assert.match(err.message, /Add rerun_manifest:/);
+  // s48g: `sb manifest` on the data operation prints both (cold review: a plain pre-check JSON isn't the module's rerun).
+  assert.match(err.message, /Run `sb manifest` on the data operation itself: it prints manifest and rerun_manifest; set both on the request as printed\.$/);
+  // A pretend request may leave the manifest out (the module builds one).
+  db = fakeDb();
+  await m.queueSwitchboardRunRequestTool.handler({ request: { ...DATAOP(), simulation: true, pretend: { scenario: "x" } }, noManifest: true }, { db });
+  assert.equal(rpcs(db)[0][0], "switchboard_queue_run_request");
+});
+
+test("s50 (6.pg2b): correct refuses without the manifests of the request as stored, carrying it and the request it returns to", async () => {
+  const changed = { reason: "Wrong value.", items: [{ what: "Value", old: "Spring", new: "Summer" }] };
+  const own = DATAOP();
+  const db = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: own });
+  const r = { ...own, operation: { ...own.operation, value: "Summer" }, steps: ["create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
+  const err = await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: r, changed, noManifest: true }, { db }).catch((e) => e);
+  assert.equal(rpcs(db).length, 0);
+  assert.match(err.message, /Add manifest:.*Add base_manifest:.*Add rerun_manifest:/);
+  const stored = JSON.parse(err.message.match(/request\.json, the request as it will be stored: (\{.*?\}) base\.json/)[1]);
+  assert.equal(stored.page, "correction");
+  // The module reads the page it returns to from base_page (cold review).
+  assert.equal(stored.base_page, "dataop");
+  assert.equal(stored.changed.edit_kind, "value");
+  assert.deepEqual(stored.base_steps, own.steps);
+  const back = JSON.parse(err.message.match(/base\.json, the dataop request it returns to: (\{.*?\}) Save them/)[1]);
+  assert.equal(back.page, "dataop");
+  assert.deepEqual(back.steps, own.steps);
+  assert.match(err.message, /run `sb manifest request\.json --base base\.json` and call again with what it prints as request\.manifest, request\.base_manifest, request\.rerun_manifest\.$/);
+  // With them, built from those requests, it reaches the database.
+  const ok = { ...r, manifest: manifestOf(stored), base_manifest: manifestOf(back), rerun_manifest: rerunOf(back) };
+  const db2 = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: own });
+  await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: ok, changed }, { db: db2 });
+  assert.equal(rpcs(db2)[0][0], "switchboard_correct_run_request");
+  // A base_manifest of the correction's steps (not the request's own) is refused.
+  const db3 = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: own });
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: { ...ok, base_manifest: manifestOf(stored) }, changed }, { db: db3 }),
+    /Fix base_manifest: steps must be/);
+});
+
+test("s50 (6.pg2b): a wording edit on a correction page keeps the stored base_manifest unless it sends one", async () => {
+  const changed = { reason: "Clearer words.", items: [{ what: "Headline", old: "a", new: "b" }] };
+  const own = DATAOP();
+  // As the test above: the wording edit is checked on its base page's rules, steps included.
+  const corr = { ...own, page: "correction", base_steps: own.steps, base_manifest: manifestOf(own) };
+  const r = { ...own, page: "correction", headline: "NEW WORDS" };
+  r.manifest = manifestOf(r);
+  r.rerun_manifest = rerunOf(own);
+  const db = fakeDb(undefined, { page: "correction", base_page: "dataop", request: corr });
+  await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "wording", request: r, changed }, { db });
+  assert.equal(rpcs(db)[0][0], "switchboard_correct_run_request");
+  // Without a stored one, and none sent: refused.
+  const db2 = fakeDb(undefined, { page: "correction", base_page: "dataop", request: { ...corr, base_manifest: undefined } });
+  await assert.rejects(m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "wording", request: r, changed }, { db: db2 }), /Add base_manifest:/);
 });

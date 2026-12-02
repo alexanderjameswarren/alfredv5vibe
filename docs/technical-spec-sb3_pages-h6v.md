@@ -4162,4 +4162,176 @@ s48d is checkpointed into switchboard's main and arrives in the installed copy a
    - Pages refuses a data operation without rerun_manifest and a correction without base_manifest. This doesn't apply to a pretend request (17.29.4 item 1).
 6. **6.pg2b's deploy checks gain s48g.** 17.28.4's checks 1 and 3 run for s48g as for s48c: its commit is on switchboard's main, and it is an ancestor of the installed copy's commit. Check 4's `sb manifest` must print rerun_manifest on a data-operation fixture and base_manifest on a correction fixture.
 
+### 17.30 s50: 6.pg2b, the manifest, the module's step texts and what the run reads and writes (task 6.pg2b, 2026-12-01; built, not deployed)
+
+#### 17.30.1 What was built
+
+- **The manifest check** (runContract.js). manifestShapeProblems(m, r, key) is the share's refusal list, one sentence each, plus a key outside version 1, a pc key other than files and file_of_rows, and "production" in any string when no org is production.
+  - manifestProblems(r) checks the request's manifest, and a data operation's rerun_manifest against rerunRequest(r) (rerunManifestProblems). It checks a correction's base_manifest against the request with its base_steps.
+  - A pretend request may leave the manifest out. rerun_manifest is allowed on a data operation and on a correction (it keeps the data operation's for its return), and base_manifest only on a correction.
+  - requestProblems runs it unless opts.manifest is false.
+- **The step texts.** STEPS and PAGE_STEPS keep only group and org. KIND_STEP_TEXTS, stepText and every text helper are gone.
+  - groupedSteps takes each step's text and heading from manifest.steps[i], with the groups in the order the steps reach them.
+  - The pill comes from the code through orgWord. Without a valid manifest, text is null and the page shows the code only.
+- **"What this run reads and writes"**: manifestView(r), in the share's order with the module's count words (manifestLines). RunPage shows it above "This run will:" on every page kind.
+  - Without a valid manifest (a pretend request with none excepted), the page says "This request has no reads-and-writes section from the module, so it can't be approved here." and lists why. It offers no Approve, rerun or resend, and never shows an empty section.
+- **"production" only from org_type.** targetWord and orgWord are used in:
+  - the pill;
+  - touches (a correction's banner and label);
+  - afterApproveLines ("the sandbox pre-check", "Nothing in <alias> changes.");
+  - approveLabel on undo and check;
+  - RunPage's selected-by row ("Target sandbox:").
+- **The module's order.** PRECHECK_ORDER is by kind; a delete's has no rehearse_undo (s48d).
+  - rerunRequest builds from it and carries rerun_manifest as its manifest.
+  - correctionCodes sorts a correction's reruns into that order.
+  - requestProblems refuses a non-logic pre-check or correction out of order.
+  - On the page, a data operation without a valid rerun_manifest isn't offered "Run the pre-check and rehearsal again", and the page says why. Its list is rerun_manifest's steps.
+- **s48d.** check_in_bin, check_parents_exist and check_unique_unused are refused ("the module no longer runs …"), and so is rehearse_undo on a delete. A delete's undo line is data runs' "Restore: …" sentence (DELETE_RESTORE). knockOnLines leaves the data operation page, whose counts are the manifest's. selectedByText's file line uses manifest.pc.file_of_rows.
+- **The tools.**
+  - The queue tool refuses through requestProblems. When rerun_manifest is the problem, the refusal carries rerunRequest(r) as JSON.
+  - The correction tool builds the request as 266 stores it: the rerun branch with base_steps from the row, or the wording branch keeping the row's page, and on a correction page its base_steps and base_manifest. It also builds the request it returns to.
+  - It checks their manifests, the return's rerun_manifest included when it returns to a data operation. It refuses carrying each request as JSON, naming the fields to set.
+- **mcp:** the queue description gives the order, the dropped codes and the manifest; the correct description gives the manifests and the refusal.
+- **What 17.29.4 says to accept.**
+  - Item 1 (no manifest on a pretend request) and item 2 (file_of_rows null): manifestShapeProblems takes both.
+  - Items 6 to 8 (a result's why): the runner already takes ok false with no checks and drops why. The helper's summary (300 characters, Ids blanked) stays the one place it reaches Alfred; a runner test now pins this down. The runner's code is unchanged.
+- **/run-sim.** Every scenario carries hand-written manifests (simManifest and withManifests in simSource), after data runs' two examples. Two scenarios are new: dataop-no-manifest, and dataop-update-expired-bad-rerun-manifest. DELETE_PRECHECK is in the module's order.
+- **Left for 6.pg2c:** the undelete, a delete's undo page and days_left. The undelete pre-check scenarios now list dropped codes, which the tests accept until 6.pg2c removes them.
+
+#### 17.30.2 Open links on requests without a manifest (get_sql_read, read-only)
+
+Four links are neither used, voided nor rerun. Their pages lose Approve once 6.pg2b is deployed:
+- 1ca93b13-8043-4f3e-af9a-87e8b19da484: dataop, sb3_walk-m2p, logic.
+- 10c1e931-7959-440f-9f5d-bcd2a9a6854b: precheck, sb3_walk-m2p, logic.
+- cfcb11b9-ce6a-42a9-b5be-e5faec82488f: precheck, sb3_pages-h6v, update.
+- 00c66623-5701-4fec-b94f-5ff826320613: precheck, h6v-sim-b, update.
+
+#### 17.30.3 The deploy checks (read-only): not passed, nothing deployed
+
+- **s48c.**
+  - Check 1: `--grep s48c` finds nothing, since data runs' commit messages don't carry step ids. The commit is 7e5a6ba ("sb manifest and run-time manifest check"), on main.
+  - Check 2: sb/sb.mjs on main has the manifest command.
+  - Check 3: 7e5a6ba is an ancestor of the installed da9ff5e.
+  - Check 4: `sb manifest` (main and installed) on pages' pre-check fixtures (an update, and a delete in the module's order) prints manifests that pass manifestProblems. The data-operation fixtures stop at "the pre-check's backup.csv isn't on this PC", so a data operation's manifest can't be built here without a pre-check folder.
+- **s48g.**
+  - Check 1: on main as 3cdbc07 ("a data operation's rerun runs as a pre-check; sb manifest adds rerun_manifest and base_manifest").
+  - Check 3 fails: the installed copy is da9ff5e, which has neither s48d (b85c0b1) nor s48g.
+  - Check 4 isn't shown: it needs a data-operation or correction fixture, which needs a pre-check folder.
+- **So nothing is deployed.** Deploy mcp and switchboard-runner once Alex has reinstalled Switchboard (version.json at 5d899d9 or later), check 3 passes for s48g, and check 4 shows rerun_manifest on a data operation (run against a pre-check folder that exists, e.g. a pretend run's).
+- The four links above lose Approve at that deploy.
+
+#### 17.30.4 Cold review (one round, a fresh read-only agent) and what was taken
+
+It built manifests with the module's own requestManifest (an update, a delete with knock-on counts, an upsert with blank_fields and a file) and checked each against manifestShapeProblems; all pass. Both branches of 266 match the correction tool's stored request. Taken:
+1. **The correction refusal now works with `sb manifest`.** It names request.json, the request as stored, with base_page, which the module reads, and base.json, the request it returns to. It asks for the one command `sb manifest request.json --base base.json`, which prints all the manifests.
+2. **A pretend request may leave out each extra manifest on its own** (rerun_manifest, base_manifest), as the module drops each (17.29.7 item 5).
+3. **"Production anywhere" leaves out the request's own names** (the object and fields) and pc.file_of_rows: an object called Production_Line__c on a sandbox run was refused. Still open for 6.pg2c's deploy check: the module's logic step texts say "production", so a logic run on a sandbox target would be refused. No logic run targets a sandbox today.
+4. **The queue refusal for rerun_manifest** now says to run `sb manifest` on the data operation itself, which prints manifest and rerun_manifest since s48g. It no longer carries rerunRequest(r) as JSON: a plain pre-check isn't the module's rerun page. This departs from 17.28.3's "carries rerunRequest(r) as JSON".
+5. **A closed undo's banner** is the target's, by org_type.
+6. **The page's no-manifest box.**
+   - It lists the sentences without the tool's fix for the thread and without "No link was issued.".
+   - It reads "This request has no reads-and-writes section from the module.". "Nothing can be approved here until the thread corrects the request." shows only when the page would otherwise offer something.
+
+Not taken:
+- The delete page's "Nothing in production is touched." is true on a sandbox-only page, and stays.
+- The undelete pre-check's two contradicting refusals go with the undelete in 6.pg2c.
+- **Older than this change:** a delete's records correction may list count_children, check_blanked_links and check_blocking_links, which the module's correctionProblems would refuse. This is for the hub and data runs; it's recorded here.
+
+#### 17.30.5 s50b: data runs' s48g in full (2026-12-01; built, not deployed, not checkpointed)
+
+There's no deploy and no checkpoint: the web app deploys from main, so 6.pg2b's page waits for mcp and the runner, after s48g is installed.
+
+- **A. The rerun's steps are rerun_manifest's.**
+  - rerunRequest(r) is now {…r without its manifests, page precheck, steps: rerun_manifest.steps' codes, manifest: rerun_manifest}. It is null when there is no rerun_manifest, and the rerun isn't offered then.
+  - What's left of pages' own list is precheckCodes(r), the module's order (PRECHECK_ORDER). It only feeds the made-up manifests of /run-sim and the tests, as `sb manifest` would build them.
+  - rerunManifestProblems checks rerun_manifest's shape against that rerun. Its codes go through the pre-check page's step rules (order, a delete's codes, no rehearse_undo on a delete, no dropped codes), each sentence prefixed "rerun_manifest:".
+  - The page lists rerun_manifest's steps under "Run the pre-check and rehearsal again".
+- **B. The module's refusals before step 1.**
+  - moduleRefusal(reason) recognises them: "nothing ran: …" in any field's words, and "the data operation has already written: …; nothing ran".
+  - A used run's reason gets the line "Nothing ran: the module refused this run before its first step." For a run after the write the line is: "Nothing ran: the data operation has already written, so "Run the pre-check and rehearsal again" is never offered for it; a rerun would replace the backup its undo puts back from."
+  - An expired page offers no rerun once the data operation has written: its outcome is there, or its run's summary says so.
+  - **Gap:** liveSource.js:94-103 drops a finished rerun's run (it keeps only a pending one). So a rerun's own refusal can't show on the page until liveSource passes it on. liveSource.js and its test weren't in this step's scope.
+- **C. Data runs' three questions.**
+  - **a) Do data operation rows carry the rehearsal sandbox? No.**
+    - Live: 0 of 23 data operation rows have an org with role rehearsal; 34 of 34 pre-checks do.
+    - The queue compares only the target org with the pre-check's (263_already_gone.sql:719-724), so it lets one through, and pages' requestProblems puts no role rule on a data operation.
+    - Now rerunManifestProblems requires the rehearsal sandbox on a data operation (not on a pretend one without rerun_manifest). The queue tool reads the pre-check and refuses another alias.
+    - touches() counts only the target on a data operation, undo or check page, so the named sandbox adds no banner and no "and SANDBOX" to Approve.
+    - The page's Org row and the client line name it as "(sandbox rehearsal)".
+  - **b) Does rerun_manifest go back onto the data operation when a correction returns? Yes, with no migration.**
+    - 266 lets a correction change rerun_manifest (c_words, 266_manifest_words.sql:56-57).
+    - The rerun branch stores the call's request less c_set, so rerun_manifest stays (266:440).
+    - The wording branch strips only base_manifest (266:423).
+    - switchboard_record_run_evidence keeps every key but base_steps, base_phases and base_manifest when it returns (266:633-661).
+    - The correction tool requires rerun_manifest on a correction that returns to a data operation (it checks the returned request), and now refuses one on a correction that returns to any other page.
+  - **c) Can a failed rerun leave the old evidence behind a write? No, with no migration.**
+    - Evidence is switchboard_run_requests.evidence. Only switchboard_record_run_evidence writes it. A run that didn't pass records nothing (266:529-532); a rehearsal stop records only the production checks that passed and voids the rehearsal (266:523-550, 603-610).
+    - The expired-checks rerun is refused unless the checks have expired (263_already_gone.sql:1041), and a write is refused while they are expired (263:866).
+    - So after a rerun that fails past save_backup, either nothing was recorded and the old evidence stays expired, or the rehearsal is void. Either way no write is approved until a whole rerun passes, and that brings a new backup with it.
+    - A correction voids its rerun checks when it is made (266:446-447), before its reruns start.
+    - Voiding everything when a rerun starts would add nothing. It would also lose the "Still valid" times.
+- **D.** Neither b nor c needs a migration, so no `_pending_` file was made.
+- **The scenarios:** every data operation now carries the rehearsal sandbox. The dataop-undelete scenario's rerun_manifest lists dropped codes until 6.pg2c.
+- **Cold review (one round, a fresh read-only agent).** It confirmed a, b and c against the SQL. Taken:
+  1. **The 23 old data operations can't be corrected into having a rehearsal sandbox:** 266 lets only an edit that reruns the rehearsal add an org (266:255-270).
+     - The correction tool now says so in one sentence: name it with such an edit, or queue the data operation again naming it, from the same pre-check.
+     - A migration letting a wording edit add the one rehearsal org would also work. It isn't drafted; it's for the hub to choose.
+  2. **A shortened rerun_manifest, in order but not whole, is refused.** It is checked against precheckCodes, the module's list for update, insert, upsert, multi and delete, and never used to build the steps.
+  3. **The correction tool checks the pre-check's rehearsal alias**, as the queue tool does.
+  4. **moduleRefusal finds "nothing ran" anywhere in the helper's summary.** That summary is "sf_run <id>: failed: <why>", cut at 160 characters. Its line now reads "the run was refused", since a helper refusal can say nothing ran too.
+
+  Not taken: the Org row's "(sandbox rehearsal)" label on a data operation. It is accurate.
+
+### 17.31 s51: 6.pg2c, the restores removed, and the deploy of 6.pg2b and 6.pg2c (task 6.pg2c, 2026-12-01)
+
+#### 17.31.1 What was built
+
+- **The undelete is gone.**
+  - OPERATIONS loses it, and so do UNDELETE_PRECHECK_STEPS and every undelete branch (whatChanges, precheckCodes, the order rule, requestProblems' step rules).
+  - requestProblems refuses one with NO_UNDELETE: "An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued." It says no "Add operation.kind" beside it.
+- **A delete has no undo page.** requestProblems refuses one with NO_DELETE_UNDO: "A delete has no undo run: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC. No link was issued."
+  - undoHasDeadline, undoClosedReason and the undo deadline go. No undo has a deadline now, and undo_of.deadline is refused on any undo.
+- **A stored undelete or delete undo.** retiredKind and notOfferedReason give "No longer offered: the module refuses this kind of run. Nothing runs."
+  - The page shows that in a "Not offered" box, and "Undo: not offered." in the status line. Its banner is the target's "Nothing changes: this kind of run is no longer offered."
+  - It draws no buttons, steps or "After you approve".
+  - The box keeps the test id run-undo-closed, and the scenario keeps the name undo-closed. src/switchboard/runs/allows.test.jsx uses both and isn't in this step's scope; the plan guard refused an edit to it.
+- **H1.** A delete's undo is level backup_only, and requestProblems refuses another level on a pre-check, data operation or correction. Its line is data runs' "Restore: …" sentence, and a data operation delete no longer needs undo.deadline.
+- **No days_left.**
+  - readsProblem takes reads only from a delete's or an upsert's pre-check; READS_KEYS and readsView drop days_left.
+  - daysLeftLine and the page's "Recycle bin" row go, and so does the undelete sample's "Deleted by … days left" line.
+  - A delete's reads.undo_until reads "The recycle bin keeps them until <date>, for a restore by hand."
+- **liveSource** passes a finished or never-started rerun as load().rerun_run, and never as the link's run.
+  - The page shows "The pre-check and rehearsal, run again: <how it ended>", with its reason and the module's refusal line when it didn't pass.
+  - "Already written" there means no rerun is offered (17.30.5 B closed).
+- **Scenarios.** These are gone: dataop-undelete, precheck-undelete, pretend-precheck-undelete, pretend-undo-undelete and undo-delete. undo-closed is now a delete's undo queued before the restores went. dataop-delete's undo is backup_only.
+- **mcp:** "THE RESTORES ARE GONE", quoting both refusals and the backup_only undo, replaces the undelete and delete-undo sentences. The reads sentence has no days_left, and undo_until reads "for a restore by hand".
+- **The runner:** only its comment changes. Its tests now refuse an undelete's reads.
+- **ApprovePage:** no change. It names no restore; its "Undo: reverse batch" line is an sf_datawrite batch undo (17.28.1, "What doesn't change").
+- **The database** keeps its undelete branches, which the tools no longer reach (17.28.1 item 8).
+
+#### 17.31.2 The deploy checks (read-only), all passed
+
+- **s48c:** 7e5a6ba is on main and in the installed copy (version.json 5d899d9, installed 2026-12-02 03:15Z).
+- **s48d:** b85c0b1 is installed.
+- **s48g:** 3cdbc07 is on main and installed.
+- **Check 4,** with the installed `sb manifest`, run from the scratchpad: it touches no org and writes nothing in the repo.
+  - **Pre-checks** (an update, and a delete in the module's order): manifest, and manifestProblems none.
+  - **A data operation (update)** naming the one pre-check folder on this PC (request 4320df7b, cd_bulk_proof-b7p, the actblue sandbox, insert): {manifest, rerun_manifest}, and manifestProblems none, the rerun's step rules and whole-pre-check check included.
+  - **A correction returning to it, with `--base`:** {manifest, base_manifest, rerun_manifest}, and manifestProblems none.
+  - **An insert data operation** stops at "git would track …contacts.csv". The module wants the file of rows under a git exclude. It doesn't affect the shape.
+- **Open links on requests without a manifest:** the same 4 as 17.30.2. They lose Approve at this deploy.
+
+#### 17.31.3 Cold review, and the deploy
+
+- **Cold review** (one round, a fresh read-only agent): nothing blocks. Taken:
+  - a delete data operation with no undo.level gets the backup_only fix, not the generic one;
+  - a retired kind is refused alone, with no step or deadline fixes that couldn't help;
+  - the rerun-end box shows only for a FAIL or a failed run;
+  - the stored-undelete page test checks the box's words.
+- **Deployed 2026-12-01, holding db:deploy (then released), with main in HEAD:** mcp v248 and switchboard-runner v38. Both are ACTIVE and answer.
+  - These carry 6.pg2b and 6.pg2c's tool and runner rules: the manifests, the module's order, the rehearsal sandbox, and the restores refused.
+- **The page isn't live yet.** RunPage, liveSource and runContract's page code reach Alex's browser only when the web app deploys from main, at the checkpoint, which comes after this as its own link.
+  - Until then the live page is the old one. It has no reads-and-writes section, and it draws steps in pages' own words.
+  - The tools refuse any new request without the module's manifests, or of a retired kind.
+
 

@@ -312,9 +312,25 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
     assert.ok(q.cfg.description.includes(code), code);
     assert.ok(rc.includes(`'${code}'`), `runContract has ${code}`);
   }
-  assert.match(q.cfg.description, /login_can_delete in place of login_can_change/);
+  assert.match(q.cfg.description, /login_can_delete \(in place of login_can_change\)/);
+  // s50 (6.pg2b): the module's order, s48d's dropped codes, and the manifests, as runContract has them.
+  assert.match(q.cfg.description, /a delete's is count_listed or count_filter, login_can_delete \(in place of login_can_change\), list_automation, save_backup, count_children, check_blanked_links, check_blocking_links, create_test, rehearse_operation, then delete_test or keep_test, with no rehearse_undo/);
+  assert.match(q.cfg.description, /check_in_bin, check_parents_exist and check_unique_unused are refused: the module no longer runs them/);
+  assert.match(q.cfg.description, /EVERY REQUEST CARRIES THE MODULE'S MANIFEST: request\.manifest, the output of `sb manifest <request\.json>`/);
+  assert.match(q.cfg.description, /A data operation also carries request\.rerun_manifest/);
+  assert.match(q.cfg.description, /A pretend request may leave the manifest out, and each of the others/);
+  assert.ok(rc.includes("export const MANIFEST_KEYS = ['version', 'orgs', 'identity_line', 'steps', 'reads', 'writes', 'counts', 'pc', 'alfred'];"));
+  assert.ok(rc.includes("delete: ['count', 'login_can_delete', 'list_automation', 'save_backup', 'count_children', 'check_blanked_links', 'check_blocking_links',"));
   assert.match(q.cfg.description, /\{knock_on_counts: \{children, links_blanked, links_blocking\}/);
-  assert.match(q.cfg.description, /on an undelete \{days_left, 0 to 15\}/);
+  // s51 (6.pg2c): no undelete and no days_left; undo_until is for a restore by hand.
+  assert.doesNotMatch(q.cfg.description, /days_left|an undelete's deletes again/);
+  assert.match(q.cfg.description, /undo_until, an ISO date and time with its zone: until when the recycle bin keeps them, for a restore by hand/);
+  const rc51 = readFileSync(new URL("../../../src/switchboard/runs/runContract.js", import.meta.url), "utf8");
+  for (const quoted of ["An undelete is no longer offered: a restore is done by hand in the Salesforce Recycle Bin, and the delete's full backup is on your PC.", "A delete has no undo run: "]) {
+    assert.ok(q.cfg.description.includes(quoted), quoted);
+    assert.ok(rc51.includes(quoted), `runContract says: ${quoted}`);
+  }
+  assert.match(q.cfg.description, /a delete's undo is level backup_only/);
   // s49 (6.pg2a, Q6): an upsert's pre-check reads blank_fields.
   assert.match(q.cfg.description, /on an upsert \{blank_fields: \{field: n\}\}, each field an API name and n, 1 or more/);
   assert.match(q.cfg.description, /undo\.cannot_undo is a list of sentences in diagnosis's words/);
@@ -327,9 +343,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /pause_before: true, and its write_step then carries it too/);
   assert.match(q.cfg.description, /an insert's deletes what the run created, by the Ids it saved/);
   assert.match(q.cfg.description, /counts\.update and counts\.create, each an upper bound beside counts\.undo_up_to/);
-  assert.match(q.cfg.description, /an undelete's deletes again, to the recycle bin/);
   assert.match(q.cfg.description, /A run across several objects has no undo page/);
-  assert.match(q.cfg.description, /no count_listed or count_filter on it or its correction \(check_in_bin is its count/);
   assert.match(q.cfg.description, /never an empty list/);
   // s40 (O31 to O40): the logic run and the removal page, in the agreed names.
   assert.match(q.cfg.description, /page \(precheck, dataop, undo, check, delete_test_data or remove_temp_code\)/);
@@ -364,13 +378,21 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /a value, file, records or field edit is refused \(changing the fields changes the class: a code correction\)/);
   assert.doesNotMatch(q.cfg.description, /remove_temp_class|class_of|quick_deploy_removal/);
   for (const code of ["validate_class", "deploy_class", "upload_ids", "remove_class", "delete_id_file", "find_kept_class", "validate_removal", "rehearse_remove", "check_predicted"]) {
-    assert.ok(rc.includes(`  ${code}: {`) || rc.includes(`    ${code}: {`), code);
+    // s50: the removal page's codes are REMOVE_CLASS_STEPS' strings; the rest are STEPS keys.
+    assert.ok(rc.includes(`  ${code}: {`) || rc.includes(`'${code}'`), code);
   }
   // The reference column's shape is runContract's, which is data runs' chain.mjs LINK.
   assert.ok(rc.includes("export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;"));
   const m259 = readFileSync(new URL("../../migrations/259_slice2b.sql", import.meta.url), "utf8");
   const cr = registered.find((r) => r.name === "correct_switchboard_run_request").cfg.description;
   assert.match(cr, /A file edit changes operation\.file only, for now: the database refuses a changed operation\.file_sha256/);
+  // s50 (spec 17.28.2): the correction's manifests, and the refusal that carries the requests to build them from.
+  assert.match(cr, /on a correction page base_manifest too, the manifest of the page it returns to/);
+  assert.match(cr, /run `sb manifest request\.json --base base\.json` and call again with what it prints/);
+  assert.match(q.cfg.description, /`sb manifest` on the data operation prints both/);
+  // s50b (data runs' question a): the rehearsal sandbox on a data operation, and no rerun once written.
+  assert.match(q.cfg.description, /a data operation names its pre-check's rehearsal sandbox in orgs \(role rehearsal, org_type sandbox\), the same alias/);
+  assert.match(q.cfg.description, /Once a data operation has written, the module refuses its rerun, and the page offers none/);
   // 259's file edit sets aside operation.file and nothing else, so the sentence above is true until a migration says otherwise.
   assert.ok(m259.includes("v_n := v_n #- '{operation,file}'; v_o := v_o #- '{operation,file}';") && !m259.includes("file_sha256"));
   for (const [desc, quoted] of [[q.cfg.description, "a pre-check that keeps its TEST records lists keep_test, not delete_test."],

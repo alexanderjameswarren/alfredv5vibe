@@ -964,8 +964,8 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     const rehearsals = orgs.filter((o) => isPlain(o) && o.role === "rehearsal" && o.org_type === "sandbox");
     if (rehearsals.length && !rehearsals.some((o) => o.alias === k.sandbox)) return "kept_test_records.sandbox must be the request's rehearsal sandbox.";
   }
-  // s38 (O25, 17.13): what a delete's or an undelete's pre-check read, its shape as runContract's readsProblem (the one
-  // copy the page draws from): {knock_on_counts, undo_until} on a delete, {days_left} on an undelete.
+  // s38 (O25, 17.13): what a delete's or an upsert's pre-check read, its shape as runContract's readsProblem (the one
+  // copy the page draws from): {knock_on_counts, undo_until} on a delete, {blank_fields} on an upsert. s51: no undelete.
   if (body.reads !== undefined) {
     if (kind !== "pre-check") return "reads is reported only by a pre-check's run.";
     if (body.ok !== true) return "reads comes only with ok true; a run that failed reports no reads.";

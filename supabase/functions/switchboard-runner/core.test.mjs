@@ -1935,6 +1935,27 @@ test("sf_run result: FAIL and failed record no evidence and drop the sample; the
   assert.deepEqual(failed.order, [...READS, "finish", "status failed"]);
 });
 
+test("s50 (6.pg2b, spec 17.29.4 items 1, 6 to 8): s48c's refusals before step 1 and a module crash are taken as a failed run; the why stays in the summary", async () => {
+  // The module refuses a missing or differing manifest, a logic re-run or removal on a real org, with nothing run, and
+  // reports a crash with ok false and a why. The runner keeps only its listed keys, so the run row holds {ok: false};
+  // the helper's summary (capped, Ids blanked) is where the why reaches Alfred.
+  for (const why of ["nothing ran: the request has no manifest (request.manifest, from sb manifest)",
+    "nothing ran: its manifest's step 3 (list_automation) isn't the module's; run sb manifest again",
+    // s50b (s48g items 3, 4): a rerun's own manifest refusals, and a rerun after the write.
+    "nothing ran: the request has no rerun_manifest (request.rerun_manifest, from sb manifest)",
+    "nothing ran: its rerun_manifest's step 2 (login_can_change) isn't the module's; run sb manifest again",
+    "the data operation has already written: a rerun would replace the backup its undo puts back from; nothing ran",
+    "the run hit an error in the module (TypeError); its words stay off the log"]) {
+    const f = srFakes();
+    const res = await handle(srResult({ ok: false, pass: undefined, checks: undefined, why, summary: why }), f.deps);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, "failed");
+    assert.equal(body.line, `run ${LINK_ID} failed`);
+    assert.deepEqual(f.calls.finished[0].result, { ok: false });
+  }
+});
+
 test("sf_run result: a pass with no checks records no evidence", async () => {
   const { deps, order } = srFakes();
   const body = await (await handle(srResult({ checks: [] }), deps)).json();
@@ -3031,15 +3052,12 @@ test("s49 6.pg2a: an upsert pre-check's reads.blank_fields is kept on the run ro
   assert.deepEqual(e.calls.finished[0].result.reads, { blank_fields: {} });
 });
 
-test("s38 O25: a delete's and an undelete's reads are kept on the run row, beside the checks", async () => {
+test("s38 O25: a delete's reads are kept on the run row, beside the checks (s51: no undelete)", async () => {
   const { deps, calls } = srFakes({ request: DEL_PRE });
   const res = await handle(srResult({ reads: DEL_READS }), deps);
   assert.equal(res.status, 200);
   assert.equal((await res.json()).line, `run ${LINK_ID} done: PASS`);
   assert.deepEqual(calls.finished[0].result, { ok: true, pass: true, checks: CHECKS, reads: DEL_READS });
-  const u = srFakes({ request: UNDEL_PRE });
-  assert.equal((await handle(srResult({ reads: { days_left: 9 } }), u.deps)).status, 200);
-  assert.deepEqual(u.calls.finished[0].result.reads, { days_left: 9 });
   // A FAIL keeps them too: the reads were made before the run stopped.
   const f = srFakes({ request: DEL_PRE });
   assert.equal((await handle(srResult({ ...FAILED_AT_REHEARSAL, reads: DEL_READS }), f.deps)).status, 200);
@@ -3052,18 +3070,18 @@ test("s38 O25: a delete's and an undelete's reads are kept on the run row, besid
 
 test("s38 O25: reads in any other place or shape is refused before anything is stored", async () => {
   for (const [request, over, why] of [
-    [REQ_ROW, { reads: { days_left: 9 } }, /reads come only from a delete's, an undelete's or an upsert's pre-check/],
+    [REQ_ROW, { reads: { days_left: 9 } }, /reads come only from a delete's or an upsert's pre-check/],
+    // s51 (6.pg2c): an undelete no longer reports reads; days_left is refused everywhere.
+    [UNDEL_PRE, { reads: { days_left: 9 } }, /reads come only from a delete's or an upsert's pre-check/],
     [UPS_PRE, { reads: { blank_fields: { Phone: 0 } } }, /reads\.blank_fields must be \{field: count\}/],
     [UPS_PRE, { reads: { blank_fields: { Phone: 2 }, days_left: 9 } }, /reads on an upsert has blank_fields only; leave out days_left/],
     [UPS_PRE, { reads: DEL_READS }, /reads on an upsert has blank_fields only/],
     [DEL_PRE, { reads: { days_left: 9 } }, /reads on a delete has knock_on_counts and undo_until only; leave out days_left/],
-    [UNDEL_PRE, { reads: DEL_READS }, /reads on an undelete has days_left only/],
     [DEL_PRE, { reads: { knock_on_counts: DEL_READS.knock_on_counts } }, /reads on a delete needs undo_until/],
     [DEL_PRE, { reads: { ...DEL_READS, undo_until: "12 December" } }, /reads\.undo_until must be an ISO date and time/],
     [DEL_PRE, { reads: { ...DEL_READS, knock_on_counts: { children: -1, links_blanked: 0, links_blocking: 0 } } }, /reads\.knock_on_counts must be exactly/],
-    [UNDEL_PRE, { reads: { days_left: 16 } }, /reads\.days_left must be a whole number from 0 to 15/],
-    [UNDEL_PRE, { reads: [9] }, /reads must be an object/],
-    [UNDEL_PRE, { ok: false, pass: undefined, checks: undefined, reads: { days_left: 9 } }, /reads comes only with ok true/],
+    [DEL_PRE, { reads: [9] }, /reads must be an object/],
+    [DEL_PRE, { ok: false, pass: undefined, checks: undefined, reads: DEL_READS }, /reads comes only with ok true/],
     [WRITE_REQ, { reads: { days_left: 9 } }, /reads is reported only by a pre-check's run/],
   ]) {
     const { deps, calls, order } = srFakes({ request });
