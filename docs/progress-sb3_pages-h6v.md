@@ -325,6 +325,14 @@ s51b (spec 17.31.4): built, tested, deployed (mcp v249).
 
 Next: Alex's Checkpoint, then 6.pg2's screen walk as below. /run-sim is on the dev server only (App.js:41), so the walk runs on `npm start`, plus the real links on the live site.
 
+s51c (spec 17.31.5): a field edit on a delete is refused, alone and before anything is stored (data runs' s48h).
+- **Tests:** app 4191 passed (7 skipped), run tools 30, runner 213, mcp 55, switchboard tools 120, scripts 77.
+- **Cold review:** nothing blocking.
+- **Deployed:** mcp v250 and switchboard-runner v39.
+- **Open, for the next step that touches switchboard-runs.ts:** line 202's message still names "field".
+
+Next: Alex's Checkpoint of everything since s50 (one link), then 6.pg2's screen walk.
+
 6.pg2's screen walk, after the Checkpoint: read only. Walk /run-sim's changed scenarios and one open real link's page:
 - the reads-and-writes section, the module's step words, the rerun list, the no-manifest box and the "Not offered" box;
 - the four old links show why they lose Approve.
@@ -583,3 +591,4 @@ Estimated run: 20m
 | s50b | Evidence and rerun SQL read, live orgs read, rerunRequest from rerun_manifest, rehearsal org, refusals on the page, tools, mcp, runner test, spec 17.30.5, cold review and fixes, full suites, progress, report | 19:16:49 | 19:29:44 | 12m55s |
 | s51 | Deploy checks 1 to 4 (installed sb manifest, real pre-check folder), open links, the restores removed, liveSource's rerun, tests, spec 17.31, cold review and fixes, full suites, deploy mcp and runner, progress, report | 19:35:58 | 19:55:53 | 19m55s |
 | s51b | No anonymous Apex in two tools, mcp words, a delete's correction lists, tests, cold review and fixes, open-action read, full suites, deploy mcp, spec 17.31.4, progress, report | 20:10:26 | 20:21:11 | 10m45s |
+| s51c | A field edit on a delete refused, tests, spec 17.31.5, cold review and fix, full suites, deploy mcp and runner, progress, report | 20:27:19 | 20:31:10 | 3m51s |
