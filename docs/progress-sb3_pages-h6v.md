@@ -488,6 +488,16 @@ Next: Alex's Checkpoint of switchboard.ts, switchboard.test.mjs, mcp/index.ts, m
 Scope of this step:
 - none planned
 
+s57, 6.pg1 (spec 14.2, s57 entry): data runs' s52d start-marker wording.
+- Nothing in src or functions had the old texts: real pages show manifest.steps.
+- The /run-sim fixtures (simulation.js SIM_TEXTS) now give the module's new texts on removal pages. The test covers both shapes.
+- runContract.js is unchanged, so nothing was deployed. One cold review: clean.
+
+Next: Alex's Checkpoint of simulation.js, simulation.test.js, the spec and this file. No CLI step of this thread follows yet; C3 (optional) waits as above.
+
+Scope of this step:
+- none planned
+
 ## Timing log
 
 | Step | Phase | Start | End | Time |
@@ -675,3 +685,4 @@ Scope of this step:
 | s55b | Write 267 and test 18, parse, cold review (waited) and its fixes, spec, queue 267, progress, report | 07:47:03 | 07:57:00 | 9m57s |
 | s55c | Live md5s, queue test 18, spec, release db: claims, progress, report | 08:18:39 | 08:19:30 | 0m51s |
 | s56 | Open-action read, refusals in the tools and issue link, mcp words, tests, spec, cold review (waited) and fixes, full suites, read again, deploy mcp, live check, progress, report | 11:11:30 | 11:22:30 | 11m00s |
+| s57 | Search for the step words, fixture texts, test, spec, cold review (waited), full suites, progress, report | 12:07:34 | 12:11:40 | 4m06s |
