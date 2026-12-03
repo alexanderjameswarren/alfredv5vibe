@@ -1,11 +1,11 @@
 ---
 name: "cli-workflow"
-description: "Runs both halves of the CLI loop for Alex's personal projects. Use it to write CLI prompts (each starts with a \"Run tag:\" line and a \"Window:\" line) whenever he asks for CLI instructions or is ready to implement, in React or Python projects, including worktree work (gitnewtree, gitcom, gitsync, gitpush, file and database claims). Use it, more often, whenever CLI output comes back: he sends just \"cli\", says the CLI responded in any wording (fetch the report with get_recent_clips by run tag or project code), or pastes CLI output. Assume he has not read it. Use it whenever he asks how to commit, sync, push, checkpoint or finish — every git instruction is a numbered step naming where to run it, then the one-line command. Every command, path, setting value and paste-in prompt in to-dos and testing goes in its own copy box, never inline."
+description: "Runs both halves of the CLI loop for Alex's personal projects. Use it to write CLI prompts (each starts with a \"Run tag:\" line and a \"Window:\" line) whenever he asks for CLI instructions or is ready to implement, in React or Python projects, including worktree work (gitnewtree, gitcom, gitsync, gitpush, file and database claims). Also load it before suggesting CLI work in any thread: that work starts as its own project, in a worktree. Use it, more often, whenever CLI output comes back: he sends just \"cli\", says the CLI responded in any wording (fetch the report with get_recent_clips by run tag or project code), or pastes CLI output. Assume he has not read it. Use it whenever he asks how to commit, sync, push, checkpoint or finish — every git instruction is a numbered step naming where to run it, then the one-line command. Every command, path, setting value and paste-in prompt in to-dos and testing goes in its own copy box, never inline."
 ---
 
 # CLI Workflow
 
-Skill version: 2026-11-30f (the review subagent is a fresh read-only agent, not /code-review)
+Skill version: 2026-12-03a (a build thread in a hub Project closes only its own thread, when the hub says so)
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
@@ -152,6 +152,10 @@ email_capture_fix-r2w Email capture follow-up
 - User wants to execute planned code changes via Claude CLI
 - User says something like "ready to implement this" or "let's build this"
 - Planning conversation is complete and user needs execution guidance
+- Claude, in any thread (a SAM chat, a money chat, anywhere), is about to suggest
+  CLI work: a script, SQL, a data fix or a code change. The suggestion starts a
+  project (see "CLI work Claude suggests is a project" under "Starting a new
+  project")
 
 ## Run tags: matching a CLI report to the thread that asked for it
 
@@ -435,6 +439,20 @@ agreeing to and must not leave anything out.
 
 ### Closing out a project
 
+**A build thread in a hub Project closes only its own thread.** When a Project
+has a hub (a design or diagnosis thread coordinating build threads), a build
+thread never closes the Project. It never records `kind: "final"`, never closes
+or tells Alex to close the Project group, never marks a portfolio slice done, and
+never logs a phase's shipped row. When its work is done it reports to the hub and
+waits. It closes only when the hub tells it to, and then closes only itself: the
+gitpush Finish link for its own worktree, then the chat rename to "Done" with its
+code. Threads almost always close at the end of a phase, since the next phase
+starts in a fresh chat. The hub alone decides whether a phase or the Project
+closes: it records the estimate correction, logs the phase's shipped row, updates
+the slice, and gives Alex the final instructions, including whether the Project
+group stays open. A thread unsure whether its Project has a hub asks, rather than
+choosing. The rest of this section is for single-thread Projects and for the hub.
+
 Closeout comes only **after the final CLI report has been fetched, read and
 its inbox item archived**, in its own reply with no prompt in it. Before
 writing it, call `record_project_estimate` `kind: "final"` with a one-line
@@ -634,9 +652,8 @@ the window, so a prompt pasted into the wrong one never reaches Claude — but A
 still has to know where it *should* go, and he is reading this in a claude.ai
 thread with several windows open.
 
-Work in the main checkout when it is the only thing running. Use a worktree when
-two projects are live at once, or when the work is long enough that something
-else will want the repo before it is done.
+Work in a worktree, always, however small the job ("Starting a new project",
+step 2). The main checkout is used only when Alex asks for it.
 
 ### Starting a new project
 
@@ -646,6 +663,16 @@ Project group is not a lane. A batch Project is only for small fixes done togeth
 in one CLI session under one code. So Claude suggests a separate Project group for
 each new piece of work, rather than adding items to a standing catch-all Project
 such as one named "Fast track".
+
+**CLI work Claude suggests is a project.** When Claude, in any thread, suggests
+the CLI for a job, even a one-prompt fix or a data script, the job follows this
+section in full: a project code and chat name, its own Project group, the
+portfolio slice check, a worktree, and the read-only plan prompt, then closeout.
+The cost is a few minutes, and the work then lands in Alex's step counts,
+Overwatch and Switchboard like everything else. A related Project is not a reason
+to fold the job into it: a data fix to one song is not part of the song map
+build, even when it is that build's first real case. Name the related Project in
+the new one's overview item instead.
 
 **A later phase of a multi-phase project** (Switchboard 2.0 Phase 2 after Phase 1)
 reuses the existing Project group and keeps its original project code, just as a
@@ -706,10 +733,9 @@ In this order:
      `status: "paused"` and a one-line `paused_reason`) or leave this one planned.
 
    Remember the slice id; closeout marks it done.
-2. **Main or a worktree.** For a job that is one prompt, Claude asks whether to
-   do it in the main checkout instead of a worktree, with a recommendation, and
-   only when main is free (`main: free` on Switchboard, or nothing bound in
-   `claims.cmd status`).
+2. **Always a worktree.** Every project gets its own worktree, however small the
+   job. Claude never offers the main checkout; main is used only when Alex asks
+   for it.
 3. **Worktree.** For a worktree project, the `gitnewtree <project-code>` step.
 4. **Files.** Claude names every file it generates with the project code. Alex
    downloads the zip and drags the files into the new worktree's `docs\` folder
