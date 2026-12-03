@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-12-01a (no tool ever runs anonymous Apex; hand-run Apex is Alex's flagged exception)
+Skill version: 2026-12-03a (data operations rewritten to the live run pages; the old data run links are retired)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -22,11 +22,10 @@ for a Salesforce client repo.
 1. **Claude never touches production.** No deploy, no test run, no data, no
    scheduling. Production steps are Alex's, in his own terminal or in Setup, from
    steps this chat writes. The guard refuses anything aimed at production anyway.
-   **Production data changes only by Alex's own action:** his click on an
-   `sf_dataop` approval link, or, for a Data run v2, on an `sf_datawrite`
-   approval link (see "Data operations"), or a HAND-RUN APEX step he runs
-   himself (rule 2). No Claude session, chat or CLI, ever starts a production
-   run.
+   **Production data changes only by Alex's own action:** his approval of a
+   data operation or undo link on its Alfred run page (see "Data operations"),
+   or a HAND-RUN APEX step he runs himself (rule 2). No Claude session, chat or
+   CLI, ever starts a production run.
 2. **Claude never runs anonymous Apex, never writes records, and never schedules
    or aborts a job.** Claude reads records only through Switchboard reads by link
    (see "Salesforce reads"), never through a CLI. Scheduling is always a step for
@@ -356,7 +355,7 @@ Set-Location "<absolute worktree path>"; sf project deploy quick --job-id <job i
   difference is a failure.
 
 **Data changes** never run from this stage's terminal steps: they go through the
-"Data operations" flow below, ending in an `sf_dataop` approval link.
+"Data operations" flow below, ending in a data operation link.
 
 **Deletions** use a manifest pair the CLI writes in the worktree (scope it:
 `manifest/destructive/package.xml`, empty of members, and
@@ -427,10 +426,10 @@ someone changed production since the sandbox test: stop and decide with Alex.
   thread, rather than patching here.
 - **A production deploy fails**: a Salesforce deploy is all or nothing, so nothing
   is half deployed. Read the errors, fix in the worktree, back through the gate.
-- **A data run STOPS** (see "STOPPED" under Data operations): its message says
-  what already changed and prints the undo command. Nothing is undone or rerun
-  until the cause is understood and Alex decides; a changed plan means a full
-  preflight and a new rehearsal before any new link.
+- **A data run stops**: the window says what already changed and the run's
+  failures.csv holds each failed record. Nothing is undone or rerun until the
+  cause is understood and Alex decides. An undo is its own link; a stopped count
+  needs a fresh pre-check.
 - **Two fixes on the same components** deploy one at a time; the second waits
   until the first's verification window closes.
 
@@ -487,163 +486,107 @@ here:
   line, with the cron expression explained in words, and Alex checks Scheduled
   Jobs afterwards.
 
-## Data operations (the dataops flow)
+## Data operations (run pages)
 
-Some fixes need records touched: a re-sync, a backfill, a cleanup. These rules
-govern every **data operation** (a write to client records) and its closeout. The
-design and the exact runner output are in Switchboard's
-`docs/technical-spec-switchboard_dataops-d4x.md`, and the link's payload is in
-alfred-v5's `docs/technical-spec-dataops_alfred-d4x.md`. Prompt, report and
-step-format rules for these runs are in cli-workflow's "Salesforce data runs".
+Some fixes need records touched: a re-sync, a backfill, a cleanup. Every write to
+client records goes through Switchboard's run pages: a **pre-check** link, then a
+**data operation** link naming that pre-check, and an **undo** link if needed.
+Alex approves each on its Alfred run page, and the helper runs it in a window on
+his PC with EXPECTED and RESULT on every step. Nothing else writes client records
+except a HAND-RUN APEX step (rule 2). Prompt, report and step-format rules are in
+cli-workflow.
 
-**The order never changes:** plan file, preflight, sandbox rehearsal, then
-production by link. Each step refuses until the one before it has passed for the
-same stamp.
+**Retired, and refusing:** `sf_dataop` and `sf_datawrite` (their queue tools say
+"RETIRED: DON'T CALL THIS TOOL"), `sb prod dataop` and `sb prod dataop-link`,
+`sb rehearse --plan`, every batch start outside a logic run, and the
+reverse-batch undo. Plan files and stamps belonged to those paths.
 
-### Which way to write (D5)
+### Which way to write
 
-The runners write in only two ways, and preflight refuses anything else:
+- **A bulk data operation:** insert, update, upsert (by an External ID field) or
+  delete, on one object or as ordered steps across several, where a later step
+  can use the Ids an earlier one created. Undelete is not offered.
+- **A logic run**, when logic must re-run: a temporary batch class built from the
+  repo's `salesforce/templates/logic-batch/`, written with its test. The data
+  operation validates it, deploys it, checks it matches the reviewed commit,
+  starts it and removes it. Its code is reviewed on Alfred's code review page and
+  recorded with `record_switchboard_code_review` before its link.
 
-- **A bulk dataop** (insert, update, delete or upsert) for fields set to known
-  values;
-- **a named Batch Apex class**, already deployed, when logic must re-run. It is
-  written with its test and goes through the normal stages (gate, sandbox deploy
-  and tests, production validate and quick deploy). **The runner starts it and
-  polls it**; Alex no longer types `Database.executeBatch` anywhere. Closeout
-  deletes the class and its test from production (see "Closeout").
+### Building the request
 
-### The plan file
+1. Claude builds the run request: the problem, the target and rehearsal orgs, the
+   operation, the selection (an Id list or a filter), the expected counts and
+   the tolerance for failed rows (0 unless the request argues for more).
+2. `sb manifest <request.json> [--pre-check <run folder>] [--base <request.json>]`
+   builds its manifest and, for a data operation, its rerun_manifest. A manifest
+   that differs from what the module builds is refused before step 1.
+3. Claude queues it with `queue_switchboard_run_request` and gives Alex the link
+   from `issue_switchboard_run_link`. Corrections go through
+   `correct_switchboard_run_request`.
+4. An insert's or upsert's sandbox TEST rows come from Alex's terminal:
+   `sb test-rows <code> --object Contact|Lead --n <1 to 200> --file <name>.csv`
+   with `--set Field=Value`, `--key <Field>` and `--keys-from` as needed. The
+   guard refuses it in a Claude session.
 
-The CLI writes the plan file in the worktree, and the plan drives everything
-after it. It holds:
+### Link 1: the pre-check
 
-- **`problem`**: the problem in plain English.
-- **The approved Id list**, or a filter whose set must equal the list (D12, needed
-  above 1,000 Ids).
-- **State rows**. Each is a plain-English label, one SOQL count on the list, its
-  **Before** and its **Goal**. Rows where Before and Goal differ are the fix;
-  equal ones are safety checks.
-  - Labels are plain English of three words or more: never coded (`A|B`, `k=v`),
-    never a field or API name, never all capitals. The plan refuses anything else.
-- **`write`**: `bulk`, or `batch` with the class, and the number it is expected
-  to change.
-- **`knockOn`**: a predicted effect elsewhere, such as plans whose paid total goes
-  up. Each becomes a "Knock-on check:" row in the final table, with the
-  prediction as its Goal.
-- **`waits`**, between the write and the final table:
-  - **A wait-until** has a settle query (no queued or running jobs from named
-    classes, or a count unchanged for N minutes) and **always a time limit**.
-  - **A manual pause** has an instruction, and is used **only when no query can
-    tell**. A plan with one is rehearsed by Alex, not the CLI.
-- **`orgWide`** rows, split at preflight time. "Before preflight, NOT in the list"
-  must be 0. "Created since preflight" is information only.
-- **`decisions`**, and the **`preflight`** and **`rehearsal`** sections that the
-  two commands below read.
+Alex reads the run page and approves; the window runs:
+- **On the target org:** the count (listed or by filter), whether the login can
+  change (or delete) the records, the automation that will fire, the backup of
+  every selected record (kept on his PC), and by kind the children, blanked
+  links, blocking links, parents and unused unique values.
+- **The sandbox rehearsal:** TEST records created, the operation rehearsed, its
+  undo rehearsed (not for a delete), then the TEST records deleted or kept.
+- **A logic run adds:** the sandbox code confirmed, its tests run, the predicted
+  and searched counts checked, and the class's removal rehearsed.
 
-### Preflight, once
+### Link 2: the data operation
 
-The CLI runs `sb preflight <code> --plan <file>`. It is read-only, and the whole
-preflight runs every time.
+It names its pre-check. The window checks the records still match the backup, the
+login can still write and the automation is unchanged, then asks Alex to **type
+the exact count in digits**; anything else stops it with nothing written. Then it
+writes, reads every record back and saves the results.
 
-- **Production field access needs one read link.** Preflight never asks
-  production itself. Queue one `queue_switchboard_sf_read` at level `metadata`
-  with `objects` listing every object it names (up to 20) and `production: true`.
-  The helper keeps the field facts for preflight to read, so Claude does not need
-  to fetch the rows. Then the CLI runs preflight again.
-- **All decisions go to Alex in one round**: every open one, numbered, with its
-  options and recommendation, in one reply. **If an answer changes the plan, the
-  whole preflight runs again.** A changed plan, script or HEAD breaks the stamp,
-  and nothing later accepts it.
-- **The verdicts:**
-  - **NOT PASSED**: fix what it lists, then run it again.
-  - **WAITING FOR …**: production reads, the write test at HEAD (`sb test` in the
-    worktree), answers, or flags.
-  - **PREFLIGHT PASSED. Stamp <short hash>.**: the plan is stamped (D7).
+A logic run instead validates, deploys and checks the class against the reviewed
+commit, takes the typed count, uploads its Id file (or searches), runs the class's
+own batch job, reads back, removes the class and its test, and deletes the Id
+file.
 
-### Sandbox rehearsal (Runner 1)
+### Refusals that matter
 
-`sb rehearse <code> --plan <file>`, on the plan's sandbox.
+- One pre-check backs one data operation; a stopped count needs a fresh pre-check.
+- The checks expire 24 hours after the oldest one in use.
+- The class in the org must equal the reviewed commit.
+- Each org's Id must match orgs.json.
+- Failed rows above the tolerance (0 by default) stop the run.
+- The guard refuses `sb prod`, the production modules and `sb test-rows` in a
+  Claude session.
 
-- **The CLI runs it**, unless the plan has a manual pause. Then the runner
-  refuses in a Claude session, and **Alex runs it in his own terminal**.
-- It refuses unless the newest preflight passed and its stamp still matches. It
-  creates its own test records (each group's values carry TEST), runs the same
-  write production will get, prints the table, deletes its records, and records
-  a pass for that stamp (D8). A pass has no expiry; the production run still
-  rechecks the counts.
+### Undo (link 3)
 
-### Production (Runner 2), by link only
+It skips any record changed since the run, checks the login and the automation,
+takes the typed count, writes, reads back and saves. An update is put back from
+the backup; an insert's created records are deleted; an upsert's updated records
+are put back and its created ones deleted. A delete has no undo (restore by hand
+from the Recycle Bin), and a logic run has no undo page.
 
-- **Only after a sandbox PASS for the same stamp, and in its own reply.** That
-  reply holds the production step and nothing else: no CLI prompt, and no other
-  link.
-- **The link's arguments come from sb, verbatim.** The CLI runs
-  `sb prod dataop-link <code> --plan <file>`, which reads only files and prints
-  `queue_switchboard_sf_dataop`'s arguments as JSON. Claude passes them unchanged,
-  never writing, rounding or reordering one, and gives Alex the link. Any value
-  that differs from the stamped plan makes the helper refuse.
-- **Claude sessions never start it.** Only Alex's click on the link does.
-- **What Alex sees on the approve page:**
-  - an **orange PRODUCTION, LIVE CLIENT DATA** banner (orange is a warning; red
-    is kept for problems);
-  - "About to change N live records";
-  - the problem, the org, the object, the write (bulk, or the batch class);
-  - the stamp, short and in full, and the preflight time;
-  - the sandbox rehearsal, and the Before and Goal rows, with the fix rows in bold
-    and the knock-on checks marked.
-- **After the click**, the desktop helper must pick it up **within 15 minutes, or
-  it fails unrun**. That is the normal outcome if the desktop is off: queue a new
-  link. A picked run that sends no result for 4 hours is marked failed.
-- **The run** opens in a window on Alex's desktop:
-  1. **Step 1, READ** checks the stamp, the access and the Before counts, and
-     shows Before and Goal. A Before that differs from preflight stops the run
-     with nothing changed.
-  2. **Step 2, WRITE (LIVE)** asks for **Enter, only here, before the write**:
-     "Press Enter to change N LIVE records, or q to stop". Then it backs up,
-     writes, and prints "Expected N, changed N". The sandbox never asks.
-  3. **The waits** run next. Only a manual pause asks for Enter again, for its
-     instruction ("WAITING FOR YOU: …").
-  4. **Step 3, READ** prints the full table.
-- **The result** arrives in the chat by itself as `dataop <id> done` or
-  `dataop <id> failed`, and the receipt comes as a clip. Nothing is pasted.
+### Failed records
 
-`sb prod dataop <code> --plan <file> --dry-run` (Alex's terminal) runs every
-gate and both reads with no write, if he wants to see it first.
+Every bulk write, and the undos of update and insert, keep each failure in
+failures.csv beside the run's backup on Alex's PC: the record Id (for an insert,
+its row number) and Salesforce's full message. The window shows codes and counts,
+with the message only for safe-list codes; Alfred gets the codes only when a run
+stops. Two gaps, fixed in Switchboard 3.0's phase 7: **a logic run keeps no
+reason per record** (and nothing if its job fails whole), and **an upsert's undo
+writes no failures file**. Until then, tell Alex before any client logic run that
+he will see counts, not reasons.
 
-### Production for a Data run v2: the write link (`sf_datawrite`)
+### Reporting a run
 
-- **The same rules as the v1 link above:** only after a sandbox PASS, in its own
-  reply, and started only by Alex's click. The CLI runs
-  `sb prod datawrite-link <code> --run <folder> --tag <run tag> [--undo]`, which
-  reads only files and prints `queue_switchboard_sf_datawrite`'s arguments;
-  Claude passes them verbatim. An undo by link is a reverse batch only.
-- **One approval covers the whole run:** the gate, the write (a batch class, a
-  bulk update or an undo), and the after export and counts.
-- **Only counts come back,** with PASS or FAIL, never records. The result arrives
-  as `datawrite <id> done: PASS`, `datawrite <id> done: FAIL` or
-  `datawrite <id> failed` (see cli-workflow's "What comes back in the chat").
-- **v1's `sf_dataop` link stays** as written above until Switchboard's s9 retires
-  it.
-
-### The tables
-
-Every runner prints the same table: plain-English label, Before, Goal, After,
-and PASS or FAIL, with the knock-on checks as rows labelled "Knock-on check:".
-
-- Claude reports the runner's verdicts, never its own comparison of the numbers.
-- There are no coded output lines anywhere.
-
-### STOPPED
-
-Any stop ends with three things, and Claude passes all three on whole:
-
-- **what already changed** ("Step 2 already changed 30 live records. Backup:
-  <path>", or "Nothing was changed");
-- **the undo command, printed and never run**. Claude gives it to Alex as a step
-  only once he decides to undo;
-- **what to do next**: in production, the `dataop <id> failed` line arrives in the
-  chat by itself (or Alex says "check the run"). In the sandbox, the CLI's report
-  carries it.
+- Claude reports the window's own results, step by step, never its own
+  comparison of the numbers.
+- A stop is passed on whole: what already changed, where failures.csv is, and
+  the next move. An undo is offered only as its own link, once Alex decides.
 
 ### Checks outside a data run: the prediction card
 
@@ -654,27 +597,27 @@ prediction is a knock-on row instead.
 
 ### Closeout
 
-`sb closeout <code> --plan <file>`, from the plan's `closeout.steps`. Alex runs it
-in his terminal; the CLI may run only `--dry-run`. It runs three kinds of step:
-
-- **checks**, as prediction cards;
-- **deletes**: temporary classes leave production by validate, then a quick
-  deploy, behind the WRITE (LIVE) panel and Enter, and are recorded for the finish
-  gate;
-- **reverts**: permission changes stay as Setup clicks Alex makes, each checked
-  straight after.
-
-A production deploy made outside `sb prod deploy` is recorded with
-`sb prod record <code> <deploy Id>`, which the CLI may run with `--dry-run`.
+- **A logic run cleans up after itself:** the data operation removes the class,
+  its test and its start marker, and deletes the Id file, unless the client keeps
+  temp code (`sb client temp-code <client> on|off`).
+- **Anything left** goes through the removal page (remove_temp_code): it finds
+  the kept class, validates the removal, takes the typed count, removes it,
+  deletes the Id file and confirms it's gone.
+- **Kept sandbox TEST records** go through "Delete sandbox test data".
+- **Checks** after the fix are prediction cards (above); permission changes stay
+  as Setup clicks Alex makes, each checked straight after.
+- A production deploy made outside `sb prod deploy` is recorded with
+  `sb prod record <code> <deploy Id>`, which the CLI may run with `--dry-run`.
 
 ### The record
 
 Every operation leaves a record, so months later anyone can see exactly what was
 done:
 
-- **In the repo**: the plan file, committed with the fix's pull request, and
-  PLAN.md naming the stamp, the rehearsal and the production run.
-- **In the run log**: the receipts.
+- **In the repo**: the run request, committed with the fix's pull request, and
+  PLAN.md naming the pre-check, the data operation and any undo.
+- **On Alex's PC**: each run's folder with its backup, Id files, results and
+  failures.csv. Record values never leave his PC.
 - **Ids and changed values only, never names, emails or amounts.** If the client's
   agreement doesn't allow record Ids in the repo, or a changed field is personal,
   keep those files in the project's Drive folder (Alex's Secorus Google Drive,

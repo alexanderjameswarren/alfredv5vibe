@@ -498,6 +498,16 @@ Next: Alex's Checkpoint of simulation.js, simulation.test.js, the spec and this 
 Scope of this step:
 - none planned
 
+s58, the hub's skills step: the repo's skill copies brought up to Alex's saved account versions.
+- cli-workflow 2026-11-30f -> 2026-12-03a: seven edits (CLI work is a project, always a worktree, a hub Project's build thread closes only itself).
+- salesforce-workflow 2026-12-01a -> 2026-12-03a: data operations rewritten to the run pages; the prediction card and the Ids bullet kept byte for byte.
+- One cold review, word for word against the hub's text.
+
+Next: Alex's Checkpoint of the two skill files and this file. No CLI step of this thread follows yet; C3 (optional) waits as above.
+
+Scope of this step:
+- none planned
+
 ## Timing log
 
 | Step | Phase | Start | End | Time |
@@ -686,3 +696,4 @@ Scope of this step:
 | s55c | Live md5s, queue test 18, spec, release db: claims, progress, report | 08:18:39 | 08:19:30 | 0m51s |
 | s56 | Open-action read, refusals in the tools and issue link, mcp words, tests, spec, cold review (waited) and fixes, full suites, read again, deploy mcp, live check, progress, report | 11:11:30 | 11:22:30 | 11m00s |
 | s57 | Search for the step words, fixture texts, test, spec, cold review (waited), full suites, progress, report | 12:07:34 | 12:11:40 | 4m06s |
+| s58 | Version lines, seven cli-workflow and five salesforce-workflow edits, kept sections hashed, cold review (waited), progress, report | 06:55:29 | 06:59:30 | 4m01s |
