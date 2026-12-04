@@ -1802,6 +1802,8 @@ function srFakes({ link = LINK_ROW, request = REQ_ROW, action = {}, run = {}, ev
       { recorded: true, already: false, request_id: REQ_ID })),
     // s36b: 259's kept TEST records.
     recordKeptTestRecords: kept ?? (async (id) => (order.push(`kept ${id}`), { recorded: true, already: false, request_id: REQ_ID, kept: 4 })),
+    // sb3_runpages-w4p: the waits between a refused report's outcome tries, recorded, never slept.
+    wait: async (ms) => (order.push(`wait ${ms}`), (f.calls.waits ??= []).push(ms)),
   });
   f.order = order;
   return f;
@@ -2589,8 +2591,89 @@ test("sf_run write outcome: a refused report with a transient outcome error says
   const body = await (await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps)).json();
   assert.equal(body.outcome_error, "error");
   assert.equal(body.outcome_refused, undefined);
-  assert.match(calls.finished.at(-1).summary, /\(outcome not recorded \(error\): fetch failed\)$/);
+  assert.match(calls.finished.at(-1).summary, /\(the refused report wasn't recorded on the request after 3 tries \(error\): fetch failed\. /);
   assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+});
+
+// sb3_runpages-w4p: a refused report's outcome is tried 3 times in all, 0.5 s then 1.5 s apart, on a transient error.
+test("sb3_runpages-w4p: a refused report's outcome that fails once is retried after 0.5 s and recorded", async () => {
+  let tries = 0;
+  const f = srFakes({ request: WRITE_REQ, outcome: async (id, o) => {
+    tries++;
+    f.order.push(`outcome ${id}`);
+    if (tries === 1) throw coded("57014", "canceling statement due to statement timeout");
+    (f.calls.outcomes ??= []).push([id, o]);
+    return { recorded: true, already: false, request_id: REQ_ID };
+  } });
+  const res = await handle(srResult({ write: WRITE_OUT, pass: "yes" }), f.deps);
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.equal(body.outcome_error, undefined);
+  assert.deepEqual(body.outcome, { recorded: true, already: false, request_id: REQ_ID });
+  assert.deepEqual(f.calls.waits, [500]);
+  assert.deepEqual(f.calls.outcomes, [["run-s", { report_refused: "pass must be true or false." }]]);
+  assert.deepEqual(f.order, [...READS, `drop ${REQ_ID}`, "finish", "outcome run-s", "wait 500", "outcome run-s", "status failed"]);
+  // Recorded on the second try: the run summary has no note.
+  assert.equal(f.calls.finished.length, 1);
+});
+
+test("sb3_runpages-w4p: a refused report's outcome refused by the database (final) is not retried", async () => {
+  const { OUTCOME_FINAL_SQLSTATES } = await import("./core.ts");
+  for (const code of OUTCOME_FINAL_SQLSTATES) {
+    let tries = 0;
+    const { deps, calls } = srFakes({ request: WRITE_REQ, outcome: async () => { tries++; throw coded(code, "not a finished run"); } });
+    const body = await (await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps)).json();
+    assert.equal(tries, 1, code);
+    assert.equal(calls.waits, undefined, code);
+    assert.equal(body.outcome_refused, code);
+    assert.match(calls.finished.at(-1).summary, new RegExp(`\\(outcome refused \\(${code}\\): not a finished run\\)$`));
+  }
+});
+
+test("sb3_runpages-w4p: a refused report's outcome with 254 missing or not granted is noted, not retried", async () => {
+  const { OUTCOME_MISSING_CODES } = await import("./core.ts");
+  for (const code of OUTCOME_MISSING_CODES) {
+    let tries = 0;
+    const { deps, calls } = srFakes({ request: WRITE_REQ, outcome: async () => { tries++; throw coded(code, "Could not find the function"); } });
+    const body = await (await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps)).json();
+    assert.equal(tries, 1, code);
+    assert.equal(calls.waits, undefined, code);
+    assert.equal(body.outcome_error, code);
+  }
+});
+
+test("sb3_runpages-w4p: two transient failures then success: recorded on the third try, after both waits", async () => {
+  let tries = 0;
+  const { deps, calls } = srFakes({ request: WRITE_REQ, outcome: async () => {
+    if (++tries < 3) throw new Error("fetch failed");
+    return { recorded: true, already: false, request_id: REQ_ID };
+  } });
+  const body = await (await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps)).json();
+  assert.equal(tries, 3);
+  assert.deepEqual(calls.waits, [500, 1500]);
+  assert.equal(body.outcome_error, undefined);
+  assert.equal(calls.finished.length, 1);
+});
+
+test("sb3_runpages-w4p: three transient failures give the plain message, after waiting 0.5 s then 1.5 s", async () => {
+  let tries = 0;
+  const { deps, calls } = srFakes({ request: WRITE_REQ, outcome: async () => { tries++; throw coded("08006", "connection failure"); } });
+  const body = await (await handle(srResult({ write: WRITE_OUT, pass: "yes" }), deps)).json();
+  assert.equal(tries, 3);
+  assert.deepEqual(calls.waits, [500, 1500]);
+  assert.equal(body.outcome_error, "08006");
+  const summary = calls.finished.at(-1).summary;
+  assert.ok(summary.endsWith(" (the refused report wasn't recorded on the request after 3 tries (08006): connection failure. The write may have run: check production before running it again.)"), summary);
+  assert.ok(summary.startsWith("refused by the runner: pass must be true or false."), summary);
+  assert.ok(summary.length <= 300);
+  assert.deepEqual(calls.status, [{ id: "sr-1", status: "failed" }]);
+});
+
+test("sb3_runpages-w4p: a write's own outcome (no refused report) is still retried by the helper, never waited on", async () => {
+  const { deps, calls } = srFakes({ request: WRITE_REQ, outcome: async () => { throw new Error("fetch failed"); } });
+  const res = await handle(srResult({ write: WRITE_OUT }), deps);
+  assert.equal(res.status, 503);
+  assert.equal(calls.waits, undefined);
 });
 
 test("sf_run write outcome: 254 missing or not granted is noted, not retried, so the write isn't held", async () => {

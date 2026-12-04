@@ -135,6 +135,8 @@ export type Deps = {
   /** s36b: switchboard_record_kept_test_records (259), with the service role. A repeat returns already: true. */
   recordKeptTestRecords(runId: string): Promise<Record<string, unknown>>;
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
+  /** sb3_runpages-w4p: wait between tries of a refused report's outcome; setTimeout when not given (tests fake it). */
+  wait?(ms: number): Promise<void>;
 };
 
 /** The preview's stakes field, or nothing. A runner deployed before the migration never fails a preview on it. */
@@ -1068,6 +1070,13 @@ const finalFix = (code: string, message: string) =>
 export const OUTCOME_FINAL_SQLSTATES = ["22023", "P0002", "55000"];
 /** The function itself unreachable: PostgREST's no such function, undefined function, no permission. Noted, not retried. */
 export const OUTCOME_MISSING_CODES = ["PGRST202", "42883", "42501"];
+/**
+ * sb3_runpages-w4p: a refused report's {report_refused} outcome is tried 3 times in all, waiting these between, on a
+ * transient error (any but OUTCOME_FINAL_SQLSTATES and OUTCOME_MISSING_CODES, as recordOutcome's own retry): the
+ * helper can't send it again, since a repeat after final() gets the 400 for a finished run.
+ */
+export const REPORT_REFUSED_WAITS_MS = [500, 1500];
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const sqlstateOf = (e: unknown) => (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : "");
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -1191,24 +1200,36 @@ async function sfRunRecord(
     const given = outcomeOf();
     if (given === undefined) return { note: "" };
     if (!isPlain(given)) return { note: " (outcome not recorded: the helper's write isn't an object)" };
-    try {
-      outcome.reply = await deps.recordRunOutcome(r.id, given);
-      return { note: "" };
-    } catch (e) {
-      const code = sqlstateOf(e);
-      const msg = blankIds(messageOf(e)).slice(0, 100);
-      if (OUTCOME_FINAL_SQLSTATES.includes(code)) {
-        outcome.refused = code;
-        return { note: ` (outcome refused (${code}): ${msg})` };
+    // sb3_runpages-w4p: a refused report's outcome is retried here, after a wait; any other is retried by the helper.
+    const waits = !retrying && refusedReport !== null ? REPORT_REFUSED_WAITS_MS : [];
+    for (let tried = 0; ; tried++) {
+      try {
+        outcome.reply = await deps.recordRunOutcome(r.id, given);
+        return { note: "" };
+      } catch (e) {
+        const code = sqlstateOf(e);
+        const msg = blankIds(messageOf(e)).slice(0, 100);
+        if (OUTCOME_FINAL_SQLSTATES.includes(code)) {
+          outcome.refused = code;
+          return { note: ` (outcome refused (${code}): ${msg})` };
+        }
+        // 254 not applied, or its grant missing: retrying can't help, so the write isn't held for it.
+        if (OUTCOME_MISSING_CODES.includes(code)) {
+          outcome.error = code;
+          return { note: ` (outcome not recorded (${code}): switchboard_record_run_outcome is missing or not granted)` };
+        }
+        if (retrying) return { note: "", again: retry("outcome", e) };
+        if (tried < waits.length) {
+          await (deps.wait ?? sleep)(waits[tried]);
+          continue;
+        }
+        outcome.error = code || "error";
+        if (waits.length) {
+          // The error cut to 60 so the run's own reason keeps room in its 300 characters.
+          return { note: ` (the refused report wasn't recorded on the request after ${waits.length + 1} tries (${outcome.error}): ${msg.slice(0, 60)}. The write may have run: check production before running it again.)` };
+        }
+        return { note: ` (outcome not recorded (${outcome.error}): ${msg})` };
       }
-      // 254 not applied, or its grant missing: retrying can't help, so the write isn't held for it.
-      if (OUTCOME_MISSING_CODES.includes(code)) {
-        outcome.error = code;
-        return { note: ` (outcome not recorded (${code}): switchboard_record_run_outcome is missing or not granted)` };
-      }
-      if (retrying) return { note: "", again: retry("outcome", e) };
-      outcome.error = code || "error";
-      return { note: ` (outcome not recorded (${outcome.error}): ${msg})` };
     }
   };
   const outcomeReply = () => ({ outcome: outcome.reply,
