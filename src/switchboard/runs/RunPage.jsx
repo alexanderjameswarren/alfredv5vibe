@@ -11,6 +11,7 @@ import {
   DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
   manifestView, ownManifestProblems, rerunManifestProblems, targetWord, moduleRefusal, MODULE_REFUSAL_LINES,
   REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
+  isLogic,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -529,7 +530,10 @@ export default function RunPage({ source }) {
   const rerunRun = loaded?.rerun_run ?? null;
   const rerunEnded = rerunRun ? runEnd({ ...rerunRun, finished_at: rerunRun.finished_at ?? null }) : null;
   const written = Boolean(loaded?.outcome) || [stored?.summary, rerunRun?.summary].some((s) => moduleRefusal(s) === 'written');
-  const offered = closed || waiting || used || rerunWaiting || (expired && written) ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
+  // sb3_runpages-w4p (D10): a logic data operation (or its correction) is never offered the rerun: a new pre-check,
+  // with its tests and code review, is queued from the chat instead.
+  const logic = isLogic(r) && (r?.page === 'dataop' || (r?.page === 'correction' && r?.base_page === 'dataop'));
+  const offered = closed || waiting || used || rerunWaiting || (expired && (written || logic)) ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
   // s16: the real source marks a write whose shown count isn't the database's; that page offers no Approve.
   const countRefused = offered === 'approve' && typeof r?.count_mismatch === 'string' ? r.count_mismatch : null;
   // s50 (spec 17.28.4): without the module's manifest the page offers no Approve, no Try again and no rerun; without
@@ -569,7 +573,8 @@ export default function RunPage({ source }) {
       // At the click: the checks against now, then (Q9) the desktop once more. Either failing approves nothing.
       // A request of a retired kind has no buttons; the click approves nothing.
       if (notOfferedReason(r)) return;
-      // Checks that expire while the page is open: the click approves nothing, and the page offers the rerun.
+      // Checks that expire while the page is open: the click approves nothing, and the page offers the rerun (on a
+      // logic run, the notice instead: D10).
       if (mode !== 'rerun' && pageExpired(r)) {
         setExpiredAtClick(true);
         return;
@@ -673,8 +678,9 @@ export default function RunPage({ source }) {
       )}
       {expired && !closed && !quiet && !sent && !cancelled && !unpicked && (
         <p data-testid="run-expired" className="mb-4 text-dark break-words">
-          The checks have expired: they last 24 hours from the oldest one. The data operation can't be approved until the
-          pre-check and rehearsal run again; once they pass, this page offers it.
+          {logic
+            ? 'The checks have expired: they last 24 hours from the oldest one. This logic run can\'t be approved now.'
+            : 'The checks have expired: they last 24 hours from the oldest one. The data operation can\'t be approved until the pre-check and rehearsal run again; once they pass, this page offers it.'}
         </p>
       )}
       {rerunOff.length > 0 && !manifestOff.length && !sent && !cancelled && (
@@ -688,7 +694,10 @@ export default function RunPage({ source }) {
           <p className="font-bold m-0 mb-1">Not started. Nothing ran.</p>
           <p className="m-0 break-words">
             Approved {localTime(run.consumed_at)}, and the desktop helper didn't pick it up within 15 minutes.{' '}
-            {expired
+            {expired && logic
+              // D10: a logic run is never rerun from this page.
+              ? <span data-testid="run-not-started-logic">The checks have since expired, so it can't be resent. A logic run's pre-check isn't run again from this page: queue a new pre-check, with its tests and code review, from the chat.</span>
+              : expired
               // Alex (s6b): a run that never started leaves its link unused for the rerun, so this is no dead end.
               ? <span data-testid="run-not-started-rerun">The checks have since expired, so it can't be resent. This link counts as unused because the run never started: run the pre-check and rehearsal again below, and once they pass this page offers the data operation.</span>
               : 'Try again resends the same run, unchanged, with no new link from the chat.'}
@@ -781,6 +790,13 @@ export default function RunPage({ source }) {
               </p>
               <button ref={checkAgainRef} data-testid="run-check-again" className={BUTTON} disabled={busy} onClick={checkAgain}>Check again</button>
             </section>
+          )}
+          {/* D10: in place of the rerun button on an expired logic run. */}
+          {/* After a run that never started, the "Not started" panel says it instead. */}
+          {expired && logic && !closed && !cancelled && !unpicked && (
+            <p data-testid="run-logic-no-rerun" role="status" className={`${PANEL} break-words`}>
+              A logic run's pre-check isn't run again from this page: queue a new pre-check, with its tests and code review, from the chat.
+            </p>
           )}
           <ReasonInput value={reason} onChange={setReason} disabled={busy} />
           <div className="flex flex-col sm:flex-row gap-3">

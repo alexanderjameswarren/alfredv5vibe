@@ -472,7 +472,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // s43b: a file-only removal that found the file gone, and a pre-check the runner refused, both finished.
     'pretend-remove-temp-code-file-already-gone', 'pretend-precheck-logic-rehearsal-no-commit',
     // s50: no manifest, or a rerun_manifest of other steps: nothing is offered (their own tests are below).
-    'dataop-no-manifest', 'dataop-update-expired-bad-rerun-manifest'].includes(n));
+    'dataop-no-manifest', 'dataop-update-expired-bad-rerun-manifest',
+    // sb3_runpages-w4p (D10): an expired logic run is offered no rerun (its own tests are below).
+    'dataop-logic-expired'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -1107,6 +1109,48 @@ describe('A5: not started, checks expired, check what happened', () => {
     await screen.findByTestId('run-sent');
     expect(rerun).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-not-started-expired');
+  });
+
+  // sb3_runpages-w4p (D10): a logic data operation is never offered the rerun.
+  const LOGIC_NO_RERUN = "A logic run's pre-check isn't run again from this page: queue a new pre-check, with its tests and code review, from the chat.";
+  test('D10: an expired logic data operation has no rerun button, and the notice stands in its place', async () => {
+    await open('dataop-logic-expired', { desktop: ['running'] });
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(screen.queryByTestId('run-rerun')).toBeNull();
+    expect(screen.queryByTestId('run-rerun-will')).toBeNull();
+    expect(screen.queryByTestId('run-approve')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Run the pre-check and rehearsal again/);
+    expect(screen.getByTestId('run-logic-no-rerun')).toHaveTextContent(LOGIC_NO_RERUN);
+    expect(screen.getByTestId('run-expired')).toHaveTextContent("The checks have expired: they last 24 hours from the oldest one. This logic run can't be approved now.");
+    expect(screen.getByTestId('run-dont')).toBeInTheDocument();
+    together();
+  });
+  test('D10: its correction page has no rerun either', async () => {
+    const base = simSource('dataop-logic-expired', { desktop: ['running'] });
+    const page = await base.load();
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, request: { ...page.request, page: 'correction', base_page: 'dataop' } }) }} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(screen.queryByTestId('run-rerun')).toBeNull();
+    expect(screen.getByTestId('run-logic-no-rerun')).toHaveTextContent(LOGIC_NO_RERUN);
+  });
+  test('D10: a logic run approved, never picked up, its checks since expired: the Not started line says it, once', async () => {
+    const base = simSource('dataop-logic-expired', { desktop: ['running'] });
+    const page = await base.load();
+    const at = new Date(Date.now() - 3 * HOUR).toISOString();
+    render(<RunPage source={{ ...base, load: async () => ({ ...page, run: { consumed_at: at, picked_up_at: null, failure_reason: 'expired_not_picked_up' } }) }} />);
+    await screen.findByTestId('run-not-started');
+    expect(screen.getByTestId('run-not-started-logic')).toHaveTextContent(`The checks have since expired, so it can't be resent. ${LOGIC_NO_RERUN}`);
+    expect(screen.queryByTestId('run-not-started-rerun')).toBeNull();
+    expect(screen.queryByTestId('run-logic-no-rerun')).toBeNull();
+    expect(screen.queryByTestId('run-rerun')).toBeNull();
+    expect(screen.queryByTestId('run-resend')).toBeNull();
+  });
+  test('D10: a non-logic data operation with expired checks still has the rerun button, and no logic notice', async () => {
+    await open('dataop-update-expired', { desktop: ['running'] });
+    expect(screen.getByTestId('run-rerun')).toHaveTextContent('Run the pre-check and rehearsal again');
+    expect(screen.getByTestId('run-expired')).toHaveTextContent('The data operation can\'t be approved until the pre-check and rehearsal run again');
+    expect(screen.queryByTestId('run-logic-no-rerun')).toBeNull();
+    together();
   });
 
   // After the rerun from a not-started link: the stored run is still the old one; a later rerun_at supersedes it.

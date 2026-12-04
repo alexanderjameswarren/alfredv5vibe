@@ -628,6 +628,19 @@ export const SCENARIOS = {
     kind: 'pretend',
     build: (now) => logicDataop(now, 'search'),
   },
+  // sb3_runpages-w4p (D10): a logic run whose checks expired: no rerun button, the notice in its place.
+  'dataop-logic-expired': {
+    title: 'Logic run, checks expired: no rerun on this page; a new pre-check is queued from the chat',
+    kind: 'pretend',
+    build: (now) => {
+      const s = logicDataop(now, 'ids');
+      const evidence = [...passedEvidence(now, 26),
+        { check: 'tests', org: 'sandbox', count: 14, passed_at: iso(now - 26 * HOUR + 7 * MIN) },
+        { check: 'code_review', passed_at: iso(now - 27 * HOUR), commit: LOGIC_COMMIT }];
+      return { ...s, request: { ...s.request, evidence,
+        phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 26 * HOUR + 7 * MIN) }, { name: 'Data operation', state: 'waiting' }] } };
+    },
+  },
   'pretend-logic-stopped': {
     title: 'Pretend logic run that stopped and kept its temporary class',
     kind: 'pretend',
