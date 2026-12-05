@@ -48,7 +48,28 @@ const dqHeadline = (p) => {
     `${n} QUER${n === 1 ? 'Y' : 'IES'} (${steps.join(', ')}), READ ONLY`;
 };
 
-const FIXTURES = { sf_dataquery: true };
+// 7b.1 s11: sf_read samples, {alias, production, queries: [{label, soql}]}. Invented objects and values.
+const IWH_DUPLICATES = 'SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null ' +
+  'GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1';
+export const SAMPLE_READS = {
+  production: { alias: 'demo-prod', production: true, queries: [
+    { label: 'Unlinked installments', soql: "SELECT COUNT() FROM Demo_Installment__c WHERE Source__c = 'Demo Import' AND Demo_Plan__c = null" },
+    { label: 'Duplicate API ids', soql: IWH_DUPLICATES },
+    { label: 'Plans by month', soql: 'SELECT CALENDAR_MONTH(CreatedDate) m, COUNT(Id) n FROM Demo_Plan__c GROUP BY CALENDAR_MONTH(CreatedDate)' },
+    { label: 'Five failed plans', soql: "SELECT Id, Name, Amount__c, Contact__r.Email\nFROM Demo_Plan__c\nWHERE Status__c = 'Failed'\nORDER BY CreatedDate DESC\nLIMIT 5" },
+  ] },
+  sandbox: { alias: 'demo-sandbox', production: false, queries: [
+    { label: 'Contacts', soql: 'SELECT COUNT() FROM Contact' },
+  ] },
+  // The query cap: ten queries, the last one 20,000 characters, to check the layout holds.
+  ten: { alias: 'demo-prod', production: true, queries: Array.from({ length: 10 }, (_, i) => (i < 9
+    ? { label: `Query ${i + 1}`, soql: `SELECT COUNT() FROM Demo_Plan__c WHERE Batch__c = ${i + 1}` }
+    : { label: 'Long one', soql: `SELECT Id FROM Contact WHERE Name = '${'x'.repeat(20000 - 38)}'` })) },
+};
+const readHeadline = (p) => `SF READ ON ${p.alias} (${p.production ? 'PRODUCTION' : 'SANDBOX'}): ${p.queries.length} ` +
+  `${p.queries.length === 1 ? 'QUERY' : 'QUERIES'}`;
+
+const FIXTURES = { sf_dataquery: true, sf_read: true };
 
 // Module-level, so ApprovePage's load effect sees the same functions on every render.
 const fakeSession = () => Promise.resolve({ data: { session: { access_token: 'fixture' } } });
@@ -56,9 +77,10 @@ const fakeSession = () => Promise.resolve({ data: { session: { access_token: 'fi
 function fakeRunnerFor(payload, kind) {
   return async (route, body) => {
     if (route === 'preview') {
+      const read = kind === 'sf_read';
       return { status: 200, body: { ok: true, kind, action_id: 'fixture-action', fingerprint: 'fixture-fp',
-        project_code: DQ_CODE, expires_at: new Date(Date.now() + 30 * 60000).toISOString(),
-        headline: dqHeadline(payload), payload } };
+        project_code: read ? `sf-${payload.alias}` : DQ_CODE, expires_at: new Date(Date.now() + 30 * 60000).toISOString(),
+        headline: read ? readHeadline(payload) : dqHeadline(payload), payload } };
     }
     if (route === 'approve') return { status: 200, body: { ok: true, action_id: 'fixture-action', sent: true } };
     if (route === 'cancel') return { status: 200, body: { ok: true, action_id: 'fixture-action', cancelled: true, reason: body?.reason ?? '' } };
@@ -70,6 +92,28 @@ const runnerFor = (key, payload, kind) => {
   if (!RUNNERS.has(key)) RUNNERS.set(key, fakeRunnerFor(payload, kind));
   return RUNNERS.get(key);
 };
+
+const READ_CHOICES = [['production', 'Production: counts and record values'], ['sandbox', 'Sandbox: one count'],
+  ['ten', 'Ten queries, one of 20,000 characters']];
+
+function ReadFixture() {
+  const [which, setWhich] = useState('production');
+  return (
+    <div>
+      <div data-testid="approve-fixture-bar" className="bg-gray-800 text-white text-sm px-4 py-2 flex flex-wrap gap-x-4 gap-y-1 items-center">
+        <span className="font-bold">Dev fixture: nothing here reaches Supabase or the runner.</span>
+        <label className="inline-flex items-center gap-2 min-h-[44px]">
+          Read
+          <select data-testid="approve-fixture-read" value={which} onChange={(e) => setWhich(e.target.value)}
+            className="text-black rounded px-2 py-1 min-h-[36px]">
+            {READ_CHOICES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      <ApprovePage key={`read-${which}`} runner={runnerFor(`read-${which}`, SAMPLE_READS[which], 'sf_read')} session={fakeSession} />
+    </div>
+  );
+}
 
 const DQ_CHOICES = [['export', 'Export: manifest and undo'], ['newline', 'Export: leading newline'], ['count', 'Count link'],
   ['long', 'Export: 100,000 characters'], ['sandbox', 'Sandbox count link'], ['untyped', 'Old link: no org type']];
@@ -96,7 +140,7 @@ function DataqueryFixture() {
 export default function ApproveFixture() {
   const { kind } = useParams();
   if (!FIXTURES[kind]) {
-    return <p className="p-4 text-dark">No fixture for {kind}. Try /approve-fixture/sf_dataquery.</p>;
+    return <p className="p-4 text-dark">No fixture for {kind}. Try /approve-fixture/sf_dataquery or /approve-fixture/sf_read.</p>;
   }
-  return <DataqueryFixture />;
+  return kind === 'sf_read' ? <ReadFixture /> : <DataqueryFixture />;
 }

@@ -655,57 +655,39 @@ Claude reads org data only with `queue_switchboard_sf_read` and
 `get_switchboard_sf_result`, in claude.ai. The CLI can't: the guard refuses both
 tools and `sf data` in every CLI session.
 
-- **Levels**, per org in Switchboard's orgs.json, each including the ones below:
-  `objects` (the object list), `metadata` (one describe), `ids` (counts, and Id,
-  CreatedDate and LastModifiedDate only, in fields and filters), `data` (named
-  fields). Production needs production allowed; `data` on production also needs
-  production full data and the contract flag. Alex sets these in his terminal
-  (`sb org set` / `sb org add`; the exact flags are in Switchboard's
-  salesforce/RULES.md); by link they're refused.
-- **A describe of several objects is one read:** level `metadata` with `objects`
-  (1 to 20 names, each once) instead of `object`. Preflight's production access
-  uses it.
-- **A read is structured, never SOQL:** an object, a count or 1 to 50 fields with
-  a limit of 1 to 1000, and up to 10 filters (`=`, `!=`, `<`, `<=`, `>`, `>=`, or
-  `in` with a list). No relationship fields. Values are typed from the object's
-  describe, so dates work (`CreatedDate >= "2026-01-01"`), and an unknown field is
-  refused before anything is sent.
-- **Several queries under one click:** pass `alias`, `production` and `queries`
-  (1 to 10) instead of `level` and the rest. Each query is a single read's keys
-  plus a `label` (1 to 60 characters, unique in the read), which names its result.
-  The org and production are the read's, once. One query the rules refuse refuses
-  the whole read before anything is read.
-- **A query's filters may be a tree:** the flat list as above, or one node: a
-  condition `{field, op, value}`, `{all: [nodes]}`, `{any: [nodes]}` or
-  `{not: node}`. At most two levels of all/any/not below the top, and 20
-  conditions in all. A single read keeps the flat list.
-- **A query's ops add `not in`** (a list of 1 to 100, like `in`) **and `like`**,
-  whose value is exactly one of `{starts: text}`, `{contains: text}` or
-  `{ends: text}`, the text 1 to 100 characters. Never a `%` pattern.
-- **`group_by` on a count:** one or two entries, each a field name or
-  `{field, by: "month"}`. A plain field needs level `data`. At level `ids` only
-  `{field: "CreatedDate"}` or `{field: "LastModifiedDate"}` by month. Each group
-  comes back as a row `{<field>: value, count}`, or `<field>_year` and
-  `<field>_month` for a month.
-- **The limits:** 10 queries in a read, 1000 rows a query, 200 groups a grouped
-  count (more is refused), two filter levels and 20 conditions, and 32,000
-  characters for the whole read.
-- **Every read is approved by Alex's click.** The page shows the org, production or
-  sandbox, level, object, fields, filters and limit, and a large PRODUCTION FULL
-  DATA banner for `data` on production. For several queries it shows the org and
-  its banner once, then each query numbered with its label, what it asks and its
-  filters in words, and one PRODUCTION FULL DATA banner when any query is `data`
-  on production.
+- **A read is SELECT queries** (7b contract, section 9): pass `alias`,
+  `production` and `queries`, 1 to 10, each `{label, soql}`. The label is 1 to
+  60 printable characters, unique in the read, and names its result. The soql is
+  one SELECT of at most 20,000 characters: any valid SELECT, with relationship
+  fields, GROUP BY, HAVING, aggregates and subqueries. Only its first word is
+  checked; Salesforce judges the rest, query by query. The whole read is at most
+  100,000 characters. One query that breaks these rules refuses the whole read
+  before anything is read.
+- **There are no read levels.** The old levels (`objects`, `metadata`, `ids`,
+  `data`), the structured filters, `group_by`, the describes and PRODUCTION FULL
+  DATA are gone, and so is the `level` in org setup. A describe or the object
+  list is not a read now: use the repo's metadata or ask Alex.
+- **Every read is approved by Alex's click.** The page shows the org once in its
+  production or sandbox banner. Then it shows each query, numbered with its
+  label, with its SELECT in full and a tag:
+  - **Counts only** when the SELECT list holds only COUNT(), aggregates (SUM, AVG,
+    MIN, MAX, COUNT_DISTINCT), Id, CreatedDate, LastModifiedDate, and fields
+    that are also in its GROUP BY;
+  - **Returns record values: <the fields>** otherwise. Subqueries, TYPEOF and
+    FIELDS() always return record values.
+  The tag is a label for Alex, never a refusal.
+- **The limits:** the kill switch (`sf_reads_enabled`), a budget of 20 reads per
+  10 minutes and 200 a day, and 1,000 rows a query.
 - **Results live in Alfred for at most 10 minutes** and come back once: fetch on
-  the "sf <id> done" line, then it's gone. For several queries the line is
-  "sf <id> done: N of M queries" (N ran) once the extension posts it, plain
-  "sf <id> done" until then, and `get_switchboard_sf_result` returns
-  every query's result at once, by index and label. A failed query carries only
-  Salesforce's status and error code. The read log keeps each query, its row
-  count and any error, never rows.
+  the "sf <id> done: N of M queries" line (N ran), or plain "sf <id> done" until
+  the extension posts the count. `get_switchboard_sf_result` returns every
+  query's result at once, by index and label. A failed query carries only
+  Salesforce's status and error code. The read log keeps each query's label,
+  its approved SELECT, its row count and any error, never rows.
 - **Ask the least that answers the question, and put the queries a hypothesis
-  needs in one read:** a count first, then Ids with dates,
-  then only the fields a hypothesis needs. Whatever Claude reads stays in the chat
+  needs in one read:** a COUNT() or a GROUP BY count first, then Ids with their
+  dates, then only the fields a hypothesis needs, with a LIMIT. Prefer a query
+  the page tags Counts only. Whatever Claude reads stays in the chat
   history, so summarise rather than repeat rows, and for names, emails or amounts
   ask whether Alex would rather run that query himself.
 - **Raw rows never go to a CLI prompt.** The CLI gets Claude's summary.

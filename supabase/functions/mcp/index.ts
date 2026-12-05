@@ -3776,42 +3776,20 @@ export function createMcpServer(token: string) {
     {
       title: "Queue Switchboard Sf Read",
       description:
-        "Queue one READ-ONLY Salesforce read and issue its single-use approval link in the same call. Nothing runs until Alex clicks Approve; then the desktop helper checks the org's Id and IsSandbox against orgs.json and the org's access level, and reads with GET requests only. Never SOQL text: name the object, fields and filters, and the helper builds the query. " +
-        "ASK THE LEAST THAT ANSWERS THE QUESTION: a count first (count: true), then Ids with their dates (level ids), then only the fields a hypothesis needs (level data), with the smallest limit that will do. " +
-        "level: objects (the object list; nothing else), metadata (one object's describe, or with objects up to 20 objects' describes in one link, e.g. every object a preflight needs), ids (count, or fields from Id, CreatedDate and LastModifiedDate only; its filters may name any field, but the helper limits them to those three unless the org's contract allows client data to reach Claude) or data (any fields; needs the org's data level, and on production its own full-data setting). " +
-        "production: true when the org is production; the helper refuses when Salesforce or orgs.json says otherwise. Production with level data is PRODUCTION FULL DATA: the page says so in red and the result is stamped. " +
-        "filters: up to 10, ANDed: {field, op, value}, op one of = != < <= > >= with one plain value, or in with 1 to 100 values; no dots, so no relationship fields. limit: 1 to 1000, with fields. " +
-        "SEVERAL QUERIES UNDER ONE CLICK: put the queries a hypothesis needs in one read. Pass alias, production and queries (1 to 10) instead of level and the rest; each query is a single read's level, object or objects, count, fields, limit and filters, plus label (1 to 60 characters, unique) and, on a count, group_by. " +
-        "A query's filters may be the flat list or a tree: a condition {field, op, value}, {all: [nodes]}, {any: [nodes]} or {not: node}, at most two levels of all/any/not below the top and 20 conditions in all; ops add not in (1 to 100 values) and like, whose value is exactly one of {starts: text}, {contains: text}, {ends: text}. " +
-        "group_by: one or two entries, each a field name (level data) or {field, by: \"month\"}; at level ids only {field: \"CreatedDate\" or \"LastModifiedDate\", by: \"month\"}. A grouped count returns at most 200 groups, as rows {<field> or <field>_year and <field>_month, count}. One bad query refuses the whole read before anything runs. " +
-        "Limits: the kill switch (sf_reads_enabled) and a budget of 20 reads per 10 minutes and 200 a day (a read of several queries counts once); a READ BUDGET EXCEEDED error means stop and report, never retry. Every attempt is logged, never rows. " +
-        "Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (sf <action id> done or failed; for several queries, sf <action id> done: N of M queries) arrives in this chat by itself; then call get_switchboard_sf_result once. " +
+        "Queue one READ-ONLY Salesforce read of 1 to 10 SELECT queries and issue its single-use approval link in the same call. Nothing runs until Alex clicks Approve; then the desktop helper checks the org's Id and IsSandbox against orgs.json and runs each query with GET requests only. " +
+        "Pass alias, production and queries: each {label, soql}, label 1 to 60 printable characters and unique, soql one SELECT of at most 20,000 characters (only its first word is checked; Salesforce judges the rest, query by query). The whole read is at most 100,000 characters. One bad query refuses the whole read before anything runs. " +
+        "ASK THE LEAST THAT ANSWERS THE QUESTION: a COUNT() or a GROUP BY count first, then Ids with their dates, then only the fields a hypothesis needs, with a LIMIT. The page shows every query in full and tags each one Counts only, or Returns record values with the fields it returns. " +
+        "production: true when the org is production; the helper refuses when Salesforce or orgs.json says otherwise. " +
+        "Limits: the kill switch (sf_reads_enabled), a budget of 20 reads per 10 minutes and 200 a day (a read counts once, whatever its queries), and at most 1,000 rows per query; a READ BUDGET EXCEEDED error means stop and report, never retry. Every attempt is logged, never rows. " +
+        "Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole; it lasts 30 minutes. The result line (sf <action id> done: N of M queries, or failed) arrives in this chat by itself; then call get_switchboard_sf_result once. " +
         "NEVER pass rows to a CLI prompt or paste them into a report: summarise instead. Tier 2.",
       inputSchema: {
         alias: z.string().describe("The org alias, as in orgs.json."),
         production: z.boolean().describe("Whether the org is production. A wrong answer is refused by the helper."),
-        level: z.enum(["objects", "metadata", "ids", "data"]).optional().describe("objects, metadata, ids or data. A single read only; with queries, each query has its own."),
         queries: z.array(z.object({
-          label: z.string(),
-          level: z.enum(["objects", "metadata", "ids", "data"]),
-          object: z.string().optional(),
-          objects: z.array(z.string()).optional(),
-          count: z.boolean().optional(),
-          fields: z.array(z.string()).optional(),
-          limit: z.number().int().optional(),
-          filters: z.any().optional(),
-          group_by: z.array(z.any()).optional(),
-        }).passthrough()).optional().describe("Several queries under one click, 1 to 10, instead of level and the rest. Each: label (1 to 60 characters, unique), a single read's keys, filters as a list or a tree, and group_by on a count."),
-        object: z.string().optional().describe("One API name, e.g. Contact or Donation__c. Not for objects."),
-        objects: z.array(z.string()).optional().describe("metadata only, instead of object: 1 to 20 API names, each once, described in one read."),
-        count: z.boolean().optional().describe("true for SELECT COUNT(), with no fields and no limit. ids and data only."),
-        fields: z.array(z.string()).optional().describe("ids and data, unless count: 1 to 50 API names. At ids only Id, CreatedDate, LastModifiedDate."),
-        limit: z.number().int().optional().describe("With fields: the row cap, 1 to 1000. Ask for few."),
-        filters: z.array(z.object({
-          field: z.string(),
-          op: z.enum(["=", "!=", "<", "<=", ">", ">=", "in"]),
-          value: z.any(),
-        })).optional().describe("Up to 10, ANDed. in takes a list of 1 to 100 values; the others one plain value. At ids any field may be named; the helper limits them to Id, CreatedDate and LastModifiedDate unless the org's contract allows it."),
+          label: z.string().describe("1 to 60 printable characters, unique within the read."),
+          soql: z.string().describe("One SELECT, at most 20,000 characters."),
+        })).describe("1 to 10 queries, each {label, soql}, run under one click."),
         chat_url: z.string().optional().describe("Optional; don't guess it. Only a https://claude.ai/chat/<uuid> address is used."),
       },
     },
@@ -3858,8 +3836,7 @@ export function createMcpServer(token: string) {
       title: "Get Switchboard Sf Result",
       description:
         "Take the rows of one Salesforce read queued with queue_switchboard_sf_read, after its sf <action id> done line. ROWS COME BACK ONCE AND ARE DELETED from Alfred as they are returned; anything not taken is deleted 10 minutes after the read. " +
-        "A production full-data result starts with stamp: PRODUCTION FULL DATA. Returns { stamp?, action_id, row_count, truncated, rows, note }; for a count read, row_count is the count and rows is empty. " +
-        "A read of several queries returns every query's result at once, { stamp?, action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason?}], note }, ordered by index; a failed query's reason is Salesforce's status and error code only. Nothing comes back until every query has stored its result. " +
+        "Returns every query's result at once, { action_id, results: [{index, label, ok, count, rows, truncated, reason?}], note }, ordered by index; for a COUNT() query, count is the count and rows is empty. A failed query's reason is Salesforce's status and error code only. Nothing comes back until every query has stored its result. " +
         "With nothing to take it says which: state not finished (wait for the line), failed (with the run's summary, e.g. the helper's refusal), cancelled, or gone (already taken or expired; queue the read again if still needed). " +
         "Summarise what the rows show; don't repeat raw rows, and never put them in a CLI prompt. Tier 1.",
       inputSchema: {
@@ -3875,9 +3852,9 @@ export function createMcpServer(token: string) {
       title: "Queue Switchboard Sb Setup",
       description:
         "Queue Switchboard's sb client start or sb org add with every answer up front, and issue its single-use approval link in the same call. FIRST ASK ALEX THE QUESTIONS IN THE CHAT and use only his answers; never guess one. Nothing runs until he clicks Approve; the page lists every answer and the files it writes, and the click is his yes. Then the desktop helper runs sb ... --by-link, and a Salesforce login may open in the browser on his desktop. No dry run. " +
-        "By link only sandboxes are set up: each org's type is developer, developer_pro, partial or full, never production; level is objects or metadata, never ids or data; the contract flag (client data may reach Claude) is never set and stays no. Those stay with Alex in the terminal (sb org add or sb org set); a payload that tries them is refused. " +
+        "By link only sandboxes are set up: each org's type is developer, developer_pro, partial or full, never production; there is no read level (reads are SELECT queries Alex approves one link at a time); the link sends no vault, domain or production settings. Those stay with Alex in the terminal (sb org add or sb org set); a payload that tries them is refused. " +
         "Setup is per client and takes NO project code; a project code only appears when the first fix starts, so leave project out at setup. " +
-        "REQUIRED, because sb by link asks no questions: every org needs alias, type, level, login, cli_deploy and shared. org add: client and exactly one org; sandboxes and integration_ok are optional. client start: client, exactly one of repo (a git URL to clone), adopt (an existing checkout) or from_sandbox (an alias to retrieve from), name (the panel's display name, at most 60 characters), sandboxes (all or a list) and integration_ok, with 1 to 10 orgs; each org becomes one --org-setup <alias>:type=..,level=..,login=..,cli-deploy=..,shared=.. " +
+        "REQUIRED, because sb by link asks no questions: every org needs alias, type, login, cli_deploy and shared. org add: client and exactly one org; sandboxes and integration_ok are optional. client start: client, exactly one of repo (a git URL to clone), adopt (an existing checkout) or from_sandbox (an alias to retrieve from), name (the panel's display name, at most 60 characters), sandboxes (all or a list) and integration_ok, with 1 to 10 orgs; each org becomes one --org-setup <alias>:type=..,login=..,cli-deploy=..,shared=.. " +
         "A payload missing any of these is refused before anything is queued, with one line per missing setting: ask Alex for all of them at once, then call again. " +
         "from_sandbox also needs folder: ASK ALEX for it, offering sb's default, C:\\Users\\Alex\\projects\\<client>, or C:\\Users\\Alex\\projects\\actblue\\<nonprofit> for an ActBlue client. It is the full path of an empty folder strictly inside C:\\Users\\Alex\\projects\\, with no ..; repo, adopt and org add take no folder. " +
         "One live link per client. Returns { action_id, url, expires_at, headline, payload, next }. Give Alex the url whole. The result line (sb <action id> done or failed) arrives in this chat by itself when sb finishes; read it with get_switchboard_run. If it says queued but no link, issue its link later with issue_switchboard_link. Tier 2.",
@@ -3895,7 +3872,6 @@ export function createMcpServer(token: string) {
         orgs: z.array(z.object({
           alias: z.string(),
           type: z.string().describe("Required. developer, developer_pro, partial or full."),
-          level: z.string().describe("Required. objects or metadata."),
           login: z.string().optional().describe("Required. integration or admin."),
           cli_deploy: z.boolean().optional().describe("Required. Whether the CLI may deploy to it."),
           shared: z.boolean().optional().describe("Required. Whether other developers use this org."),

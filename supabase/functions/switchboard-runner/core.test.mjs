@@ -1013,8 +1013,17 @@ test("other kinds with a link are refused, not read as SQL", async () => {
 
 // --- s89e: Salesforce reads (spec 10) ---
 
-const READ_PAYLOAD = { alias: "cd-prod", production: true, level: "data", object: "Contribution__c", fields: ["Id", "Status__c"],
+// 7b.1 s11 (contract 7b section 9): every read is {alias, production, queries: [{label, soql}]}.
+const READ_PAYLOAD = { alias: "cd-prod", production: true, queries: [
+  { label: "Failed gifts", soql: "SELECT Id, Status__c FROM Contribution__c WHERE Status__c = 'Failed' LIMIT 50" },
+  { label: "By month", soql: "SELECT CALENDAR_MONTH(CreatedDate) m, COUNT(Id) n FROM Contribution__c GROUP BY CALENDAR_MONTH(CreatedDate)" },
+  { label: "By stage", soql: "SELECT Status__c, COUNT(Id) n FROM Contribution__c GROUP BY Status__c" },
+] };
+// The shapes before s11, which a read still waiting from before the deploy may carry.
+const OLD_SINGLE = { alias: "cd-prod", production: true, level: "data", object: "Contribution__c", fields: ["Id", "Status__c"],
   limit: 50, filters: [{ field: "Status__c", op: "=", value: "Failed" }] };
+const OLD_QUERIES = { alias: "cd-prod", production: true, queries: [
+  { label: "By stage", level: "data", object: "Contribution__c", count: true, group_by: ["Status__c"] }] };
 /** A picked sf_read waiting for its result, with the read's deps recorded. */
 function readFakes({ payload = READ_PAYLOAD, enabled = true, conflict = false, picked = {}, run = {} } = {}) {
   return fakes({
@@ -1027,9 +1036,13 @@ function readFakes({ payload = READ_PAYLOAD, enabled = true, conflict = false, p
     logSfRead: async function (row) { (this.logged ??= []).push(row); },
   });
 }
-const rowsBody = (over = {}) => ({ action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read data Contribution__c on cd-prod: 2 rows",
-  level: "data", object: "Contribution__c", production_full_data: true, count: 2,
-  rows: [{ Id: "a0B000000000001AAA", Status__c: "Failed" }, { Id: "a0B000000000002AAA", Status__c: "Failed" }], ...over });
+const multiBody = (over = {}) => ({ action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read of 3 queries on cd-prod",
+  results: [
+    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ Id: "a0B000000000001AAA", Status__c: "Failed" }], truncated: false,
+      query: "SELECT Id, Status__c FROM Contribution__c WHERE Status__c = 'Failed' LIMIT 50" },
+    { index: 1, label: "By month", ok: true, count: 1, rows: [{ m: 11, n: 7 }], truncated: false },
+    { index: 2, label: "By stage", ok: false, reason: "400 INVALID_FIELD" },
+  ], ...over });
 
 test("pickup: all four kinds, sf_read too, use the helper pickup; the older three still do", async () => {
   for (const kinds of [["git", "sf_check", "sb_setup", "sf_read"], ["sf_read", "sb_setup", "git", "sf_check"], ALL_KINDS]) {
@@ -1044,97 +1057,81 @@ test("pickup: all four kinds, sf_read too, use the helper pickup; the older thre
   }
 });
 
-test("sf-result: stores the rows and the stamp, logs ran with no rows, and leaves the run for /result", async () => {
+test("sf-result: one result row and one log row per query, with its label and the approved SELECT; the run untouched", async () => {
   const { deps, calls } = readFakes();
-  const res = await handle(helper("sf-result", rowsBody({ query: "SELECT Id, Status__c FROM Contribution__c LIMIT 50" })), deps);
+  // An older helper may still send production_full_data: it is not stored anywhere.
+  const res = await handle(helper("sf-result", multiBody({ production_full_data: true })), deps);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: true, row_count: 2, truncated: false });
-  assert.equal(deps.stored.length, 1);
-  assert.deepEqual(deps.stored[0], { user_id: USER, action_id: "rd-1", rows: rowsBody().rows, row_count: 2, truncated: false, production_full_data: true });
-  assert.equal(deps.logged.length, 1);
-  const log = deps.logged[0];
-  assert.equal(log.stage, "ran");
-  assert.equal(log.row_count, 2);
-  assert.equal(log.org_alias, "cd-prod");
-  assert.equal(log.object, "Contribution__c");
-  assert.deepEqual(log.fields, ["Id", "Status__c"]);
-  assert.equal(log.query_text, "SELECT Id, Status__c FROM Contribution__c LIMIT 50");
-  assert.equal(JSON.stringify(log).includes("a0B000000000001AAA"), false);
+  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: true, queries: 3, ran: 2 });
+  assert.equal(deps.stored.length, 1, "one insert, all or none");
+  const [stored] = deps.stored;
+  assert.deepEqual(stored.map((s) => [s.query_index, s.label, s.ok, s.reason, s.row_count]), [
+    [0, "Failed gifts", true, null, 1], [1, "By month", true, null, 1], [2, "By stage", false, "400 INVALID_FIELD", 0]]);
+  assert.equal(stored.some((s) => "production_full_data" in s), false, "no PRODUCTION FULL DATA stamp");
+  assert.deepEqual(stored[2].rows, []);
+  assert.deepEqual(stored[1].rows, [{ m: 11, n: 7 }], "a GROUP BY's rows are kept as Salesforce returned them");
+  const [logged] = deps.logged;
+  assert.deepEqual(logged.map((l) => [l.stage, l.label, l.row_count, l.error, l.query_text]), [
+    ["ran", "Failed gifts", 1, null, READ_PAYLOAD.queries[0].soql],
+    ["ran", "By month", 1, null, READ_PAYLOAD.queries[1].soql],
+    ["failed", "By stage", null, "400 INVALID_FIELD", READ_PAYLOAD.queries[2].soql]]);
+  for (const l of logged) {
+    assert.deepEqual(Object.keys(l).sort(), ["action_id", "error", "label", "org_alias", "query_text", "row_count", "stage", "user_id"]);
+  }
+  assert.equal(JSON.stringify(logged).includes("a0B000000000001AAA"), false, "never rows");
   assert.equal(calls.finished, undefined);
   assert.deepEqual(calls.status, []);
 });
 
-test("sf-result: a count read keeps the count; rows are capped at 1000 and marked truncated", async () => {
-  const counted = readFakes({ payload: { alias: "ab-dev", production: false, level: "ids", object: "Contact", count: true } });
-  await handle(helper("sf-result", rowsBody({ rows: [], count: 4213, production_full_data: false })), counted.deps);
-  assert.equal(counted.deps.stored[0].row_count, 4213);
-  assert.equal(counted.deps.stored[0].production_full_data, false);
-  assert.equal(counted.deps.logged[0].query_text, null);
-
-  const many = readFakes();
-  const rows = Array.from({ length: 1005 }, (_, i) => ({ Id: `r${i}` }));
-  const out = await (await handle(helper("sf-result", rowsBody({ rows, count: 1005 })), many.deps)).json();
-  assert.equal(many.deps.stored[0].rows.length, 1000);
-  assert.equal(many.deps.stored[0].truncated, true);
-  assert.equal(out.truncated, true);
-});
-
-test("sf-result: the stamp comes from the payload too, so production full data is never unstamped", async () => {
+test("sf-result: the log keeps the approved SELECT, never the helper's echo of it", async () => {
   const { deps } = readFakes();
-  await handle(helper("sf-result", rowsBody({ production_full_data: false })), deps);
-  assert.equal(deps.stored[0].production_full_data, true);
-  const sandbox = readFakes({ payload: { ...READ_PAYLOAD, production: false } });
-  await handle(helper("sf-result", rowsBody({ production_full_data: false })), sandbox.deps);
-  assert.equal(sandbox.deps.stored[0].production_full_data, false);
+  const r = multiBody().results;
+  await handle(helper("sf-result", multiBody({ results: [{ ...r[0], query: "SELECT Name, Email FROM Contact" }, r[1], r[2]] })), deps);
+  assert.equal(deps.logged[0][0].query_text, READ_PAYLOAD.queries[0].soql);
 });
 
-test("sf-result: a failed read stores nothing and logs failed with ids and emails blanked", async () => {
+test("sf-result: a read still waiting in an old shape (single or structured) is refused; nothing stored or logged", async () => {
+  for (const payload of [OLD_SINGLE, OLD_QUERIES, {}]) {
+    const { deps } = readFakes({ payload });
+    const res = await handle(helper("sf-result", multiBody()), deps);
+    assert.equal(res.status, 409, JSON.stringify(payload));
+    assert.match((await res.json()).error, /old shape.*queue it again/);
+    assert.equal(deps.stored, undefined);
+    assert.equal(deps.logged, undefined);
+  }
+});
+
+test("sf-result: rows of any shape are kept (no grouped-count rule now); 201 rows is fine", async () => {
   const { deps } = readFakes();
-  const res = await handle(helper("sf-result", { action_id: "rd-1", run_id: "run-r", ok: false, summary: "sf read refused",
-    reason: "org 00D5e000000AbCdEAB is production but alex@example.com's entry says sandbox" }), deps);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: false });
-  assert.equal(deps.stored, undefined);
-  assert.equal(deps.logged[0].stage, "failed");
-  assert.equal(deps.logged[0].error, "org [id] is production but [email]'s entry says sandbox");
-});
-
-test("sf-result: the kill switch refuses, stores nothing and logs failed", async () => {
-  const { deps } = readFakes({ enabled: false });
-  const res = await handle(helper("sf-result", rowsBody()), deps);
-  assert.equal(res.status, 409);
-  assert.match((await res.json()).error, /sf_reads_enabled/);
-  assert.equal(deps.stored, undefined);
-  assert.equal(deps.logged[0].stage, "failed");
+  const many = Array.from({ length: 201 }, (_, i) => ({ Status__c: `s${i}`, n: 1, Extra: "x" }));
+  const results = multiBody().results.slice(0, 2).concat({ index: 2, label: "By stage", ok: true, count: 201, rows: many });
+  assert.equal((await handle(helper("sf-result", multiBody({ results })), deps)).status, 200);
+  assert.equal(deps.stored[0][2].rows.length, 201);
 });
 
 test("sf-result: only a waiting sf_read with its own run; a second result is refused", async () => {
   for (const over of [{ picked: { kind: "sf_check" } }, { picked: { user_id: "someone" } }, { run: { action_id: "other" } }]) {
     const { deps } = readFakes(over);
-    assert.equal((await handle(helper("sf-result", rowsBody()), deps)).status, 404, JSON.stringify(over));
+    assert.equal((await handle(helper("sf-result", multiBody()), deps)).status, 404, JSON.stringify(over));
     assert.equal(deps.stored, undefined);
   }
   for (const over of [{ picked: { status: "succeeded" } }, { picked: { picked_up_at: null } }, { run: { finished_at: "t" } }, { run: { mode: "dry_run" } }]) {
     const { deps } = readFakes(over);
-    assert.equal((await handle(helper("sf-result", rowsBody()), deps)).status, 409, JSON.stringify(over));
+    assert.equal((await handle(helper("sf-result", multiBody()), deps)).status, 409, JSON.stringify(over));
     assert.equal(deps.stored, undefined);
   }
   const unknown = readFakes();
-  assert.equal((await handle(helper("sf-result", rowsBody({ action_id: "nope" })), unknown.deps)).status, 404);
-  const twice = readFakes({ conflict: true });
-  const res = await handle(helper("sf-result", rowsBody()), twice.deps);
-  assert.equal(res.status, 409);
-  assert.equal(twice.deps.logged, undefined);
+  assert.equal((await handle(helper("sf-result", multiBody({ action_id: "nope" })), unknown.deps)).status, 404);
 });
 
 test("sf-result: no key or a wrong one, and bad input, are refused before any read", async () => {
   for (const key of [null, "wrong", SECRET]) {
     const { deps } = readFakes();
-    assert.equal((await handle(helper("sf-result", rowsBody(), key), deps)).status, 401);
+    assert.equal((await handle(helper("sf-result", multiBody(), key), deps)).status, 401);
   }
-  for (const over of [{ action_id: undefined }, { run_id: "" }, { ok: "yes" }, { summary: "" }, { summary: "a\nb" },
-    { rows: "x" }, { rows: [1, 2] }, { rows: [[]] }, { count: -1 }, { count: 1.5 }]) {
+  for (const over of [{ action_id: undefined }, { run_id: "" }, { ok: "yes" }, { summary: "" }, { summary: "a\nb" }]) {
     const { deps } = readFakes({ picked: { kind: "not reached" } });
-    assert.equal((await handle(helper("sf-result", rowsBody(over)), deps)).status, 400, JSON.stringify(over));
+    assert.equal((await handle(helper("sf-result", multiBody(over)), deps)).status, 400, JSON.stringify(over));
     assert.equal(deps.stored, undefined);
     assert.equal(deps.logged, undefined);
   }
@@ -1142,57 +1139,21 @@ test("sf-result: no key or a wrong one, and bad input, are refused before any re
 
 test("result: an sf_read's run keeps its summary and never the window's output", async () => {
   const { deps, calls } = readFakes();
+  deps.sfQueriesRan = async () => 2;
   const res = await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read: 2 rows", exit_code: 0,
     output: "Result: sf read data Contribution__c on cd-prod: 2 rows." }), deps);
   assert.equal(res.status, 200);
   assert.deepEqual(calls.finished[0].result, { ok: true, exit_code: 0 });
   assert.deepEqual(calls.status, [{ id: "rd-1", status: "succeeded" }]);
-  const single = readFakes();
+  // An old single read, closed after the deploy, still closes; it has no queries to count.
+  const single = readFakes({ payload: OLD_SINGLE });
   single.deps.sfQueriesRan = async () => { throw new Error("a single read never counts"); };
   const again = await handle(helper("result", { action_id: "rd-1", run_id: "run-r", ok: true, summary: "again" }), single.deps);
   assert.equal(again.status, 200);
-  assert.deepEqual(await again.json(), { ok: true, action_id: "rd-1", run_id: "run-r", status: "succeeded" }, "a single read's reply is unchanged");
+  assert.deepEqual(await again.json(), { ok: true, action_id: "rd-1", run_id: "run-r", status: "succeeded" }, "an old single read's reply is unchanged");
 });
 
-// --- 265 (O46, O48): several queries in one read ---
-
-const MULTI_PAYLOAD = { alias: "cd-prod", production: true, queries: [
-  { label: "Failed gifts", level: "data", object: "Contribution__c", fields: ["Id", "Status__c"], limit: 50,
-    filters: { any: [{ field: "Status__c", op: "=", value: "Failed" }, { not: { field: "Name", op: "like", value: { starts: "TEST" } } }] } },
-  { label: "By month", level: "ids", object: "Contribution__c", count: true, group_by: [{ field: "CreatedDate", by: "month" }] },
-  { label: "By stage", level: "data", object: "Contribution__c", count: true, group_by: ["Status__c"] },
-] };
-const multiBody = (over = {}) => ({ action_id: "rd-1", run_id: "run-r", ok: true, summary: "sf read of 3 queries on cd-prod",
-  production_full_data: true, results: [
-    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ Id: "a0B000000000001AAA", Status__c: "Failed" }], truncated: false,
-      query: "SELECT Id, Status__c FROM Contribution__c WHERE (Status__c = 'Failed' OR (NOT Name LIKE 'TEST%')) LIMIT 50" },
-    { index: 1, label: "By month", ok: true, count: 7, rows: [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }], truncated: false },
-    { index: 2, label: "By stage", ok: false, reason: "400 INVALID_FIELD" },
-  ], ...over });
-
-test("sf-result, several queries: one result row and one log row per query, each its own; the run untouched", async () => {
-  const { deps, calls } = readFakes({ payload: MULTI_PAYLOAD });
-  const res = await handle(helper("sf-result", multiBody()), deps);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "rd-1", stored: true, queries: 3, ran: 2 });
-  assert.equal(deps.stored.length, 1, "one insert, all or none");
-  const [stored] = deps.stored;
-  assert.deepEqual(stored.map((s) => [s.query_index, s.label, s.ok, s.reason, s.row_count, s.production_full_data]), [
-    [0, "Failed gifts", true, null, 1, true], [1, "By month", true, null, 7, false], [2, "By stage", false, "400 INVALID_FIELD", 0, true]]);
-  assert.deepEqual(stored[2].rows, []);
-  assert.deepEqual(stored[1].rows, [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }]);
-  const [logged] = deps.logged;
-  assert.deepEqual(logged.map((l) => [l.stage, l.level, l.row_count, l.error]), [
-    ["ran", "data", 1, null], ["ran", "ids", 7, null], ["failed", "data", null, "400 INVALID_FIELD"]]);
-  assert.deepEqual(logged[0].filters, MULTI_PAYLOAD.queries[0].filters, "the tree as asked");
-  assert.equal(logged[0].group_by, null);
-  assert.deepEqual(logged[1].group_by, [{ field: "CreatedDate", by: "month" }]);
-  assert.match(logged[0].query_text, /^SELECT Id/);
-  assert.equal(logged[1].query_text, null);
-  assert.equal(JSON.stringify(logged).includes("a0B000000000001AAA"), false, "never rows");
-  assert.equal(calls.finished, undefined);
-  assert.deepEqual(calls.status, []);
-});
+const MULTI_PAYLOAD = READ_PAYLOAD;
 
 test("sf-result, several queries: results in any order are stored by index; over 1000 rows capped and truncated", async () => {
   const { deps } = readFakes({ payload: MULTI_PAYLOAD });
@@ -1203,26 +1164,6 @@ test("sf-result, several queries: results in any order are stored by index; over
   assert.deepEqual(deps.stored[0].map((s) => s.query_index), [0, 1, 2]);
   assert.equal(deps.stored[0][0].rows.length, 1000);
   assert.equal(deps.stored[0][0].truncated, true);
-});
-
-test("sf-result, several queries: a grouped count over 200 groups, or rows of the wrong shape, is refused", async () => {
-  const many = Array.from({ length: 201 }, (_, i) => ({ Status__c: `s${i}`, count: 1 }));
-  for (const [what, result] of [
-    ["201 groups", { index: 2, label: "By stage", ok: true, count: 201, rows: many }],
-    ["a missing key", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ count: 1 }] }],
-    ["an extra key", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ Status__c: "x", Name: "y", count: 1 }] }],
-    ["count not whole", { index: 2, label: "By stage", ok: true, count: 1, rows: [{ Status__c: "x", count: 1.5 }] }],
-  ]) {
-    const { deps } = readFakes({ payload: MULTI_PAYLOAD });
-    const results = multiBody().results.slice(0, 2).concat(result);
-    const res = await handle(helper("sf-result", multiBody({ results })), deps);
-    assert.equal(res.status, 400, what);
-    assert.equal(deps.stored, undefined, what);
-  }
-  const ok = readFakes({ payload: MULTI_PAYLOAD });
-  const two00 = many.slice(0, 200);
-  const results = multiBody().results.slice(0, 2).concat({ index: 2, label: "By stage", ok: true, count: 200, rows: two00 });
-  assert.equal((await handle(helper("sf-result", multiBody({ results })), ok.deps)).status, 200, "200 groups is the most");
 });
 
 test("sf-result, several queries: a reason is only Salesforce's status and error code, never its message", async () => {
@@ -1242,6 +1183,7 @@ test("sf-result, several queries: the body must match the payload's queries", as
   const r = multiBody().results;
   for (const [what, over] of [
     ["a top-level level", { level: "data" }], ["a top-level object", { object: "Contribution__c" }], ["top-level rows", { rows: [] }],
+    ["a top-level count", { count: 2 }],
     ["no results", { results: undefined }], ["too few", { results: r.slice(0, 2) }],
     ["an index twice", { results: [r[0], r[1], { ...r[2], index: 1 }] }], ["an index past the end", { results: [r[0], r[1], { ...r[2], index: 3 }] }],
     ["a wrong label", { results: [{ ...r[0], label: "Other" }, r[1], r[2]] }], ["an unknown key", { results: [{ ...r[0], soql: "x" }, r[1], r[2]] }],
@@ -1254,8 +1196,6 @@ test("sf-result, several queries: the body must match the payload's queries", as
     assert.equal(deps.stored, undefined, what);
     assert.equal(deps.logged, undefined, what);
   }
-  const single = readFakes();
-  assert.equal((await handle(helper("sf-result", rowsBody({ results: r })), single.deps)).status, 400, "a single read sends rows");
 });
 
 test("sf-result, several queries: refused before reading stores nothing and logs each query failed; the kill switch too", async () => {

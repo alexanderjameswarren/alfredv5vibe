@@ -17,8 +17,7 @@ export const SIMULATION_STRIP = 'w-full bg-purple-700 text-white text-center tex
 const BANNER = 'mb-4 w-full text-center text-3xl sm:text-4xl font-bold uppercase tracking-wide py-5 px-4 rounded-lg';
 export const PRODUCTION_BANNER = `${BANNER} bg-orange-400 text-black`;
 export const SANDBOX_BANNER = `${BANNER} bg-sky-700 text-white`;
-/** C1: the approve page's red PRODUCTION FULL DATA banner (an sf_read of full data on production). */
-export const RED_BANNER = `${BANNER} bg-red-700 text-white`;
+// 7b.1 s11: RED_BANNER (PRODUCTION FULL DATA) is gone with the read levels.
 /** The smaller second line inside a banner. */
 export const BANNER_LINE = 'block text-lg sm:text-xl normal-case tracking-normal mt-1';
 export const PANEL = 'mb-4 p-4 bg-primary-bg rounded-lg border border-primary-light text-sm text-dark';

@@ -71,12 +71,12 @@ import {
 //                  FAIL at the rehearsal); it goes on the run row and switchboard_record_kept_test_records (259) records
 //                  it before the evidence (refusals noted, a missing function noted). A delete_test_data page is a
 //                  write: its succeeded run must send write, whose outcome marks the pre-check's kept sets deleted.
-//   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary, level, object, production_full_data, count,
-//                  rows, query? } or { ..., ok: false, reason } -> { stored }. An sf_read's rows, before its /result (s89e):
-//                  into switchboard_sf_results for at most 10 minutes, plus a switchboard_sf_read_log row. The run is untouched.
-//                  265 (O46): a read of several queries sends { action_id, run_id, ok, summary, production_full_data,
-//                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] }: one result row and one log row
-//                  per query; a grouped count's rows at most 200; reason only Salesforce's status and error code. Its
+//   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary,
+//                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] } or { ..., ok: false, reason }
+//                  -> { stored }. An sf_read's rows, before its /result (s89e): into switchboard_sf_results for at most
+//                  10 minutes, one row per query, plus one switchboard_sf_read_log row per query with its label and the
+//                  approved SELECT. The run is untouched. 7b.1 s11: every read is SELECT queries; no level, no
+//                  production_full_data, no single-read shape. reason is only Salesforce's status and error code. Its
 //                  /result reply adds line "sf <id> done: N of M queries" or "sf <id> failed".
 //
 // The pickup key is SWITCHBOARD_PICKUP_KEY: never logged, never in an error, separate from the queue key.
