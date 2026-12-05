@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, lineText, resultLine } from "./core.ts";
+import { handle, lineText, NO_DIFF_YET, resultLine } from "./core.ts";
 
 const USER = "26f0707f-b586-4a3e-841c-8c313d6ab1e5";
 const TOKEN = "a".repeat(64);
@@ -308,6 +308,31 @@ test("review: a voided or no-longer-current link answers nothing; a lost race is
   const r = await read(await handle(post("review", { token: TOKEN, answer: "question", text: "q" }, asAlex), lost.deps));
   assert.equal(r.status, 409);
   assert.match(r.body.error, /changed while you answered/);
+});
+
+test("s13 (item 4): Reviewed on a full-commit review with no diff yet is refused in words, nothing written", async () => {
+  const body = { token: TOKEN, answer: "reviewed", desktop: READY, acks: { y1: {}, y2: {} } };
+  const f = reviewFakes(reviewPreview("open", { commit_full: "a".repeat(40), diff: null }));
+  const r = await read(await handle(post("review", body, asAlex), f.deps));
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, NO_DIFF_YET);
+  assert.equal(r.body.code, "no_diff");
+  assert.equal(f.calls.answers.length, 0);
+  // A question still goes through while the diff is on its way; so does Reviewed once it has arrived, or with no full commit.
+  const q = reviewFakes(reviewPreview("open", { commit_full: "a".repeat(40), diff: null }));
+  assert.equal((await handle(post("review", { token: TOKEN, answer: "question", text: "q" }, asAlex), q.deps)).status, 200);
+  const arrived = reviewFakes(reviewPreview("open", { commit_full: "a".repeat(40), diff: { files: [] } }));
+  assert.equal((await handle(post("review", body, asAlex), arrived.deps)).status, 200);
+  const old = reviewFakes(reviewPreview("open", { commit_full: null, diff: null }));
+  assert.equal((await handle(post("review", body, asAlex), old.deps)).status, 200);
+  // The backstop: the constraint refused the write (the diff raced the click); same words.
+  const raced = fakes({
+    rpcAsUser: async () => ({ data: reviewPreview(), error: null }),
+    answerReview: async () => "no_diff",
+  });
+  const rr = await read(await handle(post("review", body, asAlex), raced.deps));
+  assert.equal(rr.status, 409);
+  assert.equal(rr.body.error, NO_DIFF_YET);
 });
 
 test("lineText and resultLine", () => {

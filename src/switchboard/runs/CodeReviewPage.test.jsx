@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import CodeReviewPage, { SUPERSEDED, TEXT_LABEL } from './CodeReviewPage';
 import { reviewScenarioNames, reviewSimSource } from './simulation';
+import { RunPagesError } from './liveSource';
 
 jest.mock('../../supabaseClient', () => ({ supabaseUrl: 'https://db.example', supabaseAnonKey: 'anon', supabase: { auth: {} } }));
 
@@ -155,6 +156,16 @@ describe('the code review page, on sample data', () => {
     expect(spy).not.toHaveBeenCalled();
     expect(screen.getByTestId('run-desktop-not-ready')).toBeInTheDocument();
     together();
+  });
+
+  test("s13 (item 4): Reviewed refused because the diff hasn't arrived shows the server's words, as they are", async () => {
+    const { source } = await open('review-all-acknowledged');
+    const words = "The desktop helper's diff hasn't reached Alfred yet. Wait for it to appear on this page, then click Reviewed again. Nothing was recorded.";
+    jest.spyOn(source, 'reviewed').mockRejectedValue(new RunPagesError(words, 409));
+    await act(async () => { fireEvent.click(screen.getByTestId('review-reviewed')); });
+    expect(screen.getByTestId('run-note').textContent).toBe(words);
+    expect(screen.queryByTestId('run-result-line')).toBeNull();
+    expect(screen.getByTestId('review-reviewed')).toBeInTheDocument();
   });
 
   test('the ticks are locked while the click waits on the desktop, so what is sent is what was acknowledged', async () => {

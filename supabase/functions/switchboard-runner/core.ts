@@ -145,10 +145,18 @@ export type Deps = {
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
   /** sb3_runpages-w4p: wait between tries of a refused report's outcome; setTimeout when not given (tests fake it). */
   wait?(ms: number): Promise<void>;
-  /** 7b.1 s9 (contract 11): the user's open code reviews with a full commit and no diff yet. Read-only. */
-  codeDiffsPending?(userId: string): Promise<{ review_id: string; repo: string | null; commit: string }[]>;
+  /**
+   * 7b.1 s9 (contract 11): the user's open code reviews with a full commit and no diff yet. Read-only. s13 (item 5):
+   * each with its repo; a review recorded before repo was required, with none, is left out (s13 Q5).
+   */
+  codeDiffsPending?(userId: string): Promise<{ review_id: string; repo: string; commit: string }[]>;
   /** 7b.1 s9: switchboard_record_code_diff, with the service role. Throws when refused (its SQLSTATE as `code`). */
   recordCodeDiff?(userId: string, diff: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /**
+   * 7b.1 s13 (item 3): switchboard_refresh_still_left, with the service role, after a Check results run has finished:
+   * the logic request's still_left again, counting what it removed. Returns {refreshed, request_id, still_left}.
+   */
+  refreshStillLeft?(runId: string): Promise<Record<string, unknown>>;
 };
 
 /** The preview's stakes field, or nothing. A runner deployed before the migration never fails a preview on it. */
@@ -706,9 +714,11 @@ async function handlePending(req: Request, deps: Deps, now: number): Promise<Res
   const clear = !unreported.length && !unpickedOut.some((e) => !e.stale);
   // 7b.1 s9 (contract 11): the reviews waiting on the helper's diff, for it to send to /code-diff. They don't block
   // `clear` (nothing runs in an org); a failed read leaves them out, never failing the reinstall check.
-  let codeDiff: { review_id: string; repo: string | null; commit: string }[] = [];
+  let codeDiff: { review_id: string; repo: string; commit: string }[] = [];
   try {
-    codeDiff = deps.codeDiffsPending ? await deps.codeDiffsPending(deps.userId) : [];
+    // s13 (item 5): never one without its repo; the helper couldn't diff it.
+    codeDiff = (deps.codeDiffsPending ? await deps.codeDiffsPending(deps.userId) : [])
+      .filter((c) => typeof c.repo === "string" && c.repo.trim() !== "");
   } catch (e) {
     console.error("[switchboard-runner] code diffs read failed:", messageOf(e));
   }
@@ -1511,6 +1521,27 @@ async function sfRunRecord(
     runSummary = noted(runSummary, kept.note);
     await deps.finishRun(r.id, { summary: runSummary });
   }
+  // 7b.1 s13 (item 3): a finished Check results run records no outcome, so the logic request's still_left is computed
+  // again here, counting what it removed (the database decides whether it passed). Before the status, so a retry still
+  // finds the action consumed. A refusal is noted; a missing function is noted, not retried; anything else is retried
+  // (it only recomputes, so a repeat is safe).
+  const checkResults = phaseOf(a.payload) === "check_results";
+  let stillLeft: Record<string, unknown> | null = null;
+  if (checkResults && deps.refreshStillLeft) {
+    try {
+      stillLeft = await deps.refreshStillLeft(r.id);
+    } catch (e) {
+      const code = sqlstateOf(e);
+      if (FINAL_SQLSTATES.includes(code)) {
+        runSummary = noted(runSummary, ` (still_left refused (${code}): ${blankIds(messageOf(e)).slice(0, 100)})`);
+      } else if (OUTCOME_MISSING_CODES.includes(code)) {
+        runSummary = noted(runSummary, ` (still_left not refreshed (${code}): switchboard_refresh_still_left is missing or not granted)`);
+      } else {
+        return retry("still_left", e);
+      }
+      await deps.finishRun(r.id, { summary: runSummary });
+    }
+  }
   const dropNote = await drop();
   if (dropNote) await deps.finishRun(r.id, { summary: noted(runSummary, dropNote) });
   const status = ok ? "succeeded" : "failed";
@@ -1520,6 +1551,7 @@ async function sfRunRecord(
     ? checkLine(linkId, result.check, simulated) : sfRunLine(linkId, ok, result.pass, simulated);
   return json({ ok: true, ...ids, run_kind: kind, status, line, evidence, sample_stored: sampleStored,
                 ...(kind === "pre-check" && isPlain(result.kept_test_records) ? { kept_test_records: keptTestRecords } : {}),
+                ...(checkResults ? { still_left: stillLeft } : {}),
                 ...writeReply() });
 }
 

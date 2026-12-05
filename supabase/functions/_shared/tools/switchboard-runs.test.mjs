@@ -491,6 +491,10 @@ test("record review: codeReviewProblems first (the full commit, no file text, {p
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), commit: "xyz" } }, /Add commit/);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), status: "reviewed" } }, /only Alex's answer/);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), diff: {} } }, /the desktop helper sends it/);
+  // s13 (item 5): the repo the helper diffs in is required, 1 to 240 characters; nothing reaches the database.
+  const { repo: _r, ...noRepo } = REVIEW();
+  assert.equal((await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: noRepo }, /Add repo: the client repo's absolute folder/)).calls.length, 0);
+  await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), repo: "x".repeat(241) } }, /Add repo/);
 });
 
 test("s50 (6.pg2b): queue refuses a request with no manifest, or a data operation with no rerun_manifest, carrying the rerun to build it from", async () => {

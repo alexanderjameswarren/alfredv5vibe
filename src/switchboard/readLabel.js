@@ -1,16 +1,13 @@
-// 7b.1 s11 (contract 7b section 9): the approve page's tag for one SELECT of an sf_read.
+// 7b.1 s11, s13 (contract 7b revision 5, section 9): the approve page's tag for one SELECT of an sf_read.
 //
 // "Counts only" when the SELECT list holds only:
 //   - COUNT() or COUNT(x);
-//   - aggregates: SUM, AVG, MIN, MAX, COUNT_DISTINCT;
-//   - Id, CreatedDate, LastModifiedDate;
-//   - fields that also appear in the query's GROUP BY.
-// Anything else makes it "Returns record values: <those fields>".
-//
-// Why not the contract's literal rule (section 9: only COUNT(), aggregates, Id and the two dates): its own example,
-// the IWH verification, labels "SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null
-// GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1" Counts only, though it selects a field that is only the group key.
-// Alex chose to follow the example (s11, Q5); the hub was told.
+//   - aggregates: SUM, AVG, MIN, MAX, and COUNT_DISTINCT (Alex, s13 Q1);
+//   - Id, CreatedDate, LastModifiedDate.
+// Any other field makes it "Returns record values: <those fields>", grouped fields included: a field in GROUP BY
+// comes back as one value per group, so it is a record value. The IWH verification example
+// ("SELECT actblue__APIID__c, COUNT(Id) ... GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1") reads
+// "Returns record values: actblue__APIID__c", since it returns each duplicated API Id.
 //
 // Subqueries, TYPEOF and FIELDS() always count as record values. This is a label for Alex, not a guard: the helper
 // and Salesforce judge the query itself.
@@ -100,26 +97,12 @@ export function readLabel(soql) {
   const list = splitTop(s.slice(words[0].end, from.at));
   if (!list.length || list.some((x) => !x)) return UNREADABLE;
 
-  // The top-level GROUP BY list: up to HAVING, ORDER BY, LIMIT, OFFSET or the end.
-  const groups = new Set();
-  const gi = words.findIndex((w, i) => w.word === "GROUP" && words[i + 1]?.word === "BY");
-  if (gi >= 0) {
-    const start = words[gi + 1].end;
-    const stop = words.slice(gi + 2).find((w) => ["HAVING", "ORDER", "LIMIT", "OFFSET", "FOR", "WITH"].includes(w.word));
-    let g = s.slice(start, stop ? stop.at : s.length).trim();
-    const rollup = /^(ROLLUP|CUBE)\s*\(([\s\S]*)\)$/i.exec(g);
-    if (rollup) g = rollup[2];
-    for (const x of splitTop(g)) if (x) groups.add(norm(x));
-  }
-
   const values = [];
   for (const raw of list) {
     const item = withoutAlias(raw);
-    const flat = norm(item);
     if (/^\(/.test(item) || /^TYPEOF\b/i.test(item) || /^FIELDS\s*\(/i.test(item)) { values.push(raw); continue; }
     if (AGGREGATE.test(item)) continue;
-    if (SAFE_FIELDS.includes(flat)) continue;
-    if (groups.has(flat)) continue;
+    if (SAFE_FIELDS.includes(norm(item))) continue;
     values.push(item);
   }
   return values.length ? `Returns record values: ${values.join(", ")}` : "Counts only";

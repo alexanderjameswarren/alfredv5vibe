@@ -2040,6 +2040,8 @@ function removePageProblems(r) {
 }
 
 const LINE_NO = (n) => Number.isInteger(n) && n >= 1;
+/** 7b.1 s13 (item 5): a code review's repo, at most this long (269's code_diff rule). */
+export const REVIEW_REPO_MAX = 240;
 const hasFileText = (v) => Array.isArray(v) ? v.some(hasFileText)
   : Boolean(v) && typeof v === 'object' && Object.entries(v).some(([k, x]) => k === 'old_text' || k === 'new_text' || hasFileText(x));
 
@@ -2056,6 +2058,12 @@ export function codeReviewProblems(cr) {
   if (!/^[0-9a-f]{7,40}$/.test(commit)) out.push("Add commit: the request's class commit hash.");
   if (!/^[0-9a-f]{40}$/.test(String(cr.commit_full ?? '')) || !String(cr.commit_full).startsWith(commit)) {
     out.push('Add commit_full: the reviewed commit, all 40 characters, starting with commit.');
+  }
+  // 7b.1 s13 (item 5): the repo the desktop helper diffs in, as switchboard_record_code_diff takes it. A review already
+  // answered (one old row has none, s13 Q5) is still shown; a new or open one needs it.
+  const answered = ['reviewed', 'changes_required', 'superseded'].includes(cr.status);
+  if (!answered && !(typeof cr.repo === 'string' && cr.repo.trim() && cr.repo.length <= REVIEW_REPO_MAX)) {
+    out.push(`Add repo: the client repo's absolute folder the desktop helper diffs in, 1 to ${REVIEW_REPO_MAX} characters.`);
   }
   if (cr.files !== undefined || hasFileText({ findings: cr.findings, notes: cr.notes })) {
     out.push("Leave out files, old_text and new_text: the desktop helper sends the diff at commit_full.");

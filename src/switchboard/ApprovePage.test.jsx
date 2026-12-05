@@ -658,8 +658,10 @@ test('sf read: the org once, each query numbered with its label, its tag and its
   expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveClass('text-red-700');
   expect(screen.getByTestId('approve-sf-query-1-soql').textContent).toBe(READ_PROD.queries[0].soql);
   expect(screen.getByTestId('approve-sf-query-1-soql')).toHaveClass('font-mono');
-  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Counts only');
-  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Counts only');
+  // s13 (contract revision 5): a grouped field returns its values, the IWH example included.
+  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Returns record values: CALENDAR_MONTH(CreatedDate)');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Returns record values: actblue__APIID__c');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveClass('text-red-700');
   expect(screen.getByTestId('approve-sf-query-3-soql').textContent).toBe(READ_PROD.queries[2].soql);
   expect(screen.getByTestId('run-approval-required')).toHaveTextContent('Approval required');
   expect(screen.getByText(/An sf read has no dry run/)).toBeInTheDocument();

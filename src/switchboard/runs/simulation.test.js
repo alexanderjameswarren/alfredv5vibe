@@ -194,6 +194,30 @@ describe('simulation', () => {
     expect(shapes).toEqual(new Set([true, false]));
   });
 
+  test('s13 (item 1): every removal page words find_kept_class, validate_removal and type_count plainly, no code names', async () => {
+    const FILE = 'the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12';
+    let seen = 0;
+    for (const name of scenarioNames()) {
+      const r = (await simSource(name).load()).request;
+      if (r.page !== 'remove_temp_code') continue;
+      seen += 1;
+      const text = (code) => (r.manifest?.steps ?? []).find((s) => s.code === code)?.text;
+      const hasClass = r.steps.some((s) => s.code === 'remove_class');
+      expect(text('find_kept_class')).toMatch(/^Check production for .+, and list any that are already gone\.$/);
+      if (hasClass) {
+        expect(text('find_kept_class')).toMatch(/^Check production for the class GiftStageFixBatch(,| and) its test class GiftStageFixBatchTest/);
+        expect(text('validate_removal')).toBe('Check that removing the class GiftStageFixBatch and its test class GiftStageFixBatchTest would succeed in production, running the named tests. Nothing is removed yet.');
+      } else {
+        expect(text('find_kept_class')).toBe(`Check production for ${FILE}, and list any that are already gone.`);
+      }
+      for (const s of r.manifest.steps) expect(s.text).not.toMatch(/find_kept_class|Find kept class|Validate removal/);
+      expect(text('type_count')).toMatch(/^You type how many of them are still in production, at most \d/);
+    }
+    expect(seen).toBeGreaterThan(2);
+    const gone = await simSource('pretend-remove-temp-code-already-gone').load();
+    expect(gone.run.summary).toBe('Nothing was left in production: the class, its test class and the Id file were already gone.');
+  });
+
   test('s42b: the already-gone removal is pretend, passed, with test_count 0 and nothing left', async () => {
     const s = simSource('pretend-remove-temp-code-already-gone', { now: Date.parse('2026-11-30T12:00:00Z') });
     expect(s.kind).toBe('pretend');

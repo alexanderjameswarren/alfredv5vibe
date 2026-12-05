@@ -190,7 +190,9 @@ function deps(): Deps {
       const rows = must(await db.from("switchboard_code_reviews").select("id, commit_full, review")
         .eq("user_id", userId).eq("status", "open").is("diff", null).not("commit_full", "is", null)
         .order("created_at").limit(50)) as { id: string; commit_full: string; review: Record<string, unknown> | null }[];
-      return rows.map((r) => ({ review_id: r.id, repo: typeof r.review?.repo === "string" ? r.review.repo : null, commit: r.commit_full }));
+      // s13 (item 5): a review recorded with no repo (before it was required) is left out; the helper couldn't diff it.
+      return rows.filter((r) => typeof r.review?.repo === "string" && (r.review.repo as string).trim() !== "")
+        .map((r) => ({ review_id: r.id, repo: r.review!.repo as string, commit: r.commit_full }));
     },
     recordCodeDiff: async (userId, diff) =>
       coded(await db.rpc("switchboard_record_code_diff", { p_user: userId, p_diff: diff })) as Record<string, unknown>,
@@ -297,6 +299,9 @@ function deps(): Deps {
     // s36b (O18): 259's kept TEST records, read from the run row alone.
     recordKeptTestRecords: async (runId) =>
       coded(await db.rpc("switchboard_record_kept_test_records", { p_run_id: runId })) as Record<string, unknown>,
+    // 7b.1 s13 (item 3): still_left again after a Check results run.
+    refreshStillLeft: async (runId) =>
+      coded(await db.rpc("switchboard_refresh_still_left", { p_run_id: runId })) as Record<string, unknown>,
   };
 }
 

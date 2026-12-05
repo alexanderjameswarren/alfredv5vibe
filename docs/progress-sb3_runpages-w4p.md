@@ -580,6 +580,193 @@ and so are aggregates, Id, CreatedDate and LastModifiedDate (flagged to the hub)
   - scripts: 77 of 77;
   - `CI=true npm run build` passed.
 
+## s13 (sb3_runpages-w4p-s13-t4n6): plan for five small fixes, after the hub's m12 (contract revision 5)
+
+Plan only. Live md5s (prosrc, CRLF to LF), read on 2026-12-05:
+- switchboard_record_run_outcome(uuid,jsonb) 04c20e7695ce2d2a4f3cc4051a609189 (269)
+- switchboard_record_code_review(uuid,jsonb) f32ab8c93b1630bd42dbd8344f26c72b (269)
+- switchboard_check_results_gone(uuid,text) 34e7d70142cec3139cf13f7de813df2d (270, called, not replaced)
+- switchboard_record_code_diff(uuid,jsonb) 4d7fb569bebba98a25436e07053c8c52 (not changed)
+- the three the held reads migration guards are unchanged since s11b (e4dd3f25..., 759e55a3..., 7d14ad46...).
+
+**Ships now: items 1, 3, 4 and 5.** Item 2 rides with the held reads deploy.
+
+### 1. The removal page in plain words (ships now; front end only, no migration, no function deploy)
+
+- Where: the words Alex saw come from `src/switchboard/runs/simulation.js` only.
+  - "Find kept class." and "Validate removal." are the `codeWords` fallback, because SIM_TEXTS has no entry for
+    find_kept_class or validate_removal.
+  - Line 61: the type_count text "... less any find_kept_class found already gone ...".
+  - Line 981: a run summary starting "find_kept_class found nothing left ...".
+- A real run page takes its step words from the module's manifest (RunPage.jsx line 565; the code shows in
+  monospace only when the manifest has no text). Those words are built in the switchboard repo (Q3).
+- Change:
+  - add SIM_TEXTS for find_kept_class: "Check production for the temporary class, its test class and the Id file
+    this run removes, and list any that are already gone." The Id-file-only page says "the Id file".
+  - add SIM_TEXTS for validate_removal: "Check that removing the class and its test class would succeed in
+    production, running the named tests. Nothing is removed yet."
+  - type_count: "You type how many of them are still there, at most N (...). The first step lists any already
+    gone; anything else stops with nothing changed."
+  - the summary: "Nothing was left in production: the class, its test class and the Id file were already gone."
+  - The three comments that name the code stay (they are for developers).
+- Files: simulation.js, simulation.test.js, RunPage.test.jsx (line 399 pins the old sentence).
+- Limits: none added or removed.
+
+### 2. Revision 5's label rule (HELD with the reads deploy; front end only)
+
+- Where: `src/switchboard/readLabel.js` (s11b, in ec7139f).
+- Change:
+  - drop the GROUP BY exception (the `groups` set and its parsing). A grouped field now returns its values.
+  - the aggregates are COUNT(), SUM, AVG, MIN and MAX. COUNT_DISTINCT stays only if Alex says so (Q1).
+  - Id, CreatedDate and LastModifiedDate stay counts-only.
+  - the comment cites revision 5 section 9 and the IWH example, now "Returns record values: actblue__APIID__c".
+- Files:
+  - readLabel.test.js: IWH expects record values; the other GROUP BY cases flip.
+  - ApproveFixture.jsx and ApproveFixture.test.jsx: "Duplicate API ids" and "Plans by month" become record values.
+  - ApprovePage.test.jsx: queries 2 and 3 of READ_PROD become record values.
+  - .claude/skills/salesforce-workflow/SKILL.md: drop "and fields that are also in its GROUP BY".
+  - sf-diagnose SKILL.md: no change ("a COUNT() or a GROUP BY count" stays good advice; the page tags it).
+  - mcp/index.ts: checked, states no GROUP BY rule; no change.
+- The held migration is untouched: the label is page-only and never refuses.
+- Limits: none. The label is never a refusal (revision 5).
+- **Keeping it held (Q2).** readLabel and the approve page are front end, which deploys on any push to main, and
+  the s11b page is already in ec7139f on this branch. A Checkpoint names only the migration and function paths,
+  so it carries neither. Item 1's front end, though, ships only when main gets this branch's front end, and that
+  brings the reads page with it.
+
+### 3. still_left recomputed after Check results (ships now; migration, runner and mcp deploys)
+
+- Where: `switchboard_record_run_outcome` (269) writes still_left {class, id_file} from three reads. Its
+  264 carry-forward reads the same. None calls `switchboard_check_results_gone`, which the queue, consume and retry
+  functions (270) do. A Check results run (sf_run, phase check_results) records no outcome, because outcomeOf
+  covers only write and check. So the stored still_left goes stale once Check results passes.
+- Live: six logic dataop requests carry still_left, all {class:false, id_file:false}. None is stale, so no backfill
+  is needed (Q4).
+- Change:
+  - the migration replaces record_run_outcome (md5 guard 04c20e76...). Its still_left reads and the carry-forward
+    add `and not public.switchboard_check_results_gone(d.id, 'class')` and the same for 'id_file';
+  - a new `switchboard_refresh_still_left(p_run_id uuid)`, security definer, granted to service_role only, nothing
+    to anon or authenticated. For a finished, passed check_results run, it recomputes the logic request's
+    outcome.still_left the same way and returns it. Otherwise it returns null and changes nothing;
+  - runner core.ts /result: after finishRun, for a check_results phase it calls the deps hook. A refusal or
+    missing function is noted in the reply; a transient error is retried, as recordOutcome is. index.ts gets the
+    hook;
+  - mcp/index.ts: the "still_left can be stale after Check results" text goes; mcp/index.test.mjs lines ~376-384
+    follow.
+- Limits: none added or removed. still_left only gets more accurate.
+- Tests: runner core.test.mjs (passed run refreshes; failed run doesn't; a missing function is noted), mcp
+  index.test.mjs, and the new SQL test 6 (below).
+
+### 4. A clear message when Reviewed comes before the diff (ships now; switchboard-run-pages deploy)
+
+- Where: CodeReviewPage.jsx already greys Reviewed until the diff arrives (`WAITING_DIFF`). The server's /review
+  (switchboard-run-pages core.ts handleReview) doesn't check, so a stale page reaches 269's constraint
+  `switchboard_code_reviews_reviewed_has_diff` and gets the generic error.
+- Change:
+  - handleReview, when answer is reviewed, commit_full is set and diff is null: 409 "The desktop helper's diff
+    hasn't reached Alfred yet. Wait for it to appear on this page, then click Reviewed again. Nothing was
+    recorded.";
+  - index.ts answerReview maps the constraint's 23514 to the same words, as a backstop for a diff race.
+- No migration. The constraint stays.
+- Limits: none new; the refusal already exists, with clearer words.
+- Tests: switchboard-run-pages core.test.mjs (both paths); CodeReviewPage.test.jsx shows the server's words.
+
+### 5. code_diff's repo required (ships now; migration, mcp and runner deploys)
+
+- Where:
+  - runner index.ts lines 189-194: codeDiffsPending maps a missing repo to null;
+  - core.ts lines 149 and 709 type it `string | null`;
+  - `switchboard_record_code_review` (269) doesn't require it;
+  - codeReviewProblems (runContract.js line 2052, used by the MCP tool) doesn't check it.
+- Live:
+  - one open review has no commit_full and a repo;
+  - three reviewed rows have no diff: two with a repo, one with null;
+  - no review with a full commit lacks a repo.
+- Change:
+  - codeReviewProblems: "Add repo: the client repo's absolute folder, as `sb project add` registered it" when
+    repo isn't a string of 1 to 240 characters (codeDiffProblem's rule);
+  - the migration replaces record_code_review (md5 guard f32ab8c9...) to refuse the same;
+  - runner index.ts: codeDiffsPending leaves out a review with no repo, which affects only old rows (Q5);
+  - core.ts types become `repo: string`;
+  - the simulation's review scenarios get a repo if any lacks one.
+- **Limit added: repo required, 1 to 240 characters, on record_switchboard_code_review.** It blocks a code review
+  recorded with no repo, or one longer than 240 characters. No live open review is affected.
+- Tests: runContract.test.js, simulation.test.js (review scenarios), switchboard-runs.test.mjs, runner
+  core.test.mjs, mcp index.test.mjs if the description changes, and SQL test 6.
+
+### The migration and test (ship now, separate from the reads)
+
+- `supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql`, numbered at s13b's database step:
+  - md5 guards on record_run_outcome and record_code_review;
+  - the two replacements and the new refresh function, granted explicitly, nothing to anon;
+  - a smoke check that undoes itself;
+  - `select public.platform_check_conformance()`.
+- `supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql`: undoes itself and returns a results row. It checks:
+  - still_left false after a passed Check results run;
+  - unchanged after a failed one;
+  - a review with no repo refused.
+- The reads migration stays _pending_ and keeps its own number for s12. If both are numbered, this one is numbered
+  first because it ships first.
+- Database items at s13b's database step:
+  - db:fn:switchboard_record_run_outcome, db:fn:switchboard_record_code_review,
+    db:fn:switchboard_refresh_still_left;
+  - db:table:switchboard_run_requests, db:table:switchboard_code_reviews;
+  - db:deploy.
+- Deploys in order: the migration, then switchboard-runner, mcp and switchboard-run-pages.
+
+### Left alone
+
+The stale consumed sf_dataop and sf_datawrite actions (retired kinds).
+
+### Questions for Alex (s13)
+
+- Q1. Revision 5 names COUNT(), SUM, AVG, MIN and MAX. Is COUNT_DISTINCT also counts-only, or does it return
+  record values? I'd keep it counts-only, since it returns a number.
+- Q2. Items 1 and 2 are both front end, and the reads page is already in ec7139f. Pushing item 1 to main means a
+  Finish, which also deploys the reads page before 7b.2 is ready. Options:
+  (a) item 1 waits for the reads Finish (my suggestion: the simulation words are only Alex's test page);
+  (b) Finish now, and the approve page shows every read link as "queue it again" until s12 ships.
+  Items 3, 4 and 5 ship by Checkpoint either way: their changes are the migration and function paths.
+- Q3. The real run page's step words come from the switchboard module's manifest. Does the hub ask the switchboard
+  thread to use the same plain words for find_kept_class and validate_removal?
+- Q4. No backfill of still_left, since none is stale today. Agreed?
+- Q5. The one old reviewed row with no repo is left out of code_diff, not filled. Agreed?
+
+## s13b, s13c, s13d (-s13b-m8c3, -s13c-j2v7, -s13d-w6p4): the five fixes built, held with the reads
+
+Answers: Q1 COUNT_DISTINCT is counts only; Q2 nothing ships now, all of it goes live with the reads at s12; Q3 the
+manifest's words are 7b.2's; Q4 no backfill; Q5 the old repo-less review is left out of code_diff. s13b and s13c each
+stopped at the plan guard (the contract file outside the scope; then the _pending_ migration's tables not under SQL);
+s13d finished.
+
+- Item 1 (simulation.js): find_kept_class "Check production for <what this run removes>, and list any that are already
+  gone."; validate_removal "Check that removing the class X and its test class Y would succeed in production, running
+  the named tests. Nothing is removed yet."; type_count "You type how many of them are still in production, at most N
+  (...)"; the already-gone summary without the code. Tests in simulation.test.js and RunPage.test.jsx.
+- Item 2 (readLabel.js): the GROUP BY exception gone (revision 5); IWH reads "Returns record values:
+  actblue__APIID__c". readLabel, ApprovePage and ApproveFixture tests, the fixture's comment, and the salesforce-workflow
+  skill (2026-12-05a: the label rule, EntityDefinition and FieldDefinition lookups).
+- Contract copy (docs/7b-run-contract.md): revision 5 in the title and its line; section 9's label bullet and the
+  SELECT-only bullet; the IWH example's label.
+- Item 3:
+  - the migration's record_run_outcome counts switchboard_check_results_gone in its three still_left reads and 264's
+    carry-forward;
+  - new switchboard_refresh_still_left(uuid), service role only, recomputes the logic request's still_left (and its
+    removal pages') after a Check results run; refreshed false when there is no outcome or the run didn't pass;
+  - the runner's /result calls it for a check_results phase, before the status. A refusal is noted, a missing function
+    is noted, anything else gets a 503 retry. The reply carries still_left;
+  - mcp: the "may name what Check results already removed" text replaced.
+- Item 4 (switchboard-run-pages): /review answers 409 no_diff in plain words when Reviewed comes before the diff; the
+  constraint's 23514 maps to the same words.
+- Item 5: codeReviewProblems and record_code_review require repo (1 to 240); answered reviews are exempt on the page;
+  the runner's code_diff skips reviews with no repo (index.ts and core.ts), typed string; the mcp description says so.
+- Migration `_pending_sb3_runpages-w4p_still_left_repo.sql` (md5 guards 04c20e76…, f32ab8c9…, 34e7d701…; refuses if
+  refresh_still_left exists; smoke check; conformance) and test 6, written, not queued, not claimed.
+- Limits added: repo required, 1 to 240 characters, on record_switchboard_code_review (tool and database; blocks a
+  review with no repo or a longer one); Reviewed before the diff refused in words (already refused by the constraint).
+  Removed: none. Labels never refuse.
+- Tests: functions 424 of 424; app 4,329 passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -601,21 +788,36 @@ and so are aggregates, Id, CreatedDate and LastModifiedDate (flagged to the hub)
 | s10d (to the report) | 16:49:40 | 16:51:49 | 2m 09s |
 | s11 (to the report) | 17:12:03 | 17:15:01 | 2m 58s |
 | s11b (to the report) | 17:17:52 | 17:36:59 | 19m 07s |
+| s13 (to the report) | 05:28:07 | 05:33:26 | 5m 19s |
+| s13b (to the plan guard stop) | 05:35:00 | 05:38:01 | 3m 01s |
+| s13c (to the plan guard stop) | 05:43:25 | 05:48:33 | 5m 08s |
+| s13d (to the report) | 05:55:27 | 06:02:21 | 6m 54s |
 
 ## Next step's scope
 
-s12 (sb3_runpages-w4p-s12), the reads database step and deploy. HELD until the hub says 7b.2's reads are ready. In order:
-1. Ask Alex for gitsync, then a drift check (any migration touching these tables or functions means re-planning).
-2. Number the migration with claims.cmd number-migration, then write the numbered file, delete the _pending_ one, and put the number in test 5's header.
-3. Claim db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_actions_guard, db:fn:switchboard_take_sf_result, db:table:switchboard_actions, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log and db:deploy.
-4. Check the md5s live again.
-5. Queue the migration, and once it is applied, queue test 5 with --test.
-6. Deploy switchboard-runner, then mcp, right after the migration: the old runner would still write production_full_data.
-7. Run the app build, then ask for a Checkpoint.
+s12 (sb3_runpages-w4p-s12), the database step and deploys for the reads and s13. HELD until the hub says 7b.2's reads
+are ready. In order:
+1. Ask Alex for gitsync, then a drift check: any migration or function change touching these tables or functions
+   means re-planning.
+2. Number both migrations with claims.cmd number-migration, one at a time: reads first, then still_left_repo. Write
+   the numbered files, delete the _pending_ ones, and put the numbers in test 5's and test 6's headers.
+3. Claim:
+   - db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_actions_guard, db:fn:switchboard_take_sf_result;
+   - db:fn:switchboard_record_run_outcome, db:fn:switchboard_record_code_review, db:fn:switchboard_refresh_still_left;
+   - db:table:switchboard_actions, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log,
+     db:table:switchboard_run_requests, db:table:switchboard_code_reviews;
+   - db:deploy.
+4. Check the md5s live again:
+   - the reads: e4dd3f25…, 759e55a3…, 7d14ad46…;
+   - still_left_repo: 04c20e76…, f32ab8c9…, 34e7d701….
+5. Queue reads, then still_left_repo. Once each is applied, queue its test with --test (5, then 6).
+6. Deploy switchboard-runner, mcp and switchboard-run-pages straight after the migrations. The old runner would still
+   write production_full_data, and wouldn't refresh still_left.
+7. Run the app build, then ask for a Checkpoint naming the migration and function paths.
 
-- create: supabase/migrations/<NNN>_sb3_runpages-w4p_reads.sql (numbered by claims.cmd)
-- update: supabase/tests/sb3_runpages-w4p/5_reads_test.sql (its number in the header), docs/progress-sb3_runpages-w4p.md
-- delete: supabase/migrations/_pending_sb3_runpages-w4p_reads.sql
-- deploy: switchboard-runner, mcp
-- SQL: the numbered migration (switchboard_actions, switchboard_sf_results, switchboard_sf_read_log; functions switchboard_sf_read_payload_ok, switchboard_actions_guard, switchboard_take_sf_result), then test 5 with --test
-- Estimated run: 20m + approvals
+- create: supabase/migrations/<NNN>_sb3_runpages-w4p_reads.sql, supabase/migrations/<NNN+1>_sb3_runpages-w4p_still_left_repo.sql (numbered by claims.cmd)
+- update: supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql (their numbers in the headers), docs/progress-sb3_runpages-w4p.md
+- delete: supabase/migrations/_pending_sb3_runpages-w4p_reads.sql, supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql
+- deploy: switchboard-runner, mcp, switchboard-run-pages
+- SQL: switchboard_actions, switchboard_sf_results, switchboard_sf_read_log, switchboard_run_requests, switchboard_code_reviews, switchboard_runs, switchboard_run_links (the two numbered migrations, then tests 5 and 6 with --test)
+- Estimated run: 30m + approvals

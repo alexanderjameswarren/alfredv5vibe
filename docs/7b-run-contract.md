@@ -1,4 +1,4 @@
-# Switchboard 3.0 phase 7b: the run contract (approved Dec 4, 2026; revision 4)
+# Switchboard 3.0 phase 7b: the run contract (approved Dec 4, 2026; revision 5)
 
 The build copy of design doc section 7b.0, with every amendment folded in. Both 7b build threads build against this file: sb3_runpages-w4p (alfred-v5, 7b.1) and the switchboard 7b.2 thread. Neither thread changes this contract without the hub (switchboard3_design-g2x).
 
@@ -7,6 +7,8 @@ Revision 2 (Dec 4, hub message switchboard3_design-g2x-m1): 7b.1's field names a
 Revision 3 (Dec 4, from the audit's s14): two more code checks in section 7; the PIN baseline under "Fewer PINs"; section 13, the large Id file test for 7b.3; what the page shows (queries in full, not sf commands) under "Every org alike".
 
 Revision 4 (Dec 4, hub message switchboard3_design-g2x-m3, answering 7b.1's s7): option B's resend takes a fresh backup (section 6); the logic run's three requests are three page phases built in 7b.1, the job Id lives on the request's outcome, and a passed Check results marks what it removed as gone (section 7); 7b.1's three narrow rules accepted (section 14).
+
+Revision 5 (Dec 5, hub message switchboard3_design-g2x-m12, answering 7b.1's results): the read label rule corrected (a grouped field returns values); describes and the object list removed, with field lookups by SELECT on EntityDefinition and FieldDefinition (section 9); the IWH example's label corrected.
 
 ## The rule
 
@@ -87,7 +89,8 @@ Existing names are kept where they already work: `operation.object` (the object)
 ## 9. Reads by link
 
 - A read is `{alias, production, queries: [{label, soql}]}`, 1 to 10 queries, unique labels of at most 60 characters, each query a SELECT of at most 20,000 characters, the payload at most 100,000. Any valid SELECT, relationship fields, GROUP BY, HAVING and aggregates included. The page shows each query in full.
-- The page labels each query: "Counts only" when its SELECT list is only COUNT(), aggregates, Id, CreatedDate or LastModifiedDate; otherwise "Returns record values: <the fields>". A label, never a refusal.
+- The page labels each query: "Counts only" when the SELECT list holds only COUNT(), other aggregates (SUM, AVG, MIN, MAX), Id, CreatedDate or LastModifiedDate. Any other field returns its values, grouped fields included: a field in GROUP BY comes back as one value per group, so it is a record value. Those queries read "Returns record values: <the fields>". A label, never a refusal.
+- Reads are SELECT only. Describes and the object list are removed as read kinds. A field or object lookup is a SELECT on EntityDefinition or FieldDefinition; 7b.2's helper must allow those queries.
 - Results expire after 10 minutes and come back once. On a vaulted org one read is one Teller request (one PIN).
 - Org setup: the read level goes from orgs.json and sb org (7b.2) and from the org-setup link (7b.1). The org-setup link sends no vault or domain settings; vaulted adds stay in the terminal.
 - C3: switchboard_issue_link no longer issues the retired data-run kinds (sf_dataop, sf_datawrite, sf_read_prod_data); their tools, approve-page renderers and runner kinds go. sf_dataquery stays.
@@ -134,4 +137,4 @@ Baseline before 7b.2 (prod_auth, Dec 4): the first pre-check through the Teller 
 - Common Defense 2: update actblue__Data__c; selected_by ids (about 23); values one {actblue__ReprocessDonation__c: true}; check separate, with diagnosis's query for status and Gift_Transaction__c.
 - Common Defense 3: logic on GiftTransaction; class.input the class's own query with the CreatedDate window and "Id NOT IN (...128 Ids...)"; steps Unpaid, link, Paid; batch_size as diagnosis decides. The existing actblue_link_installments_batch is removed first by an sb prod destructive deploy.
 - IWH P7, two runs: (1) update actblue__Data__c, values per_row (Id, actblue__opportunityid__c), 40 rows; (2) delete Opportunity, selected_by ids (40).
-- IWH verification: one read of 8 queries, including "SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1", labelled "Counts only".
+- IWH verification: one read of 8 queries, including "SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1", labelled "Returns record values: actblue__APIID__c" (it returns each duplicated API Id).

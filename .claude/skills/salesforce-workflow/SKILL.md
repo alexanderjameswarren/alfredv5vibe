@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-12-04a (a logic run's three phases, and finish()'s email as the cue for Check results; code reviews take the full commit and the helper's diff)
+Skill version: 2026-12-05a (reads by SELECT, labelled by contract revision 5: a grouped field returns record values; field lookups by SELECT on EntityDefinition and FieldDefinition)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -665,16 +665,17 @@ tools and `sf data` in every CLI session.
   before anything is read.
 - **There are no read levels.** The old levels (`objects`, `metadata`, `ids`,
   `data`), the structured filters, `group_by`, the describes and PRODUCTION FULL
-  DATA are gone, and so is the `level` in org setup. A describe or the object
-  list is not a read now: use the repo's metadata or ask Alex.
+  DATA are gone, and so is the `level` in org setup. Reads are SELECT only: a
+  field or object lookup is a SELECT on EntityDefinition or FieldDefinition
+  (the helper allows those), or use the repo's metadata.
 - **Every read is approved by Alex's click.** The page shows the org once in its
   production or sandbox banner. Then it shows each query, numbered with its
   label, with its SELECT in full and a tag:
   - **Counts only** when the SELECT list holds only COUNT(), aggregates (SUM, AVG,
-    MIN, MAX, COUNT_DISTINCT), Id, CreatedDate, LastModifiedDate, and fields
-    that are also in its GROUP BY;
-  - **Returns record values: <the fields>** otherwise. Subqueries, TYPEOF and
-    FIELDS() always return record values.
+    MIN, MAX, COUNT_DISTINCT), Id, CreatedDate and LastModifiedDate;
+  - **Returns record values: <the fields>** for any other field, grouped
+    fields included: a field in GROUP BY comes back as one value per group.
+    Subqueries, TYPEOF and FIELDS() always return record values.
   The tag is a label for Alex, never a refusal.
 - **The limits:** the kill switch (`sf_reads_enabled`), a budget of 20 reads per
   10 minutes and 200 a day, and 1,000 rows a query.
@@ -685,7 +686,8 @@ tools and `sf data` in every CLI session.
   Salesforce's status and error code. The read log keeps each query's label,
   its approved SELECT, its row count and any error, never rows.
 - **Ask the least that answers the question, and put the queries a hypothesis
-  needs in one read:** a COUNT() or a GROUP BY count first, then Ids with their
+  needs in one read:** a COUNT() first (a GROUP BY count shows each group's
+  value, so it returns record values), then Ids with their
   dates, then only the fields a hypothesis needs, with a LIMIT. Prefer a query
   the page tags Counts only. Whatever Claude reads stays in the chat
   history, so summarise rather than repeat rows, and for names, emails or amounts

@@ -418,6 +418,11 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   const rv = registered.find((r) => r.name === "record_switchboard_code_review");
   assert.deepEqual(Object.keys(rv.cfg.inputSchema).sort(), ["request_id", "review"]);
   assert.match(rv.cfg.description, /never send status, acks or answers/);
+  // s13 (item 5): repo is required; (item 3): still_left counts Check results, never "may name what it removed".
+  assert.match(rv.cfg.description, /repo \(required: the client repo's absolute folder the desktop helper diffs in, 1 to 240 characters\)/);
+  const qr = registered.find((r) => r.name === "queue_switchboard_run_request");
+  assert.match(qr.cfg.description, /the runner recomputes outcome\.still_left once Check results finishes, so still_left counts it too/);
+  assert.doesNotMatch(qr.cfg.description, /may name what Check results already removed/);
 });
 
 test("dataop_link-k7d: queue_switchboard_sf_dataquery takes sb's arguments, says only the click runs it and where counts are", () => {

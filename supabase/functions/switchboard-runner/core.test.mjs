@@ -3028,6 +3028,61 @@ test("7b.1 s9: a phase's findings go on its run row for the page; on another pha
   }
 });
 
+test("s13 (item 3): a finished Check results run refreshes still_left, before its status; other runs never call it", async () => {
+  const link = { ...LINK_ROW, action_id: "sr-start" };
+  const CR = { job: { status: "Completed", batches: 7, errors: 0 }, read_back: { matched: 45 }, removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], id_file: "deleted" };
+  const LEFT = { refreshed: true, request_id: "req-1", still_left: { class: false, id_file: false } };
+  const order = [];
+  const c = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, phase: "check_results" } } });
+  c.deps.refreshStillLeft = async (id) => (order.push(`refresh ${id}`), LEFT);
+  const setStatus = c.deps.setStatus;
+  c.deps.setStatus = async (...a) => (order.push("status"), setStatus(...a));
+  const res = await handle(srResult({ checks: undefined, check_results: CR }), c.deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.still_left, LEFT);
+  assert.deepEqual(order, ["refresh run-s", "status"]);
+  assert.equal(c.calls.outcomes, undefined);
+  // A failed Check results is refreshed too: the database decides (it returns refreshed false).
+  const failed = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, phase: "check_results" } } });
+  let calls = 0;
+  failed.deps.refreshStillLeft = async () => (calls++, { refreshed: false });
+  assert.equal((await handle(srResult({ ok: true, pass: false, checks: undefined, check_results: { ...CR, removed: [] } }), failed.deps)).status, 200);
+  assert.equal(calls, 1);
+  // Deploy and count and Start never call it.
+  for (const payload of [{ link_id: LINK_ID, phase: "deploy_count" }, { link_id: LINK_ID }]) {
+    const f = srFakes({ link: payload.phase ? link : LINK_ROW, request: LOGIC_REQ, action: { payload } });
+    let n = 0;
+    f.deps.refreshStillLeft = async () => (n++, LEFT);
+    const r = await handle(srResult(payload.phase ? { checks: undefined } : { checks: undefined, write: { changed: 0, input: "ids", id_file: "left" } }), f.deps);
+    assert.equal(r.status, 200);
+    assert.equal(n, 0, JSON.stringify(payload));
+    assert.equal((await r.json()).still_left, undefined);
+  }
+});
+
+test("s13 (item 3): still_left refused or missing is noted on the run; anything else is retried, the action kept", async () => {
+  const link = { ...LINK_ROW, action_id: "sr-start" };
+  const CR = { removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], id_file: "deleted" };
+  const run = (err) => {
+    const f = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, phase: "check_results" } } });
+    f.deps.refreshStillLeft = async () => { throw Object.assign(new Error("switchboard_refresh_still_left: run x is not a Check results run. Nothing was changed."), { code: err }); };
+    return handle(srResult({ checks: undefined, check_results: CR }), f.deps).then(async (res) => ({ res, body: await res.json(), f }));
+  };
+  let { res, body, f } = await run("55000");
+  assert.equal(res.status, 200);
+  assert.equal(body.still_left, null);
+  assert.match(f.calls.finished.at(-1).summary, /\(still_left refused \(55000\): /);
+  ({ res, f } = await run("PGRST202"));
+  assert.equal(res.status, 200);
+  assert.match(f.calls.finished.at(-1).summary, /switchboard_refresh_still_left is missing or not granted/);
+  ({ res, body, f } = await run("08006"));
+  assert.equal(res.status, 503);
+  assert.equal(body.retry, true);
+  assert.match(body.error, /^still_left: /);
+  assert.deepEqual(f.calls.status ?? [], []);
+});
+
 test("7b.1 s9 (contract 12): a phase is handed out only to a helper that lists it; an unknown phase never", async () => {
   const pick = (payload, phases) => {
     const f = srFakes({ request: LOGIC_REQ });
@@ -3070,6 +3125,10 @@ test("7b.1 s9 (contract 11): /pending lists the reviews waiting on the helper's 
   const down = await (await handle(helper("pending"), deps, PENDING_NOW)).json();
   assert.deepEqual(down.code_diff, []);
   assert.equal(down.ok, true);
+  // s13 (item 5): a review with no repo (recorded before it was required) is never handed out.
+  deps.codeDiffsPending = async () => [...waiting, { review_id: "1f1e2d3c-4b5a-4987-a654-3210fedcba98", repo: null, commit: "a".repeat(40) },
+    { review_id: "2f1e2d3c-4b5a-4987-a654-3210fedcba98", repo: "  ", commit: "b".repeat(40) }];
+  assert.deepEqual((await (await handle(helper("pending"), deps, PENDING_NOW)).json()).code_diff, waiting);
 });
 
 test("7b.1 s9 (contract 11): POST /code-diff with the pickup key stores the diff; its shape, size and the database's refusals answered", async () => {

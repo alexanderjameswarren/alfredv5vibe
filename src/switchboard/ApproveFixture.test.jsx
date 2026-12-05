@@ -113,8 +113,8 @@ test('dev server: /approve-fixture/sf_read shows each query in full with its tag
   expect(org).toHaveTextContent(/production, read only/i);
   expect(screen.getByText('SF READ ON demo-prod (PRODUCTION): 4 QUERIES')).toBeInTheDocument();
   expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveTextContent('Counts only');
-  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Counts only');
-  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Counts only');
+  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Returns record values: actblue__APIID__c');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Returns record values: CALENDAR_MONTH(CreatedDate)');
   expect(screen.getByTestId('approve-sf-query-4-tag')).toHaveTextContent('Returns record values: Name, Amount__c, Contact__r.Email');
   expect(screen.getByTestId('approve-sf-query-4-soql').textContent).toContain('\nFROM Demo_Plan__c\n');
   expect(screen.queryByText(/production full data/i)).toBeNull();

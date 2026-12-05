@@ -37,9 +37,10 @@ export type Deps = {
   rpcAsUser: (jwt: string, fn: string, args: Record<string, unknown>) => Promise<DbResult>;
   /**
    * The service role, only for the code review answer (250 reserves it): appends the answer and merges the acks, only
-   * if the review is unchanged since it was read; says whether it did.
+   * if the review is unchanged since it was read; says whether it did, or "no_diff" when 269's
+   * switchboard_code_reviews_reviewed_has_diff refused it (the diff hadn't arrived; 7b.1 s13 item 4).
    */
-  answerReview: (reviewId: string, patch: { status: string; acks: Record<string, unknown>; answer: Record<string, unknown> }) => Promise<boolean>;
+  answerReview: (reviewId: string, patch: { status: string; acks: Record<string, unknown>; answer: Record<string, unknown> }) => Promise<boolean | "no_diff">;
   now?: () => Date;
 };
 
@@ -192,6 +193,8 @@ const pretendOf = (preview: unknown) => simulationOf(preview) && isObject((previ
   && isObject(((preview as Record<string, unknown>).request as Record<string, unknown>).pretend);
 
 const ANSWERS = new Set(["reviewed", "question", "changes_required"]);
+/** 7b.1 s13 (item 4): Reviewed before the desktop helper's diff arrived, in words, not the constraint's. */
+export const NO_DIFF_YET = "The desktop helper's diff hasn't reached Alfred yet. Wait for it to appear on this page, then click Reviewed again. Nothing was recorded.";
 const ANSWER_WORDS: Record<string, string> = { reviewed: " reviewed", question: " question", changes_required: " changes required" };
 
 async function handleReview(
@@ -240,10 +243,15 @@ async function handleReview(
     if (!d || d.answer !== "running" || d.panel !== true || d.helper !== true) {
       return reply({ ok: false, error: "the desktop is not ready (panel and helper running). Nothing was sent." }, 409);
     }
+    // 7b.1 s13 (item 4): a review taken at a full commit is reviewed only with its diff (269's constraint).
+    if (typeof review.commit_full === "string" && review.commit_full && (review.diff === null || review.diff === undefined)) {
+      return reply({ ok: false, error: NO_DIFF_YET, code: "no_diff" }, 409);
+    }
   }
   const at = (deps.now?.() ?? new Date()).toISOString();
   const status = answer === "question" ? "open" : answer;
   const done = await deps.answerReview(String(review.id), { status, acks, answer: { kind: answer, text, at } });
+  if (done === "no_diff") return reply({ ok: false, error: NO_DIFF_YET, code: "no_diff" }, 409);
   if (!done) return reply({ ok: false, error: "this review changed while you answered; reload it." }, 409);
   const linkId = String(p.link_id);
   const simulated = simulationOf(p);

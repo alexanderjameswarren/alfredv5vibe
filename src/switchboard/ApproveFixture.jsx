@@ -49,6 +49,8 @@ const dqHeadline = (p) => {
 };
 
 // 7b.1 s11: sf_read samples, {alias, production, queries: [{label, soql}]}. Invented objects and values.
+// s13 (contract revision 5): the IWH duplicates and the by-month count select a grouped field, so both read
+// "Returns record values"; only the plain COUNT() is Counts only.
 const IWH_DUPLICATES = 'SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null ' +
   'GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1';
 export const SAMPLE_READS = {

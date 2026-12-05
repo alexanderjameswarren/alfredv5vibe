@@ -3,7 +3,7 @@ import { readLabel } from "./readLabel";
 const COUNTS = "Counts only";
 const UNREADABLE = "Returns record values: (could not read the field list)";
 
-describe("readLabel (7b.1 s11, Q5)", () => {
+describe("readLabel (7b.1 s11; s13, contract revision 5)", () => {
   test("COUNT() and COUNT(x) are counts only", () => {
     expect(readLabel("SELECT COUNT() FROM Contact")).toBe(COUNTS);
     expect(readLabel("SELECT COUNT(Id) FROM Contact WHERE Email = null")).toBe(COUNTS);
@@ -21,24 +21,29 @@ describe("readLabel (7b.1 s11, Q5)", () => {
     expect(readLabel("SELECT id, createddate FROM Contact")).toBe(COUNTS);
   });
 
-  test("the contract's IWH verification example: a field grouped on is counts only", () => {
+  test("revision 5: the IWH verification example returns record values, the API Id it groups on", () => {
     expect(readLabel("SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1"))
-      .toBe(COUNTS);
-    expect(readLabel("SELECT Status__c, COUNT(Id) n FROM Contribution__c WHERE CreatedDate = LAST_N_DAYS:30 GROUP BY Status__c"))
-      .toBe(COUNTS);
-    expect(readLabel("SELECT CALENDAR_MONTH(CreatedDate) m, COUNT(Id) FROM Contribution__c GROUP BY CALENDAR_MONTH(CreatedDate)"))
-      .toBe(COUNTS);
-    expect(readLabel("SELECT Account.Type, Stage__c, COUNT(Id) FROM Opportunity GROUP BY Account.Type, Stage__c HAVING COUNT(Id) > 1 ORDER BY Stage__c"))
-      .toBe(COUNTS);
-    expect(readLabel("SELECT LeadSource, COUNT(Id) FROM Lead GROUP BY ROLLUP(LeadSource)")).toBe(COUNTS);
+      .toBe("Returns record values: actblue__APIID__c");
   });
 
-  test("a field not grouped on returns record values, named", () => {
+  test("revision 5: a grouped field returns its values, one per group", () => {
+    expect(readLabel("SELECT Status__c, COUNT(Id) n FROM Contribution__c WHERE CreatedDate = LAST_N_DAYS:30 GROUP BY Status__c"))
+      .toBe("Returns record values: Status__c");
+    expect(readLabel("SELECT CALENDAR_MONTH(CreatedDate) m, COUNT(Id) FROM Contribution__c GROUP BY CALENDAR_MONTH(CreatedDate)"))
+      .toBe("Returns record values: CALENDAR_MONTH(CreatedDate)");
+    expect(readLabel("SELECT Account.Type, Stage__c, COUNT(Id) FROM Opportunity GROUP BY Account.Type, Stage__c HAVING COUNT(Id) > 1 ORDER BY Stage__c"))
+      .toBe("Returns record values: Account.Type, Stage__c");
+    expect(readLabel("SELECT LeadSource, COUNT(Id) FROM Lead GROUP BY ROLLUP(LeadSource)")).toBe("Returns record values: LeadSource");
+  });
+
+  test("any other field returns record values, named", () => {
     expect(readLabel("SELECT Id, Email, Phone FROM Contact LIMIT 10")).toBe("Returns record values: Email, Phone");
-    expect(readLabel("SELECT Status__c, Name, COUNT(Id) FROM Contribution__c GROUP BY Status__c, Name"))
-      .toBe(COUNTS);
     expect(readLabel("SELECT Status__c, Amount__c, COUNT(Id) FROM Contribution__c GROUP BY Status__c"))
-      .toBe("Returns record values: Amount__c");
+      .toBe("Returns record values: Status__c, Amount__c");
+  });
+
+  test("a GROUP BY with only aggregates selected stays counts only", () => {
+    expect(readLabel("SELECT COUNT(Id), MAX(CreatedDate) FROM Contribution__c GROUP BY Status__c")).toBe(COUNTS);
   });
 
   test("relationship fields, toLabel and FORMAT return record values", () => {
