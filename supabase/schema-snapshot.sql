@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-03 20:17, through migration 268 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-04 17:08, through migration 270 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -9390,6 +9390,37 @@ COMMENT ON FUNCTION "public"."switchboard_cancel_run_link"("p_token" "text", "p_
 
 
 
+CREATE OR REPLACE FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") RETURNS boolean
+    LANGUAGE "sql" STABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+  select exists (
+    select 1
+      from public.switchboard_run_requests d
+      join public.switchboard_run_links l on l.request_id = d.id
+      join public.switchboard_actions a on a.user_id = d.user_id and a.kind = 'sf_run'
+                                       and a.payload->>'link_id' = l.id::text and a.payload->>'phase' = 'check_results'
+      join public.switchboard_runs r on r.action_id = a.id
+     where d.id = p_request_id
+       and (r.result->'pass') = 'true'::jsonb
+       and jsonb_typeof(r.result->'check_results') = 'object'
+       and case p_item
+             when 'class' then jsonb_typeof(r.result->'check_results'->'removed') = 'array'
+                               and (r.result->'check_results'->'removed') ? (d.request->'operation'->'class'->>'name')
+                               and (r.result->'check_results'->'removed') ? (d.request->'operation'->'class'->>'test_class')
+             when 'id_file' then (r.result->'check_results'->>'id_file') = 'deleted'
+             else false
+           end);
+$$;
+
+
+ALTER FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") IS '7b.1 s8 (contract 7): whether a passed Check results run of the logic request removed p_item: class (the class and its test class both in result.check_results.removed) or id_file (result.check_results.id_file deleted). Anything whose removal failed still counts as left.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."switchboard_consume_link"("p_token" "text", "p_fingerprint" "text") RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
@@ -9473,8 +9504,10 @@ begin
   if v_user is null then
     raise exception 'switchboard_consume_run_link: no signed-in user.' using errcode = '28000';
   end if;
-  if p_mode is null or p_mode not in ('approve', 'rerun') then
-    raise exception 'switchboard_consume_run_link: p_mode is approve or rerun.' using errcode = '22023';
+  -- 7b.1 (contract 7): check_results asks the desktop to check a finished logic run's results. s8: deploy_count is a
+  -- logic data operation's first request (deploy, the code checks, the count); its Approve is the second, Start.
+  if p_mode is null or p_mode not in ('approve', 'rerun', 'deploy_count', 'check_results') then
+    raise exception 'switchboard_consume_run_link: p_mode is approve, rerun, deploy_count or check_results.' using errcode = '22023';
   end if;
   -- Locks in the same order as switchboard_correct_run_request (the request, then its links), so the two never
   -- deadlock: of two clicks at once, the second waits and then sees the first one's use.
@@ -9516,9 +9549,10 @@ begin
                       where e->>'check' = c and e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false);
 
   -- The newest action for this link, and whether it never started (4.5): such a link counts as unused for the rerun
-  -- (Alex, s6b).
+  -- (Alex, s6b). 7b.1: never a Check results or (s8) a Deploy and count action, which run beside the write.
   select * into v_newest from public.switchboard_actions
    where user_id = v_user and kind = 'sf_run' and payload->>'link_id' = v_link.id::text
+     and coalesce(payload->>'phase', '') not in ('check_results', 'deploy_count')
    order by created_at desc, id desc limit 1;
   if v_newest.id is not null then
     select r.failure_reason into v_reason from public.switchboard_runs r
@@ -9531,14 +9565,61 @@ begin
   -- s12: a correction page's Approve runs its reruns, not the write, so for a write (base page dataop or undo) it is
   -- recorded like a rerun: the link stays unused, and approves the write once the reruns pass and the request is back
   -- on its base page. A pre-check's correction has no write to come: its Approve spends the link, as in 250.
-  v_as_rerun := p_mode = 'rerun' or (v_row.page = 'correction' and v_row.base_page in ('dataop', 'undo'));
+  v_as_rerun := p_mode = 'rerun' or (p_mode = 'approve' and v_row.page = 'correction' and v_row.base_page in ('dataop', 'undo'));
 
   if v_future then
     raise exception 'switchboard_consume_run_link: a check is dated in the future; the evidence is wrong. Nothing was approved.' using errcode = '55000';
   end if;
-  if p_mode = 'approve' then
+  -- 7b.1 s8: Deploy and count passes Approve's gates (an unused link, the checks in date and in use, the reviewed
+  -- class), with no count.
+  if p_mode in ('approve', 'deploy_count') then
     if v_link.used_at is not null then
       raise exception 'switchboard_consume_run_link: this link has already been used.' using errcode = '55000';
+    end if;
+    -- 7b.1 s8b (review of hub m4): once a removal page removed this logic run's class (or found it already gone),
+    -- neither Start (its class is gone) nor another Deploy and count (the removal would still read as done, so a
+    -- redeployed class could never be removed) runs on this request; a new logic request does.
+    if v_row.page = 'dataop' and v_logic
+       and exists (select 1 from public.switchboard_run_requests x
+                    where x.user_id = v_user and x.base_page = 'remove_temp_code'
+                      and (x.request->'removal_of'->>'request_id') = v_row.id::text
+                      and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (v_row.request->'operation'->'class'->>'name')))
+                           or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (v_row.request->'operation'->'class'->>'name'))))) then
+      raise exception 'switchboard_consume_run_link: a removal page already removed this logic run''s class; queue a new logic request. Nothing was approved.' using errcode = '55000';
+    end if;
+    if p_mode = 'deploy_count' then
+      if v_row.page <> 'dataop' or not v_logic then
+        raise exception 'switchboard_consume_run_link: Deploy and count is only for a logic data operation. Nothing was approved.' using errcode = '55000';
+      end if;
+      -- One at a time: a Deploy and count approved and unfinished (picked up, or within its 15 minutes) waits.
+      select a.id into v_other from public.switchboard_actions a
+       where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text
+         and a.payload->>'phase' = 'deploy_count'
+         and a.status = 'consumed' and (a.picked_up_at is not null or a.created_at >= now() - interval '15 minutes')
+       limit 1;
+      if v_other is not null then
+        raise exception 'switchboard_consume_run_link: Deploy and count is already running (action %); a second one waits for it. Nothing was approved.', v_other
+          using errcode = '55000';
+      end if;
+    elsif v_row.page = 'dataop' and v_logic and not (v_row.simulation and not v_row.pretend) then
+      -- Start: only once this link's newest Deploy and count passed (contract 7): pass true, each of the three code
+      -- checks reported and passed and none failed, and the count it found the request's. A plain simulation records no
+      -- run, so it has none to show.
+      if not exists (select 1 from public.switchboard_runs r
+                      where r.action_id = (select a.id from public.switchboard_actions a
+                                            where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text
+                                              and a.payload->>'phase' = 'deploy_count'
+                                            order by a.created_at desc, a.id desc limit 1)
+                        and (r.result->'pass') = 'true'::jsonb
+                        and (r.result->'deploy_count'->'count') = to_jsonb(v_row.total_count)
+                        and (select count(distinct c->>'check') from jsonb_array_elements(case when jsonb_typeof(r.result->'deploy_count'->'checks') = 'array'
+                                                                                               then r.result->'deploy_count'->'checks' else '[]'::jsonb end) c
+                              where c->>'check' in ('on_github', 'class', 'meta_xml') and (c->'pass') = 'true'::jsonb) = 3
+                        and not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(r.result->'deploy_count'->'checks') = 'array'
+                                                                                 then r.result->'deploy_count'->'checks' else '[]'::jsonb end) c
+                                         where (c->'pass') is distinct from 'true'::jsonb)) then
+        raise exception 'switchboard_consume_run_link: Start needs a passed Deploy and count first (every code check passed, and the count it found the request''s). Nothing was approved.' using errcode = '55000';
+      end if;
     end if;
     -- A request version is approved once, whichever of its links is clicked.
     if exists (select 1 from public.switchboard_run_links
@@ -9569,7 +9650,7 @@ begin
       raise exception 'switchboard_consume_run_link: the undo deadline has passed (%). No undo is offered.', coalesce(v_row.request->'undo_of'->>'deadline_reason', 'no deadline')
         using errcode = '55000';
     end if;
-    if v_row.page in ('dataop', 'undo', 'delete_test_data') and p_count is distinct from v_row.total_count then
+    if p_mode = 'approve' and v_row.page in ('dataop', 'undo', 'delete_test_data') and p_count is distinct from v_row.total_count then
       raise exception 'switchboard_consume_run_link: the count approved (%) is not the request''s count (%). Nothing was approved.', p_count, v_row.total_count
         using errcode = '55000';
     end if;
@@ -9621,9 +9702,12 @@ begin
          or exists (select 1 from unnest(array['rehearsal', 'tests', 'code_review']) k
                      where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
                                         where (e->>'check') = k and coalesce((e->>'voided')::boolean, false) = false and (e->>'commit') = v_commit))
-         or not exists (select 1 from public.switchboard_code_reviews
-                         where id::text = (v_row.request->'code_review'->>'review_id') and user_id = v_user
-                           and status = 'reviewed' and commit = v_commit) then
+         or not exists (select 1 from public.switchboard_code_reviews cr
+                         where cr.id::text = (v_row.request->'code_review'->>'review_id') and cr.user_id = v_user
+                           and cr.status = 'reviewed' and cr.commit = v_commit
+                           -- 7b.1 s9: with the full commit and the helper's diff (either order of the two files).
+                           and (not (to_jsonb(cr) ? 'commit_full')
+                                or (to_jsonb(cr)->>'commit_full' is not null and jsonb_typeof(to_jsonb(cr)->'diff') = 'object'))) then
         raise exception 'switchboard_consume_run_link: the logic run''s class at % was not both rehearsed and reviewed, or its code review is no longer reviewed. Nothing was approved.', v_commit
           using errcode = '55000';
       end if;
@@ -9639,9 +9723,15 @@ begin
       end if;
       select * into v_rm from public.switchboard_run_requests
        where id = (v_row.request->'removal_of'->>'request_id')::uuid and user_id = v_user for update;
-      select d.outcome_run_id is not null
-             and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
-                  or (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and coalesce((d.outcome ? 'job'), false)))
+      select ((d.outcome_run_id is not null
+               and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
+                    or (coalesce((d.outcome ? 'job'), false)
+                      -- 7b.1 s8 (contract 7): Start leaves the class for its job ({id, started_at}) until Check results.
+                      and (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) or jsonb_typeof(d.outcome->'job'->'id') = 'string'))))
+               -- 7b.1 s8b (hub m4): a Deploy and count that deployed the class, with no outcome recorded yet.
+               or public.switchboard_deploy_count_deployed(d.id))
+           -- 7b.1 s8: a passed Check results that removed the class and its test marks it gone.
+           and not public.switchboard_check_results_gone(d.id, 'class')
              and not exists (select 1 from public.switchboard_run_requests x
                               where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                                 and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -9649,6 +9739,7 @@ begin
                                      -- 263: or found already gone by an earlier removal page.
                                      or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
              d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
+           and not public.switchboard_check_results_gone(d.id, 'id_file')
              and not exists (select 1 from public.switchboard_run_requests x
                               where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                                 and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -9680,7 +9771,47 @@ begin
           using errcode = '55000';
       end if;
     end if;
+  elsif p_mode = 'check_results' then
+    -- 7b.1 (contract 7): Check results, on a logic data operation whose approved run ended with its batch job: this
+    -- link approved that run, and the request's recorded outcome is that run's, with a job. It changes no record, so
+    -- neither the checks' expiry nor the count applies; it reads the job, the read-back, the class and the Id file.
+    if v_row.page <> 'dataop' or not v_logic then
+      raise exception 'switchboard_consume_run_link: Check results is only for a logic data operation. Nothing was approved.' using errcode = '55000';
+    end if;
+    if v_link.used_at is null or v_link.action_id is null then
+      raise exception 'switchboard_consume_run_link: this link''s run was never approved, so there are no results to check. Nothing was approved.' using errcode = '55000';
+    end if;
+    if v_row.outcome_run_id is null
+       or not exists (select 1 from public.switchboard_runs r where r.id = v_row.outcome_run_id and r.action_id = v_link.action_id)
+       -- 7b.1 s8 (contract 7): the job Start recorded, {id, started_at}; Check results reads it by its Id.
+       or jsonb_typeof(v_row.outcome->'job') is distinct from 'object'
+       or jsonb_typeof(v_row.outcome->'job'->'id') is distinct from 'string' then
+      raise exception 'switchboard_consume_run_link: the logic run has no recorded outcome with its batch job; check results once it has ended. Nothing was approved.' using errcode = '55000';
+    end if;
+    -- One at a time: a Check results approved and unfinished (picked up, or within its 15 minutes) waits.
+    select a.id into v_other from public.switchboard_actions a
+     where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text
+       and a.payload->>'phase' = 'check_results'
+       and a.status = 'consumed' and (a.picked_up_at is not null or a.created_at >= now() - interval '15 minutes')
+     limit 1;
+    if v_other is not null then
+      raise exception 'switchboard_consume_run_link: Check results is already running (action %); a second one waits for it. Nothing was approved.', v_other
+        using errcode = '55000';
+    end if;
+    -- Once a Check results run has passed, there is nothing left to check.
+    if exists (select 1 from public.switchboard_actions a
+                 join public.switchboard_runs r on r.action_id = a.id
+                where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text
+                  and a.payload->>'phase' = 'check_results'
+                  and (r.result->'pass') = 'true'::jsonb) then
+      raise exception 'switchboard_consume_run_link: the results were already checked, and passed. Nothing was approved.' using errcode = '55000';
+    end if;
   else
+    -- s9 (contract 8): /rerun refuses a logic run (the page already does, D10); its checks are rerun by a new pre-check.
+    if v_row.base_page = 'dataop' and v_logic then
+      raise exception 'switchboard_consume_run_link: a logic run''s checks are not run again by /rerun; ask Claude to queue a new pre-check. Nothing was approved.'
+        using errcode = '55000';
+    end if;
     if not v_expired then
       raise exception 'switchboard_consume_run_link: the checks have not expired; there is nothing to run again.' using errcode = '55000';
     end if;
@@ -9757,6 +9888,7 @@ begin
   if v_row.simulation and not v_row.pretend then
     -- Q7: accepted, the link is spent, but no helper action and no run: the real logs never see a simulation. A
     -- simulation's Approve always spends its link (as 250), a correction's too: no evidence ever comes back for it.
+    -- 7b.1: a simulation's Check results (s8: and Deploy and count) changes only the desktop answer.
     update public.switchboard_run_links
        set used_at = case when p_mode = 'approve' then now() else used_at end,
            rerun_at = case when v_as_rerun then now() else rerun_at end,
@@ -9782,22 +9914,30 @@ begin
   end if;
 
   -- The approval: an sf_run, consumed at insert by the guard (248), carrying only the link id, and (s26) pretend: true
-  -- for a pretend request.
+  -- for a pretend request. 7b.1: a Check results action also carries phase check_results; s8: a Deploy and count
+  -- action, phase deploy_count.
   insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by)
   values (v_user, 'sf_run', v_row.project_code,
           jsonb_build_object('link_id', v_link.id::text)
+            || case when p_mode in ('check_results', 'deploy_count') then jsonb_build_object('phase', p_mode) else '{}'::jsonb end
             || case when v_row.pretend then jsonb_build_object('pretend', true) else '{}'::jsonb end,
-          left(coalesce(nullif(btrim(v_row.request->>'headline'), ''), 'Run page ' || v_row.page), 300), 'claude')
+          left(case p_mode when 'check_results' then 'Check results: ' when 'deploy_count' then 'Deploy and count: ' else '' end
+               || coalesce(nullif(btrim(v_row.request->>'headline'), ''), 'Run page ' || v_row.page), 300), 'claude')
   returning id into v_action;
-  -- A rerun on a link whose approval never started makes the link unused again (s6b), so once the rerun passes the
-  -- same link approves the data operation. A correction page's Approve (s12) is recorded the same way.
-  update public.switchboard_run_links
-     set used_at         = case when p_mode = 'approve' and not v_as_rerun then now() when v_stuck then null else used_at end,
-         action_id       = case when p_mode = 'approve' and not v_as_rerun then v_action else action_id end,
-         rerun_at        = case when v_as_rerun then now() else rerun_at end,
-         rerun_action_id = case when v_as_rerun then v_action else rerun_action_id end,
-         desktop         = p_desktop
-   where id = v_link.id;
+  if p_mode in ('check_results', 'deploy_count') then
+    -- 7b.1: the link stays as it is (used by the write, or s8 unused until Start); only the desktop answer is kept.
+    update public.switchboard_run_links set desktop = p_desktop where id = v_link.id;
+  else
+    -- A rerun on a link whose approval never started makes the link unused again (s6b), so once the rerun passes the
+    -- same link approves the data operation. A correction page's Approve (s12) is recorded the same way.
+    update public.switchboard_run_links
+       set used_at         = case when p_mode = 'approve' and not v_as_rerun then now() when v_stuck then null else used_at end,
+           action_id       = case when p_mode = 'approve' and not v_as_rerun then v_action else action_id end,
+           rerun_at        = case when v_as_rerun then now() else rerun_at end,
+           rerun_action_id = case when v_as_rerun then v_action else rerun_action_id end,
+           desktop         = p_desktop
+     where id = v_link.id;
+  end if;
   -- s26: a pretend run is still a simulation (its lines start SIMULATION); pretend says it has an action.
   return jsonb_build_object('consumed', true, 'simulated', v_row.simulation, 'pretend', v_row.pretend, 'link_id', v_link.id,
                             'mode', p_mode, 'action_id', v_action, 'as_rerun', v_as_rerun);
@@ -9808,7 +9948,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") IS 'Switchboard 3: Approve (p_mode approve) or "Run the pre-check and rehearsal again" (rerun) on a run page. Approves only when the link is the caller''s, not voided and (approve) unused, no other link of the same request version was used, the request is at the link''s version with the fingerprint the page showed, no check is dated in the future, the checks are within 24 hours of the oldest in use, copied ones included (not for an undo; a delete''s undo before its deadline), a data operation has every pre-check check (count, login, automation, backup, rehearsal) passed and in use, p_count equals the request''s count (dataop, undo, and s35 a delete page), the code (if any) was rehearsed (rehearsal evidence carrying its commit) and reviewed at that commit, p_desktop says running with panel and helper up, no link or run is live for the project (Q10, under the same advisory lock as switchboard_issue_link), (s12b) the pre-check whose checks it copied backs no other approved write, and (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished. Locks the request, then the link, then (a delete page) its pre-check. Rerun only on expired checks, not while the last rerun is approved and unfinished, and on a used link only when its run never started (s6b), which fails the stale action and frees the link. A correction page''s Approve (s12) is recorded like a rerun (rerun_at, rerun_action_id; refused while one is approved and unfinished), so the link stays unused and approves the write once the reruns pass. A plain simulation spends the link and creates nothing else (Q7). Otherwise inserts an sf_run with payload {link_id}, plus pretend: true for a pretend request (s26), which the guard stores consumed (248); a pretend action''s expired run is mode pretend. Returns {consumed, simulated, link_id, mode, action_id, as_rerun}, and pretend when an action was made (simulated is true for a pretend request). Called by switchboard-run-pages with Alex''s JWT. 261: a logic data operation needs tests and code_review in use, every commit-bearing check at operation.class.commit and its code review still reviewed; a removal page approves only while what its logic run left is what it removes and no other removal page for it runs. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there).';
+COMMENT ON FUNCTION "public"."switchboard_consume_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer, "p_mode" "text") IS 'Switchboard 3: Approve (p_mode approve) or "Run the pre-check and rehearsal again" (rerun) on a run page. Approves only when the link is the caller''s, not voided and (approve) unused, no other link of the same request version was used, the request is at the link''s version with the fingerprint the page showed, no check is dated in the future, the checks are within 24 hours of the oldest in use, copied ones included (not for an undo; a delete''s undo before its deadline), a data operation has every pre-check check (count, login, automation, backup, rehearsal) passed and in use, p_count equals the request''s count (dataop, undo, and s35 a delete page), the code (if any) was rehearsed (rehearsal evidence carrying its commit) and reviewed at that commit, p_desktop says running with panel and helper up, no link or run is live for the project (Q10, under the same advisory lock as switchboard_issue_link), (s12b) the pre-check whose checks it copied backs no other approved write, and (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished. Locks the request, then the link, then (a delete page) its pre-check. Rerun only on expired checks, not while the last rerun is approved and unfinished, and on a used link only when its run never started (s6b), which fails the stale action and frees the link. A correction page''s Approve (s12) is recorded like a rerun (rerun_at, rerun_action_id; refused while one is approved and unfinished), so the link stays unused and approves the write once the reruns pass. A plain simulation spends the link and creates nothing else (Q7). Otherwise inserts an sf_run with payload {link_id}, plus pretend: true for a pretend request (s26), which the guard stores consumed (248); a pretend action''s expired run is mode pretend. Returns {consumed, simulated, link_id, mode, action_id, as_rerun}, and pretend when an action was made (simulated is true for a pretend request). Called by switchboard-run-pages with Alex''s JWT. 261: a logic data operation needs tests and code_review in use, every commit-bearing check at operation.class.commit and its code review still reviewed; a removal page approves only while what its logic run left is what it removes and no other removal page for it runs. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there). 7b.1 (contract 7): p_mode check_results asks for a logic data operation''s Check results (read the job, read back operation.writes, remove the class and its test, delete the Id file): only after its approved run recorded an outcome with a job, never while another is live or once one passed; desktop ready, one live action per project; its sf_run''s payload is {link_id, phase: check_results}, and the link is left as it is; Check results needs outcome.job.id. p_mode deploy_count is the first request (deploy the class, the code checks, the count): on a logic data operation''s unused link, with Approve''s gates but no count, never while another is live; payload {link_id, phase: deploy_count}, the link left unused. On a logic data operation (not a plain simulation) Approve is Start, only once the link''s newest Deploy and count run passed. Neither phase''s action is ever the link''s newest action.';
 
 
 
@@ -9839,6 +9979,8 @@ declare
   v_commit  text;
   -- 266: the base page's manifest that a wording edit keeps on a correction page.
   v_bm      jsonb;
+  -- 7b.1: runContract's first problem with the corrected request's shape, on its base page.
+  v_shape   text;
   -- Words only: what every kind may change (250's wording rule), what the database sets, (252) the base steps and
   -- phases the database keeps, (s26b) pretend, which the database keeps as stored (v_keep below), and (s27b, O2) the
   -- structured allows, which changes as diagnosis_allows does. 266: the module's manifests (request.manifest, a data
@@ -9846,7 +9988,9 @@ declare
   -- changes; their shape is the tool's to check (runContract's manifestProblems).
   c_words   constant text[] := array['headline', 'side_effects', 'problem', 'diagnosis_allows', 'allows', 'changed', 'page', 'id', 'version',
                                      'corrected_at', 'simulation', 'pretend', 'base_steps', 'base_phases',
-                                     'manifest', 'rerun_manifest', 'base_manifest'];
+                                     'manifest', 'rerun_manifest', 'base_manifest',
+                                     -- 7b.1 (contract 4): how success is checked is feedback only, so wording.
+                                     'check'];
   -- What a correction run carries of its own, for a kind that reruns a check: its steps and phases, its run folder and
   -- hashes, what it keeps, its run tag, and the still-valid list.
   c_run     constant text[] := array['steps', 'phases', 'details', 'kept', 'run_tag', 'still_valid'];
@@ -9895,7 +10039,8 @@ begin
     when 'file'           then array['rehearsal']
     when 'field'          then array['rehearsal', 'login', 'backup', 'sample']
     when 'records'        then array['count', 'backup', 'sample']
-    when 'records_filter' then array['count', 'backup', 'sample', 'rehearsal']
+    -- 7b.1 (contract 1): a change to the WHERE reruns the pre-check in full.
+    when 'records_filter' then array['count', 'login', 'automation', 'backup', 'sample', 'rehearsal']
     when 'sandbox_filter' then array['rehearsal']
     when 'code'           then array['rehearsal', 'code_review']
   end;
@@ -9909,7 +10054,7 @@ begin
       using errcode = '23514';
   end if;
   if v_logic and p_edit_kind in ('value', 'file', 'records') then
-    raise exception 'switchboard_correct_run_request: a logic run has no % edit; the class sets the fields, on what the filter matches. No link was issued.', p_edit_kind
+    raise exception 'switchboard_correct_run_request: a logic run has no % edit; the class sets the fields, on what its selection matches. No link was issued.', p_edit_kind
       using errcode = '23514';
   end if;
   if v_logic and p_edit_kind = 'code' then
@@ -9939,6 +10084,12 @@ begin
       raise exception 'switchboard_correct_run_request: code review % is of commit % and %; a logic run''s code correction needs a reviewed review of %. No link was issued.', v_rv.id, v_rv.commit, v_rv.status, v_commit
         using errcode = '23514';
     end if;
+    -- 7b.1 s9 (section 11): as the queue, the full commit and the helper's diff; either order of the two files.
+    if to_jsonb(v_rv) ? 'commit_full'
+       and (to_jsonb(v_rv)->>'commit_full' is null or jsonb_typeof(to_jsonb(v_rv)->'diff') is distinct from 'object') then
+      raise exception 'switchboard_correct_run_request: code review % has no full commit or no desktop helper''s diff (it was recorded before they were needed); record the review again with commit_full, and correct once Alex has reviewed it with the diff. No link was issued.', v_rv.id
+        using errcode = '23514';
+    end if;
     if not exists (select 1 from public.switchboard_run_requests r where r.id = v_rv.request_id and r.user_id = v_user and r.project_code = v_row.project_code) then
       raise exception 'switchboard_correct_run_request: code review % belongs to another project. No link was issued.', v_rv.id using errcode = '23514';
     end if;
@@ -9948,7 +10099,8 @@ begin
       v_cr_ev := jsonb_build_object('check', 'code_review',
         'org', case when (select t.o->>'org_type' from jsonb_array_elements(case when jsonb_typeof(p_request->'orgs') = 'array' then p_request->'orgs' else '[]'::jsonb end) with ordinality t(o, n)
                            where jsonb_typeof(t.o) = 'object' and t.o->>'role' = 'target' order by t.n limit 1) = 'sandbox' then 'sandbox' else 'production' end,
-        'passed_at', now(), 'commit', v_rv.commit, 'review_id', v_rv.id::text);
+        'passed_at', now(), 'commit', v_rv.commit, 'review_id', v_rv.id::text)
+        || jsonb_strip_nulls(jsonb_build_object('commit_full', to_jsonb(v_rv)->>'commit_full'));
     end if;
   end if;
   -- 261 (cold review): whatever the edit kind, a corrected logic run keeps the queue's rules: a filter only, one count,
@@ -9956,9 +10108,7 @@ begin
   -- A records_filter edit takes selected_by, counts and undo out of the comparison, and a code edit the class's files and
   -- the prediction, so they are checked again here.
   if v_logic then
-    if (p_request->'selected_by'->>'kind') is distinct from 'filter' then
-      raise exception 'switchboard_correct_run_request: a logic run selects by a filter only, never by ids or a file. No link was issued.' using errcode = '23514';
-    end if;
+    -- 7b.1: its selection (soql or ids) and operation.writes are the shape check's, below.
     if jsonb_typeof(p_request->'counts'->'expected') is distinct from 'number' or (p_request->'counts'->'expected')::text !~ '^[1-9][0-9]{0,8}$'
        or (((p_request->'counts') ? 'total') and (p_request->'counts'->'total') is distinct from (p_request->'counts'->'expected')) then
       raise exception 'switchboard_correct_run_request: a logic run has one count, counts.expected, a whole number of 1 or more. No link was issued.' using errcode = '23514';
@@ -9973,9 +10123,9 @@ begin
                    where jsonb_typeof(f) <> 'string' or (f #>> '{}') !~ '^[A-Za-z0-9_./-]+$'
                       or (f #>> '{}') like '/%' or (f #>> '{}') ~ '(^|/)\.\.(/|$)')
        or coalesce(p_request->'operation'->'class'->>'commit', '') !~ '^[0-9a-f]{7,40}$'
-       or coalesce(p_request->'operation'->'class'->>'input', '') not in ('ids', 'search')
-       or (((p_request->'counts'->>'expected')::bigint <= 50000) <> ((p_request->'operation'->'class'->>'input') = 'ids')) then
-      raise exception 'switchboard_correct_run_request: a logic run''s class is {name, test_class, files (repo paths), commit, input}, input ids up to 50,000 records, else search. No link was issued.'
+       or coalesce(p_request->'operation'->'class'->>'input', '') not in ('ids', 'search') then
+      -- 7b.1: the 50,000 rule is gone; diagnosis chooses class.input.
+      raise exception 'switchboard_correct_run_request: a logic run''s class is {name, test_class, files (repo paths), commit, input}, input ids or search. No link was issued.'
         using errcode = '23514';
     end if;
     if jsonb_typeof(p_request->'temp_code') is distinct from 'object'
@@ -10024,6 +10174,11 @@ begin
      or jsonb_typeof(p_changed->'items') is distinct from 'array' or jsonb_array_length(p_changed->'items') = 0 then
     raise exception 'switchboard_correct_run_request: the corrected request and changed {reason, items} are required.' using errcode = '23514';
   end if;
+  -- 7b.1 (contract 7b, sections 1 to 5, 7 and 8): the corrected request's shape on its base page, as the queue checks it.
+  v_shape := public.switchboard_run_request_shape_problem(p_request || jsonb_build_object('page', v_row.base_page));
+  if v_shape is not null then
+    raise exception 'switchboard_correct_run_request: % No link was issued.', v_shape using errcode = '23514';
+  end if;
   if p_request ? 'sample' or p_request ? 'evidence' or coalesce(p_request->>'project_code', v_row.project_code) <> v_row.project_code then
     raise exception 'switchboard_correct_run_request: a correction keeps its project code and carries no sample or evidence.' using errcode = '23514';
   end if;
@@ -10043,6 +10198,13 @@ begin
   -- (a key set to null is a key left out), then the kind's own fields are taken out of both.
   v_n := jsonb_strip_nulls(p_request) - c_words;
   v_o := jsonb_strip_nulls(v_row.request) - c_words;
+  -- 7b.1 (contract 2): operation.values as sent, nulls kept.
+  if jsonb_typeof(p_request->'operation'->'values') = 'object' and jsonb_typeof(v_n->'operation') = 'object' then
+    v_n := jsonb_set(v_n, '{operation,values}', p_request->'operation'->'values');
+  end if;
+  if jsonb_typeof(v_row.request->'operation'->'values') = 'object' and jsonb_typeof(v_o->'operation') = 'object' then
+    v_o := jsonb_set(v_o, '{operation,values}', v_row.request->'operation'->'values');
+  end if;
   if cardinality(v_reruns) > 0 then
     v_n := v_n - c_run;
     v_o := v_o - c_run;
@@ -10064,37 +10226,49 @@ begin
                where t.o->>'role' is distinct from 'rehearsal'));
   end if;
   if p_edit_kind = 'value' then
-    v_n := v_n #- '{operation,value}'; v_o := v_o #- '{operation,value}';
+    -- 7b.1 (contract 2): the values of values.one, never which fields it writes (that is a field edit, which reruns
+    -- the backup); a change to values.per_row is a new pre-check.
+    if jsonb_typeof(v_n #> '{operation,values,one,fields}') = 'object' then
+      v_n := jsonb_set(v_n, '{operation,values,one,fields}',
+               (select coalesce(jsonb_agg(k order by k), '[]'::jsonb) from jsonb_object_keys(v_n #> '{operation,values,one,fields}') as f(k)));
+    end if;
+    if jsonb_typeof(v_o #> '{operation,values,one,fields}') = 'object' then
+      v_o := jsonb_set(v_o, '{operation,values,one,fields}',
+               (select coalesce(jsonb_agg(k order by k), '[]'::jsonb) from jsonb_object_keys(v_o #> '{operation,values,one,fields}') as f(k)));
+    end if;
   elsif p_edit_kind = 'file' then
     v_n := v_n #- '{operation,file}'; v_o := v_o #- '{operation,file}';
   elsif p_edit_kind = 'field' then
     -- The field, and the undo's words that name it.
-    v_n := (v_n #- '{operation,field}') - 'undo'; v_o := (v_o #- '{operation,field}') - 'undo';
+    v_n := (v_n #- '{operation,values,one}') - 'undo'; v_o := (v_o #- '{operation,values,one}') - 'undo';
   elsif p_edit_kind = 'records' then
     -- The records (selected_by's text, not its kind or its sandbox filter), their counts, a multi-object run's step
     -- counts, and the undo's words that count them. Ids to a filter is records_filter (it reruns the rehearsal).
+    -- 7b.1 (contract 1): the WHERE stays: a change to it is records_filter, which reruns the pre-check in full.
     v_n := (v_n - array['counts', 'undo']) #- '{operation,steps}' || jsonb_build_object('selected_by',
              (select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
                 from jsonb_each(case when jsonb_typeof(v_n->'selected_by') = 'object' then v_n->'selected_by' else '{}'::jsonb end)
-               where key in ('kind', 'sandbox_text', 'not_rehearsed')));
+               where key in ('kind', 'where', 'sandbox_text', 'not_rehearsed')));
     v_o := (v_o - array['counts', 'undo']) #- '{operation,steps}' || jsonb_build_object('selected_by',
              (select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
                 from jsonb_each(case when jsonb_typeof(v_o->'selected_by') = 'object' then v_o->'selected_by' else '{}'::jsonb end)
-               where key in ('kind', 'sandbox_text', 'not_rehearsed')));
+               where key in ('kind', 'where', 'sandbox_text', 'not_rehearsed')));
   elsif p_edit_kind = 'records_filter' then
     -- The records by filter (all of selected_by, its sandbox filter too: the rehearsal reruns), their counts, step
     -- counts and the undo's words.
     v_n := (v_n - array['counts', 'undo', 'selected_by']) #- '{operation,steps}';
     v_o := (v_o - array['counts', 'undo', 'selected_by']) #- '{operation,steps}';
   elsif p_edit_kind = 'sandbox_filter' then
-    v_n := v_n #- '{selected_by,sandbox_text}' #- '{selected_by,not_rehearsed}';
-    v_o := v_o #- '{selected_by,sandbox_text}' #- '{selected_by,not_rehearsed}';
+    -- 7b.1 (contract 5): the rehearsal, its set-up, TEST records and expect.
+    v_n := (v_n #- '{selected_by,sandbox_text}' #- '{selected_by,not_rehearsed}') - 'rehearsal';
+    v_o := (v_o #- '{selected_by,sandbox_text}' #- '{selected_by,not_rehearsed}') - 'rehearsal';
   elsif p_edit_kind = 'code' then
     v_n := v_n - 'code'; v_o := v_o - 'code';
     -- 261: a logic run's code is its class's commit and files, its code review and its prediction.
     if v_logic then
-      v_n := ((v_n #- '{operation,class,commit}') #- '{operation,class,files}') - array['code_review', 'predicted'];
-      v_o := ((v_o #- '{operation,class,commit}') #- '{operation,class,files}') - array['code_review', 'predicted'];
+      -- 7b.1 (contract 3): and its batch size.
+      v_n := ((v_n #- '{operation,class,commit}') #- '{operation,class,files}') - array['code_review', 'predicted', 'batch_size'];
+      v_o := ((v_o #- '{operation,class,commit}') #- '{operation,class,files}') - array['code_review', 'predicted', 'batch_size'];
     end if;
   end if;
   -- 260 (17.13 item 2): a wording edit may change undo.cannot_undo, the sentences the undo can't put back: wording,
@@ -10142,9 +10316,9 @@ begin
   if cardinality(v_diff) > 0 then
     raise exception 'switchboard_correct_run_request: a % correction changes only %; it also changed %. Name the edit kind for what changed, or queue a new request through diagnosis. No link was issued.',
       p_edit_kind,
-      case p_edit_kind when 'value' then 'the value' when 'file' then 'the file' when 'field' then 'the field'
-                       when 'records' then 'the records and their counts' when 'records_filter' then 'the records (a filter) and their counts'
-                       when 'sandbox_filter' then 'the sandbox filter' when 'code' then 'the code' end,
+      case p_edit_kind when 'value' then 'the values (operation.values.one)' when 'file' then 'the file' when 'field' then 'the fields of operation.values.one'
+                       when 'records' then 'the records and their counts' when 'records_filter' then 'the selection (selected_by) and its counts'
+                       when 'sandbox_filter' then 'the rehearsal' when 'code' then 'the code' end,
       array_to_string(v_diff, ', ')
       using errcode = '23514';
   end if;
@@ -10273,7 +10447,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows; from 260, a wording edit''s undo.cannot_undo, on a pre-check, data operation or correction page, as one or more non-blank sentences and never taken out of a delete) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}. 261: a logic run has no value, file, records or field edit; its code edit reruns the rehearsal, the code review and the tests, needs a reviewed code_review of the new class.commit (brought in as evidence on a data operation) and supersedes reviews of other commits; a removal page takes wording and allows edits only. 266: any edit may change manifest, rerun_manifest and base_manifest (the module''s request.manifest, its shape the tool''s to check); a wording edit on a correction page keeps the stored base_manifest unless it sends one, and drops one sent off a correction page; an edit that reruns a check stores only the base_manifest it sends. 267: a data operation''s code correction writes its new code_review evidence with the target''s org_type as its org (sandbox for a sandbox target, otherwise production).';
+COMMENT ON FUNCTION "public"."switchboard_correct_run_request"("p_request_id" "uuid", "p_edit_kind" "text", "p_request" "jsonb", "p_changed" "jsonb") IS 'Switchboard 3: correct a run request (part 5 "Corrected"). Refuses (254, Alex s17b) every correction of a data operation, undo or (s35) delete page, wording included, once an approved write on it has started or may still start (its link''s approved action was picked up, has a run other than expired_not_picked_up, or is consumed within its 15 minutes): a further change is a new request through diagnosis; a write that never started leaves it correctable, and a pre-check is unaffected. Refuses an object or operation edit (a new request through diagnosis), (s12c) any change to pre_check_request_id, (s31b) a field or value edit on a check page, whose operation stays the interrupted data operation''s (queue a new check instead), (s35, O24) any edit but wording and allows on a delete page (queue a new delete page), and (s35, O18) corrected steps listing delete_test on a request that keeps its TEST records, or keep_test on one that does not. Each kind changes only its own row of the correction table, besides the wording (headline, side effects, problem, what diagnosis allows: diagnosis_allows and, s27b, the structured allows; from 260, a wording edit''s undo.cannot_undo, on a pre-check, data operation or correction page, as one or more non-blank sentences and never taken out of a delete) and, for a kind that reruns a check, the run''s own steps, phases, details, kept, run_tag and still_valid: value operation.value; file operation.file; field operation.field and undo; records selected_by (not its kind or sandbox filter), counts, operation.steps and undo; records_filter all of selected_by, counts, operation.steps and undo; sandbox_filter selected_by.sandbox_text and not_rehearsed; code the code. A kind that reruns the rehearsal may also add one role-rehearsal sandbox org to a request with none (252). Any other change is refused, naming the field (a key set to null counts as left out), so keep_test_records and test_data_of never change. A correction never changes simulation or pretend: simulation lives in its column, and (s26b) the stored request.pretend is kept as it was, whatever the corrected request sends. A wording or allowance edit voids nothing and keeps the version and the page. Any other edit raises the version by one, makes it a correction page, keeps the request''s own steps and phases as base_steps and base_phases (252; restored by switchboard_record_run_evidence on return), voids the evidence its kind reruns (field: rehearsal, login, backup, sample; Alex s8b) and the request''s live links, and for a code edit marks older reviews superseded, in one transaction. Returns {request_id, version, voided_checks, voided_links}. 261: a logic run has no value, file, records or field edit; its code edit reruns the rehearsal, the code review and the tests, needs a reviewed code_review of the new class.commit (brought in as evidence on a data operation) and supersedes reviews of other commits; a removal page takes wording and allows edits only. 266: any edit may change manifest, rerun_manifest and base_manifest (the module''s request.manifest, its shape the tool''s to check); a wording edit on a correction page keeps the stored base_manifest unless it sends one, and drops one sent off a correction page; an edit that reruns a check stores only the base_manifest it sends. 267: a data operation''s code correction writes its new code_review evidence with the target''s org_type as its org (sandbox for a sandbox target, otherwise production). 7b.1: the request''s shape is contract 7b''s (switchboard_run_request_shape_problem): selection soql, ids or file; operation.values; batch_size; check; rehearsal; operation.writes; undo_of.request_id on every undo. The 50,000 rule is gone.';
 
 
 
@@ -10796,6 +10970,31 @@ COMMENT ON FUNCTION "public"."switchboard_datawrite_payload_problem"("p_payload"
 
 
 
+CREATE OR REPLACE FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") RETURNS boolean
+    LANGUAGE "sql" STABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+  select exists (
+    select 1
+      from public.switchboard_run_requests d
+      join public.switchboard_run_links l on l.request_id = d.id
+      join public.switchboard_actions a on a.user_id = d.user_id and a.kind = 'sf_run'
+                                       and a.payload->>'link_id' = l.id::text and a.payload->>'phase' = 'deploy_count'
+      join public.switchboard_runs r on r.action_id = a.id
+     where d.id = p_request_id
+       and d.outcome_run_id is null
+       and (d.request->'operation'->>'kind') = 'logic'
+       and (r.result->'deploy_count'->'deployed') = 'true'::jsonb);
+$$;
+
+
+ALTER FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") IS '7b.1 s8b (hub m4): whether a Deploy and count run of the logic request reported result.deploy_count.deployed true while the request has no recorded outcome: the class is in production, so a removal page may be queued with no outcome.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."switchboard_drop_run_sample"("p_request_id" "uuid") RETURNS integer
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
@@ -10857,6 +11056,11 @@ begin
   if not found then
     raise exception 'switchboard_issue_link: no such action.' using errcode = 'P0002';
   end if;
+  -- 7b.1 C3 (contract section 9): the retired data-run kinds get no link. A run page does their work; sf_dataquery stays.
+  if v_action.kind in ('sf_dataop', 'sf_datawrite', 'sf_read_prod_data') then
+    raise exception 'switchboard_issue_link: % is retired, so it has no link. Ask Claude to queue it as a run page.', v_action.kind
+      using errcode = '55000';
+  end if;
 
   -- Two calls at once for one project must not both find no live link. The row is read again under the lock.
   perform pg_advisory_xact_lock(hashtextextended('switchboard_issue_link:' || v_user::text || ':' || v_action.project_code, 0));
@@ -10906,7 +11110,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_issue_link"("p_action_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_issue_link"("p_action_id" "uuid") IS 'Switchboard: issue the approval link for one of the caller''s actions. Returns {action_id, url, expires_at, headline}. The url ends ?kind=<kind>&stakes=<change|none>&exp=<unix seconds>, for the chat''s tile (stakes since s86ac, from switchboard_stakes). The token appears only in this result; the row keeps its hash. Refused while a link of the caller''s is live for the same project code, for an action already consumed, and for one that needs no click. An expired link can be replaced. Called by the issue_switchboard_link tool.';
+COMMENT ON FUNCTION "public"."switchboard_issue_link"("p_action_id" "uuid") IS 'Switchboard: issue the approval link for one of the caller''s actions. Returns {action_id, url, expires_at, headline}. The url ends ?kind=<kind>&stakes=<change|none>&exp=<unix seconds>, for the chat''s tile (stakes since s86ac, from switchboard_stakes). The token appears only in this result; the row keeps its hash. Refused while a link of the caller''s is live for the same project code, for an action already consumed, and for one that needs no click. An expired link can be replaced. Called by the issue_switchboard_link tool. 7b.1 C3: refused for the retired kinds sf_dataop, sf_datawrite and sf_read_prod_data (run pages do their work); sf_dataquery stays.';
 
 
 
@@ -11372,6 +11576,8 @@ declare
   v_left_cls boolean;
   v_left_file boolean;
   v_want   text[];
+  -- 7b.1: runContract's first problem with the request's shape (switchboard_run_request_shape_problem).
+  v_shape  text;
 begin
   if v_user is null then
     raise exception 'switchboard_queue_run_request: no signed-in user.' using errcode = '28000';
@@ -11489,6 +11695,13 @@ begin
     raise exception 'switchboard_queue_run_request: a run across several objects has no undo page. Its undo is backup only: the Ids of everything created are saved on your PC. No link was issued.'
       using errcode = '23514';
   end if;
+  -- 7b.1 (contract 7b, sections 1 to 5, 7 and 8): the request's shape, in runContract's words: the selection (soql,
+  -- ids or file; the structured filter is gone), an update's values, batch_size, check, rehearsal, a logic run's
+  -- operation.writes, and undo_of.request_id on every undo.
+  v_shape := public.switchboard_run_request_shape_problem(p_request);
+  if v_shape is not null then
+    raise exception 'switchboard_queue_run_request: % No link was issued.', v_shape using errcode = '23514';
+  end if;
   if v_kind = 'logic' and v_page in ('precheck', 'dataop') then
     v_op := p_request->'operation';
     v_cls := v_op->'class';
@@ -11497,18 +11710,7 @@ begin
       raise exception 'switchboard_queue_run_request: a logic data operation names its pre-check (pre_check_request_id): its sandbox tests, prediction and temporary class setting are that pre-check''s. No link was issued.'
         using errcode = '23514';
     end if;
-    if (p_request->'selected_by'->>'kind') is distinct from 'filter' then
-      raise exception 'switchboard_queue_run_request: a logic run selects by a filter only, never by ids or a file; the class runs on what the filter matches. No link was issued.' using errcode = '23514';
-    end if;
-    if jsonb_typeof(v_op->'fields') is distinct from 'array' or jsonb_array_length(v_op->'fields') = 0
-       or exists (select 1 from jsonb_array_elements(v_op->'fields') f
-                   where jsonb_typeof(f) <> 'string' or (f #>> '{}') !~ '^[A-Za-z][A-Za-z0-9_]{0,79}$')
-       or (select count(distinct f #>> '{}') from jsonb_array_elements(v_op->'fields') f) <> jsonb_array_length(v_op->'fields') then
-      raise exception 'switchboard_queue_run_request: add operation.fields: the fields the class writes, one or more API names, each once. No link was issued.' using errcode = '23514';
-    end if;
-    if (v_op ?| array['field', 'value', 'file', 'file_sha256', 'external_id', 'steps', 'match_field']) then
-      raise exception 'switchboard_queue_run_request: a logic run''s operation has no field, value, file, file_sha256, external_id, steps or match_field: the class does the write, on operation.fields. No link was issued.' using errcode = '23514';
-    end if;
+    -- 7b.1: its selection (soql or ids), operation.writes and the keys it never has are the shape check's, above.
     if jsonb_typeof(v_cls) is distinct from 'object' then
       raise exception 'switchboard_queue_run_request: add operation.class: {name, test_class, files, commit, input}, the reviewed class that does the write. No link was issued.' using errcode = '23514';
     end if;
@@ -11524,17 +11726,12 @@ begin
        or coalesce(v_cls->>'input', '') not in ('ids', 'search') then
       raise exception 'switchboard_queue_run_request: operation.class is {name, test_class, files, commit, input}: Apex names (the test class not the class), files as repo paths, the reviewed commit hash, input ids or search. No link was issued.' using errcode = '23514';
     end if;
-    -- O38: one count; the class is given Ids up to 50,000 records, and finds its own above that.
+    -- O38, 7b.1: one count; diagnosis chooses class.input (ids or search) at any count.
     if jsonb_typeof(p_request->'counts'->'expected') is distinct from 'number' or (p_request->'counts'->'expected')::text !~ '^[1-9][0-9]{0,8}$' then
-      raise exception 'switchboard_queue_run_request: add counts.expected: the records the filter matches, a whole number of 1 or more. No link was issued.' using errcode = '23514';
+      raise exception 'switchboard_queue_run_request: Add counts.expected: the records the selection matches, a whole number of 1 or more. No link was issued.' using errcode = '23514';
     end if;
     if ((p_request->'counts') ? 'total') and (p_request->'counts'->'total') is distinct from (p_request->'counts'->'expected') then
       raise exception 'switchboard_queue_run_request: a logic run has one count, counts.expected; leave counts.total out or make it the same. No link was issued.' using errcode = '23514';
-    end if;
-    if (((p_request->'counts'->>'expected')::bigint <= 50000) <> ((v_cls->>'input') = 'ids')) then
-      raise exception 'switchboard_queue_run_request: operation.class.input is ids up to 50,000 records, else search; this run has % records, so it is %. No link was issued.',
-        p_request->'counts'->>'expected', case when (p_request->'counts'->>'expected')::bigint <= 50000 then 'ids' else 'search' end
-        using errcode = '23514';
     end if;
     -- O35, O40: what happens to the class after the run, and the production test its removal is validated with.
     v_tc := p_request->'temp_code';
@@ -11568,18 +11765,23 @@ begin
        or exists (select 1 from jsonb_array_elements(p_request->'undo'->'cannot_undo') x where jsonb_typeof(x) <> 'string' or btrim(x #>> '{}') = '') then
       raise exception 'switchboard_queue_run_request: a logic run''s undo is {level: backup_only, cannot_undo: [one or more sentences]}: it is undone from the backup on your PC. No link was issued.' using errcode = '23514';
     end if;
-    -- O33: the steps, in the agreed order; nothing goes to production before the count is typed.
+    -- O33: the steps, in the agreed order. 7b.1 s8 (contract 7): the pre-check by its input (an Id file's has no
+    -- check_search_count); the data operation in its three requests: Deploy and count (the fresh checks, the class,
+    -- count_ids or count_search), Start (type_count, upload_ids on ids input, write), Check results (read_back,
+    -- remove_class, delete_id_file on ids input, save_results). runContract's logicPrecheckSteps and logicDataopPhases.
     if jsonb_array_length(p_request->'steps') <> cardinality(v_codes)
-       or (v_page = 'precheck' and v_codes is distinct from array['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code',
-             'run_sandbox_tests', 'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove',
-             (case when (p_request->'keep_test_records') = 'true'::jsonb then 'keep_test' else 'delete_test' end)])
+       or (v_page = 'precheck' and v_codes is distinct from
+             (array['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code',
+                    'run_sandbox_tests', 'create_test', 'rehearse_operation', 'check_predicted']
+              || (case when (v_cls->>'input') = 'ids' then array[]::text[] else array['check_search_count'] end)
+              || array['rehearse_remove', (case when (p_request->'keep_test_records') = 'true'::jsonb then 'keep_test' else 'delete_test' end)]))
        or (v_page = 'dataop' and v_codes is distinct from
-             (array['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code', 'type_count']
-              || (case when (v_cls->>'input') = 'search' then array['count_search'] else array['upload_ids'] end)
+             (array['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code']
+              || (case when (v_cls->>'input') = 'ids' then array['count_ids', 'type_count', 'upload_ids'] else array['count_search', 'type_count'] end)
               || array['write', 'read_back', 'remove_class']
               || (case when (v_cls->>'input') = 'ids' then array['delete_id_file'] else array[]::text[] end)
               || array['save_results'])) then
-      raise exception 'switchboard_queue_run_request: a logic run''s % steps are not the agreed ones, in order (runContract''s LOGIC_PRECHECK_STEPS, or logicDataopSteps for its input). No link was issued.', v_page
+      raise exception 'switchboard_queue_run_request: a logic run''s % steps are not the agreed ones, in order (runContract''s logicPrecheckSteps, or logicDataopSteps, for its input). No link was issued.', v_page
         using errcode = '23514';
     end if;
     -- O32: the code review of the class's commit; the data operation needs one, reviewed, in its own project.
@@ -11614,6 +11816,13 @@ begin
         raise exception 'switchboard_queue_run_request: code review % is %, not reviewed; queue the logic run once Alex has reviewed it. No link was issued.', v_rv.id, v_rv.status
           using errcode = '23514';
       end if;
+      -- 7b.1 s9 (section 11): the review must have the full commit and the desktop helper's diff. Read through to_jsonb,
+      -- so this file and review_c3 apply in either order (before review_c3 there is no commit_full column).
+      if to_jsonb(v_rv) ? 'commit_full'
+         and (to_jsonb(v_rv)->>'commit_full' is null or jsonb_typeof(to_jsonb(v_rv)->'diff') is distinct from 'object') then
+        raise exception 'switchboard_queue_run_request: code review % has no full commit or no desktop helper''s diff (it was recorded before they were needed); record the review again with commit_full, and queue once Alex has reviewed it with the diff. No link was issued.', v_rv.id
+          using errcode = '23514';
+      end if;
       if not exists (select 1 from public.switchboard_run_requests r where r.id = v_rv.request_id and r.user_id = v_user and r.project_code = v_code) then
         raise exception 'switchboard_queue_run_request: code review % belongs to another project. No link was issued.', v_rv.id using errcode = '23514';
       end if;
@@ -11623,7 +11832,9 @@ begin
         v_cr_ev := jsonb_build_object('check', 'code_review',
           'org', case when (select t.o->>'org_type' from jsonb_array_elements(case when jsonb_typeof(p_request->'orgs') = 'array' then p_request->'orgs' else '[]'::jsonb end) with ordinality t(o, n)
                              where jsonb_typeof(t.o) = 'object' and t.o->>'role' = 'target' order by t.n limit 1) = 'sandbox' then 'sandbox' else 'production' end,
-          'passed_at', now(), 'commit', v_rv.commit, 'review_id', v_rv.id::text);
+          'passed_at', now(), 'commit', v_rv.commit, 'review_id', v_rv.id::text)
+          -- 7b.1 s9: the full commit, which the helper deploys (the pickup hands it the request row, evidence included).
+          || jsonb_strip_nulls(jsonb_build_object('commit_full', to_jsonb(v_rv)->>'commit_full'));
       end if;
     end if;
   end if;
@@ -11697,12 +11908,19 @@ begin
        or v_cls is distinct from ((v_rm.request->'operation'->'class') - 'input'::text) then
       raise exception 'switchboard_queue_run_request: the removal page''s object and class (name, test_class, files, commit) must be the logic run''s own. No link was issued.' using errcode = '23514';
     end if;
-    if v_rm.outcome_run_id is null then
+    -- 7b.1 s8b (hub m4): or no outcome, when a Deploy and count deployed the class and no outcome is recorded yet.
+    if v_rm.outcome_run_id is null and not public.switchboard_deploy_count_deployed(v_rm.id) then
       raise exception 'switchboard_queue_run_request: the logic run has no recorded outcome, so what it left is not known; check what happened first. No link was issued.' using errcode = '23514';
     end if;
-    select d.outcome_run_id is not null
-           and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
-                or (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and coalesce((d.outcome ? 'job'), false)))
+    select ((d.outcome_run_id is not null
+             and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
+                  or (coalesce((d.outcome ? 'job'), false)
+                      -- 7b.1 s8 (contract 7): Start leaves the class for its job ({id, started_at}) until Check results.
+                      and (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) or jsonb_typeof(d.outcome->'job'->'id') = 'string'))))
+             -- 7b.1 s8b (hub m4): a Deploy and count that deployed the class, with no outcome recorded yet.
+             or public.switchboard_deploy_count_deployed(d.id))
+           -- 7b.1 s8: a passed Check results that removed the class and its test marks it gone.
+           and not public.switchboard_check_results_gone(d.id, 'class')
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -11710,6 +11928,7 @@ begin
                                    -- 263: or found already gone by an earlier removal page.
                                    or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
+           and not public.switchboard_check_results_gone(d.id, 'id_file')
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -11767,11 +11986,11 @@ begin
   -- request in the same project, as pre_check_request_id is checked. Without it, undo_of queues as before.
   if jsonb_typeof(p_request->'undo_of') = 'object' and p_request->'undo_of' ? 'request_id' then
     if v_page <> 'undo' then
-      raise exception 'switchboard_queue_run_request: only an undo names the data operation it undoes (undo_of.request_id). No link was issued.' using errcode = '23514';
+      raise exception 'switchboard_queue_run_request: Leave undo_of.request_id out: only an undo names the data operation it undoes. No link was issued.' using errcode = '23514';
     end if;
     if jsonb_typeof(p_request->'undo_of'->'request_id') is distinct from 'string'
        or p_request->'undo_of'->>'request_id' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-      raise exception 'switchboard_queue_run_request: undo_of.request_id must be the data operation request''s id (a lower-case uuid). No link was issued.' using errcode = '23514';
+      raise exception 'switchboard_queue_run_request: Fix undo_of.request_id: the data operation request''s id, a lower-case uuid. No link was issued.' using errcode = '23514';
     end if;
     -- Same user: another user's request is not found.
     select * into v_undone from public.switchboard_run_requests
@@ -11850,10 +12069,9 @@ begin
       v_diff := v_diff || format('kind: the check has %s, the data operation %s',
                                  coalesce(p_request->'operation'->>'kind', '(none)'), coalesce(v_broke.request->'operation'->>'kind', '(none)'));
     end if;
-    if jsonb_typeof(v_broke.request->'operation'->'field') = 'string'
-       and (p_request->'operation'->'field') is distinct from (v_broke.request->'operation'->'field') then
-      v_diff := v_diff || format('field: the check has %s, the data operation %s',
-                                 coalesce(p_request->'operation'->>'field', '(none)'), v_broke.request->'operation'->>'field');
+    if jsonb_typeof(v_broke.request->'operation'->'values') = 'object'
+       and (p_request->'operation'->'values') is distinct from (v_broke.request->'operation'->'values') then
+      v_diff := v_diff || 'values: the check''s operation.values are not the data operation''s'::text;
     end if;
     if cardinality(v_diff) > 0 then
       raise exception 'switchboard_queue_run_request: the check''s operation is not the interrupted data operation''s (%). No link was issued.', array_to_string(v_diff, '; ')
@@ -11990,7 +12208,7 @@ begin
       v_why := v_why || 'the operation'::text;
     end if;
     if (v_sel_n - array['sandbox_text', 'not_rehearsed']) is distinct from (v_sel_p - array['sandbox_text', 'not_rehearsed']) then
-      v_why := v_why || 'the records or filter'::text;
+      v_why := v_why || 'the selection'::text;
     end if;
     -- The count the write approves is the count the pre-check counted (its total, else its expected), and every other
     -- count it showed (update, create) is the same. 260 (17.13 item 0): a delete's knock-on counts (children,
@@ -12003,22 +12221,26 @@ begin
        is distinct from (v_cnt_p - array['total', 'expected', 'skipped', 'undo_up_to', 'children', 'links_blanked', 'links_blocking']) then
       v_why := v_why || 'the count'::text;
     end if;
-    if v_op_n->'field' is distinct from v_op_p->'field' then
-      v_why := v_why || 'the field'::text;
-    end if;
-    if v_op_n->'value' is distinct from v_op_p->'value' then
-      v_why := v_why || 'the value'::text;
+    -- 7b.1 (contract 2): an update's values, one or per row (operation.field and operation.value are gone). Compared
+    -- as sent, not stripped: a null in values.one.fields blanks a field.
+    if (p_request->'operation'->'values') is distinct from (v_pre.request->'operation'->'values') then
+      v_why := v_why || 'the values'::text;
     end if;
     if v_op_n->'file' is distinct from v_op_p->'file' then
       v_why := v_why || 'the file'::text;
     end if;
     -- 260 (17.13 item 0): an undelete's days_left drops each day, so the pre-check's estimate may differ from the write's.
-    if (v_op_n - array['kind', 'object', 'field', 'value', 'file', 'days_left'])
-       is distinct from (v_op_p - array['kind', 'object', 'field', 'value', 'file', 'days_left']) then
-      v_why := v_why || 'the operation''s other details (external id, steps)'::text;
+    if (v_op_n - array['kind', 'object', 'values', 'file', 'days_left'])
+       is distinct from (v_op_p - array['kind', 'object', 'values', 'file', 'days_left']) then
+      v_why := v_why || 'the operation''s other details (external id, steps, writes, class)'::text;
     end if;
-    if v_sel_n->'sandbox_text' is distinct from v_sel_p->'sandbox_text' then
-      v_why := v_why || 'the sandbox filter'::text;
+    -- 7b.1 (contract 5): the rehearsal the pre-check ran (set-up, TEST records and expect) is the data operation's.
+    if jsonb_strip_nulls(coalesce(p_request->'rehearsal', 'null'::jsonb)) is distinct from jsonb_strip_nulls(coalesce(v_pre.request->'rehearsal', 'null'::jsonb)) then
+      v_why := v_why || 'the rehearsal'::text;
+    end if;
+    -- 7b.1 (contract 3): a logic run's batch scope is the one its rehearsal ran with.
+    if v_kind = 'logic' and jsonb_strip_nulls(coalesce(p_request->'batch_size', 'null'::jsonb)) is distinct from jsonb_strip_nulls(coalesce(v_pre.request->'batch_size', 'null'::jsonb)) then
+      v_why := v_why || 'the batch size'::text;
     end if;
     if (case when jsonb_typeof(p_request->'code') = 'object' then p_request->'code'->'commit' end)
        is distinct from (case when jsonb_typeof(v_pre.request->'code') = 'object' then v_pre.request->'code'->'commit' end) then
@@ -12103,7 +12325,98 @@ $_$;
 ALTER FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal but, from 260, a delete''s knock-on counts children, links_blanked and links_blocking), field, value, file, other operation details (from 260, not an undelete''s operation.days_left), sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3). 261: takes operation.kind logic (a filter only; operation.fields and class; class.input ids up to 50,000 records, else search; temp_code; predicted; undo backup_only with cannot_undo; the agreed steps; code_review of class.commit, reviewed, written as code_review evidence on a data operation, which also needs the pre-check''s tests) and page remove_temp_code (operation remove_class, removal_of naming a logic data operation whose class, commit and removal test it must carry, its steps following what that run left, refused when nothing is left or another removal page runs); refuses an undo of a logic run. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there). 267: a logic data operation''s code_review evidence names its org from the target''s org_type (sandbox for a sandbox target, otherwise production), not production always. 268: an undo of a run across several objects (operation kind multi), or one naming such a data operation in undo_of.request_id, is refused: that undo is backup only.';
+COMMENT ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "jsonb") IS 'Switchboard 3: queue a run request (spec 4.1) for the signed-in caller. Refuses, before any link, a request without page, project_code, the problem label and sentence, side_effects, headline or steps; one with a sample, evidence, base_steps or base_phases (252: only a correction keeps those); a correction (use switchboard_correct_run_request); and a data operation, undo or delete page without its count. A simulation (Q7) is accepted and flagged. Pretend (s26, s26b) is request.pretend = {scenario: "<name>"} (1 to 40 of a-z, 0-9, hyphen, underscore; nothing else), only with simulation; it is kept in the stored request and sets the pretend column. A pre-check may keep its TEST records (s35, O18): keep_test_records true only, with a rehearsal sandbox org, its steps listing keep_test and not delete_test; keep_test without it is refused on any page. An undo may name the data operation it undoes (undo_of.request_id, s27): a lower-case uuid naming the caller''s own request whose base page is dataop, in the same project, agreeing on simulation and on pretend; refused on any other page, and otherwise refused naming what is wrong. A check may name the data operation that was interrupted (interrupted.request_id, s31): checked as undo_of.request_id is, and the check''s operation object and kind, and field when the data operation has one, must be that data operation''s; refused on any other page, and with no operation. A delete page (s35, O24, page delete_test_data) runs on one org, a sandbox with role target, kind delete, and names its pre-check in test_data_of {request_id, run_tag}: the caller''s own pre-check request, same project, simulation and pretend matching, run tag its own; counts.expected (no counts.total) must be every kept set not yet deleted, summed, each kept in that sandbox; refused while another delete page for the same pre-check is approved and unfinished; the sets'' run ids are kept in test_run_ids; test_data_of on any other page is refused. A data operation may name its pre-check (pre_check_request_id, s12b): the caller''s own Pre-check and Rehearsal request in the same project, on its pre-check page, with passed checks including a rehearsal in use (s31), agreeing on simulation and on pretend (both or neither; scenario names may differ), whose object, operation, records or filter, count (the write''s count is the pre-check''s total, else expected; other counts equal but, from 260, a delete''s knock-on counts children, links_blanked and links_blocking), field, value, file, other operation details (from 260, not an undelete''s operation.days_left), sandbox filter, code commit and target org all match; its checks in use are copied with their original passed_at and copied_from, so the 24 hours count from the oldest; the pre-check''s sample row moves to the new request, expires_at unchanged (s12c). Refused, naming every mismatch, otherwise, and when that pre-check already backed an approved write. Returns {request_id, version, copied_checks, moved_sample}. Called by the queue_switchboard_run_request tool (B3). 261: takes operation.kind logic (a filter only; operation.fields and class; class.input ids up to 50,000 records, else search; temp_code; predicted; undo backup_only with cannot_undo; the agreed steps; code_review of class.commit, reviewed, written as code_review evidence on a data operation, which also needs the pre-check''s tests) and page remove_temp_code (operation remove_class, removal_of naming a logic data operation whose class, commit and removal test it must carry, its steps following what that run left, refused when nothing is left or another removal page runs); refuses an undo of a logic run. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there). 267: a logic data operation''s code_review evidence names its org from the target''s org_type (sandbox for a sandbox target, otherwise production), not production always. 268: an undo of a run across several objects (operation kind multi), or one naming such a data operation in undo_of.request_id, is refused: that undo is backup only. 7b.1: the request''s shape is contract 7b''s (switchboard_run_request_shape_problem): selection soql, ids or file; operation.values; batch_size; check; rehearsal; operation.writes; undo_of.request_id on every undo. The 50,000 rule is gone.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."switchboard_record_code_diff"("p_user" "uuid", "p_diff" "jsonb") RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $_$
+declare
+  v_review public.switchboard_code_reviews;
+  v_ok     boolean;
+  v_sha    text;
+  v_store  jsonb;
+begin
+  if p_user is null then
+    raise exception 'switchboard_record_code_diff: no user.' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_diff) is distinct from 'object' then
+    raise exception 'switchboard_record_code_diff: the diff must be a JSON object.' using errcode = '22023';
+  end if;
+  if octet_length(p_diff::text) > 2621440 then
+    raise exception 'switchboard_record_code_diff: the diff is over 2.5 MB (% bytes).', octet_length(p_diff::text) using errcode = '22023';
+  end if;
+  -- Checked in steps, each its own statement, so a value is read as a uuid or a list only once its type is known.
+  v_ok := (p_diff - array['review_id', 'repo', 'commit', 'base_commit', 'files', 'git_version']) = '{}'::jsonb
+          and (p_diff ?& array['review_id', 'repo', 'commit', 'base_commit', 'files', 'git_version'])
+          and jsonb_typeof(p_diff->'review_id') = 'string'
+          and (p_diff->>'review_id') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          and jsonb_typeof(p_diff->'repo') = 'string' and btrim(p_diff->>'repo') <> '' and length(p_diff->>'repo') <= 240
+          and jsonb_typeof(p_diff->'commit') = 'string' and (p_diff->>'commit') ~ '^[0-9a-f]{40}$'
+          and jsonb_typeof(p_diff->'base_commit') = 'string' and (p_diff->>'base_commit') ~ '^[0-9a-f]{40}$'
+          and jsonb_typeof(p_diff->'git_version') = 'string' and btrim(p_diff->>'git_version') <> '' and length(p_diff->>'git_version') <= 100
+          and jsonb_typeof(p_diff->'files') = 'array';
+  if coalesce(v_ok, false) then
+    v_ok := jsonb_array_length(p_diff->'files') between 1 and 200;
+  end if;
+  if coalesce(v_ok, false) then
+    v_ok := not exists (
+      select 1 from jsonb_array_elements(p_diff->'files') f
+       where jsonb_typeof(f) <> 'object'
+          or (f - array['path', 'old_path', 'status', 'patch']) <> '{}'::jsonb
+          or jsonb_typeof(f->'path') is distinct from 'string' or btrim(f->>'path') = '' or length(f->>'path') > 400
+          or (f->>'status') is null or (f->>'status') not in ('added', 'modified', 'deleted', 'renamed')
+          or jsonb_typeof(f->'patch') is distinct from 'string'
+          or ((f->>'status') = 'renamed') <> (f ? 'old_path')
+          or (f ? 'old_path' and (jsonb_typeof(f->'old_path') is distinct from 'string' or btrim(f->>'old_path') = '' or length(f->>'old_path') > 400)));
+  end if;
+  if coalesce(v_ok, false) then
+    v_ok := (select count(distinct f->>'path') from jsonb_array_elements(p_diff->'files') f) = jsonb_array_length(p_diff->'files');
+  end if;
+  if not coalesce(v_ok, false) then
+    raise exception 'switchboard_record_code_diff: the diff is exactly {review_id, repo, commit (40 hex), base_commit (40 hex), files (1 to 200, each {path, old_path (on a rename only), status added|modified|deleted|renamed, patch}, each path once), git_version}. Nothing was stored.'
+      using errcode = '22023';
+  end if;
+  select * into v_review from public.switchboard_code_reviews
+   where id = (p_diff->>'review_id')::uuid and user_id = p_user for update;
+  if v_review.id is null then
+    raise exception 'switchboard_record_code_diff: no such code review (%).', p_diff->>'review_id' using errcode = 'P0002';
+  end if;
+  if v_review.commit_full is null then
+    raise exception 'switchboard_record_code_diff: code review % has no full commit (recorded before s9); record it again. Nothing was stored.', v_review.id
+      using errcode = '55000';
+  end if;
+  if (p_diff->>'commit') <> v_review.commit_full then
+    raise exception 'switchboard_record_code_diff: the diff is at %, not the review''s commit %. Nothing was stored.', p_diff->>'commit', v_review.commit_full
+      using errcode = '55000';
+  end if;
+  v_store := p_diff - 'review_id'::text;
+  v_sha := encode(sha256(convert_to(v_store::text, 'UTF8')), 'hex');
+  if v_review.diff is not null then
+    if v_review.diff_sha256 = v_sha then
+      return jsonb_build_object('recorded', false, 'already', true, 'review_id', v_review.id);
+    end if;
+    raise exception 'switchboard_record_code_diff: code review % already has a different diff (stored %). Nothing was stored.', v_review.id, v_review.diff_at
+      using errcode = '55000';
+  end if;
+  if v_review.status = 'superseded' then
+    raise exception 'switchboard_record_code_diff: code review % is superseded by %; it needs no diff. Nothing was stored.', v_review.id, v_review.superseded_by
+      using errcode = '55000';
+  end if;
+  update public.switchboard_code_reviews
+     set diff = v_store, base_commit = p_diff->>'base_commit', diff_sha256 = v_sha, diff_at = now(), updated_at = now()
+   where id = v_review.id;
+  return jsonb_build_object('recorded', true, 'already', false, 'review_id', v_review.id, 'files', jsonb_array_length(p_diff->'files'));
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."switchboard_record_code_diff"("p_user" "uuid", "p_diff" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_record_code_diff"("p_user" "uuid", "p_diff" "jsonb") IS 'Switchboard 3 7b.1 s9 (section 11): store the desktop helper''s git diff of a code review at its full commit, once. Called by the runner''s POST /code-diff (service role) for the user its pickup key names. Refuses a diff at another commit than the review''s commit_full, one for a superseded review or one from before s9 (no commit_full), and a second, different diff; the same diff again returns {recorded false, already true}. Returns {recorded, already, review_id, files}.';
 
 
 
@@ -12114,8 +12427,10 @@ CREATE OR REPLACE FUNCTION "public"."switchboard_record_code_review"("p_request_
 declare
   v_user   uuid := auth.uid();
   v_commit text := p_review->>'commit';
+  v_full   text := p_review->>'commit_full';
   v_id     uuid;
   v_super  integer;
+  v_ok     boolean;
 begin
   if v_user is null then
     raise exception 'switchboard_record_code_review: no signed-in user.' using errcode = '28000';
@@ -12124,20 +12439,47 @@ begin
     raise exception 'switchboard_record_code_review: no such request.' using errcode = 'P0002';
   end if;
   if jsonb_typeof(p_review) is distinct from 'object' or v_commit is null or v_commit !~ '^[0-9a-f]{7,40}$' then
-    raise exception 'switchboard_record_code_review: add commit: the reviewed commit hash.' using errcode = '23514';
+    raise exception 'switchboard_record_code_review: add commit: the request''s class commit hash.' using errcode = '23514';
   end if;
-  if jsonb_typeof(p_review->'files') is distinct from 'array' or jsonb_array_length(p_review->'files') = 0
-     or jsonb_typeof(p_review->'findings') is distinct from 'object' then
-    raise exception 'switchboard_record_code_review: add files and findings (spec 4.3).' using errcode = '23514';
+  -- s9 (section 11): the full 40 characters, which the helper's diff and the deploy are taken at.
+  if jsonb_typeof(p_review->'commit_full') is distinct from 'string' or v_full !~ '^[0-9a-f]{40}$' or left(v_full, length(v_commit)) <> v_commit then
+    raise exception 'switchboard_record_code_review: add commit_full: the reviewed commit, all 40 characters, starting with commit.' using errcode = '23514';
+  end if;
+  -- The files' text comes from git at commit_full now (the desktop helper's diff), never from the review.
+  if (p_review ?| array['files', 'diff', 'base_commit', 'diff_sha256', 'diff_at'])
+     or jsonb_path_exists(p_review, 'lax $.** ? (exists (@.old_text) || exists (@.new_text))') then
+    raise exception 'switchboard_record_code_review: leave out files, old_text and new_text: the desktop helper sends the diff at commit_full.' using errcode = '23514';
+  end if;
+  if jsonb_typeof(p_review->'findings') is distinct from 'object' then
+    raise exception 'switchboard_record_code_review: add findings (spec 4.3).' using errcode = '23514';
+  end if;
+  -- notes and for_you findings point at a line as {path, line}: the line at commit_full, or the old line in a deleted
+  -- file. Whether it is a changed line is codeReviewProblems', once the diff is on the page. Checked in steps.
+  v_ok := (p_review->'notes') is null or jsonb_typeof(p_review->'notes') = 'array';
+  if v_ok then
+    v_ok := not exists (
+      select 1 from jsonb_array_elements(coalesce(p_review->'notes', '[]'::jsonb)) n
+       where jsonb_typeof(n) <> 'object' or jsonb_typeof(n->'path') is distinct from 'string' or btrim(n->>'path') = ''
+          or jsonb_typeof(n->'line') is distinct from 'number' or (n->'line')::text !~ '^[1-9][0-9]{0,6}$');
+  end if;
+  if v_ok and jsonb_typeof(p_review->'findings'->'for_you') = 'array' then
+    v_ok := not exists (
+      select 1 from jsonb_array_elements(p_review->'findings'->'for_you') f
+       where jsonb_typeof(f) = 'object' and (f ? 'path' or f ? 'line')
+         and (jsonb_typeof(f->'path') is distinct from 'string' or btrim(f->>'path') = ''
+              or jsonb_typeof(f->'line') is distinct from 'number' or (f->'line')::text !~ '^[1-9][0-9]{0,6}$'));
+  end if;
+  if not v_ok then
+    raise exception 'switchboard_record_code_review: each note, and each for_you finding that points at a line, has path and line (a whole number, 1 or more).' using errcode = '23514';
   end if;
   update public.switchboard_code_reviews
      set status = 'superseded', superseded_by = v_commit, updated_at = now()
    where request_id = p_request_id and status <> 'superseded' and commit <> v_commit;
   get diagnostics v_super = row_count;
-  insert into public.switchboard_code_reviews (user_id, request_id, commit, review)
-  values (v_user, p_request_id, v_commit, p_review - array['acknowledged', 'superseded_by', 'status'])
+  insert into public.switchboard_code_reviews (user_id, request_id, commit, commit_full, review)
+  values (v_user, p_request_id, v_commit, v_full, p_review - array['acknowledged', 'superseded_by', 'status'])
   returning id into v_id;
-  return jsonb_build_object('review_id', v_id, 'commit', v_commit, 'superseded', v_super);
+  return jsonb_build_object('review_id', v_id, 'commit', v_commit, 'commit_full', v_full, 'superseded', v_super);
 end;
 $_$;
 
@@ -12145,7 +12487,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") IS 'Switchboard 3: record a code review (spec 4.3) of a request''s code at one commit. Older reviews of the request at another commit are marked superseded by it. The finer checks (notes on changed lines, labels) are codeReviewProblems'', run by the queue tool (B3) before this. Returns {review_id, commit, superseded}.';
+COMMENT ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") IS 'Switchboard 3: record a code review (spec 4.3) of a request''s code at one commit. Older reviews of the request at another commit are marked superseded by it. The finer checks (notes on changed lines, labels) are codeReviewProblems'', run by the queue tool (B3) before this. Returns {review_id, commit, commit_full, superseded}. s9 (7b.1 section 11): commit_full, the full 40 characters, is required; files, old_text and new_text are refused, since the desktop helper sends the diff at commit_full (switchboard_record_code_diff); notes and for_you findings are {path, line}.';
 
 
 
@@ -12477,6 +12819,9 @@ declare
   v_prev_kept jsonb;
   v_prev_from text;
   v_carried boolean := false;
+  -- s9 (7b.1 section 7): which parts of the job were sent.
+  v_job_ids boolean;
+  v_job_counts boolean;
 begin
   if p_outcome is null or jsonb_typeof(p_outcome) <> 'object' then
     raise exception 'switchboard_record_run_outcome: the outcome must be a JSON object.' using errcode = '22023';
@@ -12551,21 +12896,40 @@ begin
     -- 262 (17.18's note): the counts are checked in steps, each its own statement, and cast only once they are whole
     -- numbers, so a fraction or a string gets this message, never Postgres's cast error. Not a CASE: with the outcome
     -- planned as a constant, a CASE's cast could still be folded, and fail, before its condition is tested.
+    -- s9 (7b.1 section 7): Start records the job it started, {id, started_at} (a Salesforce job Id, 15 or 18 characters,
+    -- and an ISO time), which Check results reads; the counts {batches_done, batches, errors} may come with it, or alone
+    -- as before. Any other key is refused.
     if (p_outcome ? 'job') then
       v_job_ok := jsonb_typeof(p_outcome->'job') = 'object';
       if coalesce(v_job_ok, false) then
-        v_job_ok := ((p_outcome->'job') - array['batches_done', 'batches', 'errors']) = '{}'::jsonb
-                    and ((p_outcome->'job') ?& array['batches_done', 'batches', 'errors'])
-                    and not exists (select 1 from unnest(array['batches_done', 'batches', 'errors']) k
-                                     where jsonb_typeof(p_outcome->'job'->k) is distinct from 'number'
-                                        or (p_outcome->'job'->k)::text !~ '^[0-9]{1,9}$');
+        v_job_ids := (p_outcome->'job') ?| array['id', 'started_at'];
+        v_job_counts := (p_outcome->'job') ?| array['batches_done', 'batches', 'errors'];
+        v_job_ok := ((p_outcome->'job') - array['id', 'started_at', 'batches_done', 'batches', 'errors']) = '{}'::jsonb
+                    and (v_job_ids or v_job_counts)
+                    and (not v_job_ids or ((p_outcome->'job') ?& array['id', 'started_at']
+                                           and jsonb_typeof(p_outcome->'job'->'id') = 'string'
+                                           and (p_outcome->'job'->>'id') ~ '^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$'
+                                           and jsonb_typeof(p_outcome->'job'->'started_at') = 'string'
+                                           and (p_outcome->'job'->>'started_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$'))
+                    and (not v_job_counts or ((p_outcome->'job') ?& array['batches_done', 'batches', 'errors']
+                                              and not exists (select 1 from unnest(array['batches_done', 'batches', 'errors']) k
+                                                               where jsonb_typeof(p_outcome->'job'->k) is distinct from 'number'
+                                                                  or (p_outcome->'job'->k)::text !~ '^[0-9]{1,9}$')));
       end if;
-      if coalesce(v_job_ok, false) then
+      if coalesce(v_job_ok, false) and v_job_counts then
         v_job_ok := ((p_outcome->'job'->>'batches_done')::bigint <= (p_outcome->'job'->>'batches')::bigint);
+      end if;
+      -- The time is cast only once its form is known; a date that isn't one (2026-02-30) is refused here.
+      if coalesce(v_job_ok, false) and v_job_ids then
+        begin
+          perform (p_outcome->'job'->>'started_at')::timestamptz;
+        exception when others then
+          v_job_ok := false;
+        end;
       end if;
     end if;
     if (p_outcome ? 'job') and not coalesce(v_job_ok, false) then
-      raise exception 'switchboard_record_run_outcome: a logic run''s job is exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches. Nothing was recorded.'
+      raise exception 'switchboard_record_run_outcome: a logic run''s job is {id, started_at} (the Salesforce job Id, 15 or 18 letters and digits, and an ISO time), {batches_done, batches, errors} (each a whole number, batches_done no more than batches), or both. Nothing was recorded.'
         using errcode = '22023';
     end if;
     if (p_outcome ? 'input') and (p_outcome->>'input') is distinct from v_input then
@@ -12805,14 +13169,14 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list. 264: a resend''s outcome on a logic data operation keeps what the earlier run left (class_kept, id_file left, left_kept_from_run) until a removal page confirms it gone.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list. 264: a resend''s outcome on a logic data operation keeps what the earlier run left (class_kept, id_file left, left_kept_from_run) until a removal page confirms it gone. 7b.1 s9: a logic run''s job is {id, started_at} (Start''s Salesforce job Id and start time, which Check results reads), with or without {batches_done, batches, errors}.';
 
 
 
-CREATE OR REPLACE FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") RETURNS "jsonb"
+CREATE OR REPLACE FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer DEFAULT NULL::integer) RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
-    AS $$
+    AS $_$
 declare
   v_user    uuid := auth.uid();
   v_link    public.switchboard_run_links;
@@ -12835,6 +13199,13 @@ declare
   v_left_file boolean;
   v_want    text[];
   v_codes   text[];
+  -- 7b.1 (contract 6, option B): the fresh count a stop before the write reported, when the page may take it, and
+  -- consume's write gates, which a resend at a count passes again (it starts a new write).
+  v_fresh   integer;
+  v_logic   boolean;
+  v_commit  text;
+  v_missing text[];
+  c_write_checks constant text[] := array['count', 'login', 'automation', 'backup', 'rehearsal'];
 begin
   if v_user is null then
     raise exception 'switchboard_retry_run: no signed-in user.' using errcode = '28000';
@@ -12892,9 +13263,15 @@ begin
   if v_row.page = 'remove_temp_code' then
     select * into v_rm from public.switchboard_run_requests
      where id = (v_row.request->'removal_of'->>'request_id')::uuid and user_id = v_user for update;
-    select d.outcome_run_id is not null
-           and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
-                or (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and coalesce((d.outcome ? 'job'), false)))
+    select ((d.outcome_run_id is not null
+             and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
+                  or (coalesce((d.outcome ? 'job'), false)
+                      -- 7b.1 s8 (contract 7): Start leaves the class for its job ({id, started_at}) until Check results.
+                      and (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) or jsonb_typeof(d.outcome->'job'->'id') = 'string'))))
+             -- 7b.1 s8b (hub m4): a Deploy and count that deployed the class, with no outcome recorded yet.
+             or public.switchboard_deploy_count_deployed(d.id))
+           -- 7b.1 s8: a passed Check results that removed the class and its test marks it gone.
+           and not public.switchboard_check_results_gone(d.id, 'class')
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -12902,6 +13279,7 @@ begin
                                    -- 263: or found already gone by an earlier removal page.
                                    or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
+           and not public.switchboard_check_results_gone(d.id, 'id_file')
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
@@ -12922,17 +13300,82 @@ begin
     end if;
   end if;
 
+  -- 7b.1: never a Check results action (consume's p_mode check_results), which runs beside the write; s8: nor a
+  -- Deploy and count action (p_mode deploy_count), which runs before it.
   select * into v_newest from public.switchboard_actions
    where user_id = v_user and kind = 'sf_run' and payload->>'link_id' = v_link.id::text
+     and coalesce(payload->>'phase', '') not in ('check_results', 'deploy_count')
    order by created_at desc, id desc limit 1;
   if v_newest.id is null then
     raise exception 'switchboard_retry_run: this link was never approved; there is nothing to resend.' using errcode = '55000';
   end if;
   select r.failure_reason into v_reason from public.switchboard_runs r
    where r.action_id = v_newest.id order by r.started_at desc limit 1;
-  if not (coalesce(v_reason = 'expired_not_picked_up', false)
-          or (v_newest.status = 'consumed' and v_newest.picked_up_at is null
-              and v_newest.created_at < now() - interval '15 minutes')) then
+  -- 7b.1 (contract 6, option B): a data operation whose write the link approved stopped before the write: its run
+  -- finished, it is the request's recorded outcome, the outcome reports a fresh count (a whole number, with whether
+  -- it is inside the tolerance) and nothing was changed (changed and already_changed each 0 or not given). Then Alex
+  -- may resend it at the fresh count he typed.
+  if v_row.page = 'dataop' and v_link.action_id = v_newest.id
+     and v_row.outcome_run_id is not null
+     and exists (select 1 from public.switchboard_runs r
+                  where r.id = v_row.outcome_run_id and r.action_id = v_newest.id and r.finished_at is not null)
+     and jsonb_typeof(v_row.outcome->'stopped') = 'object'
+     and jsonb_typeof(v_row.outcome->'stopped'->'fresh') = 'object'
+     and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'count') = 'number'
+     and (v_row.outcome->'stopped'->'fresh'->'count')::text ~ '^[0-9]{1,9}$'
+     and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'inside_tolerance') = 'boolean'
+     and coalesce(v_row.outcome->'changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb)
+     and coalesce(v_row.outcome->'stopped'->'already_changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb) then
+    v_fresh := (v_row.outcome->'stopped'->'fresh'->'count')::text::integer;
+  end if;
+  if p_count is not null then
+    if v_fresh is null then
+      raise exception 'switchboard_retry_run: a count is taken only after a data operation stopped before its write and reported a fresh count. Nothing was resent.'
+        using errcode = '55000';
+    end if;
+    if p_count <> v_fresh then
+      raise exception 'switchboard_retry_run: the count typed (%) is not the fresh count (%). Nothing was resent.', p_count, v_fresh
+        using errcode = '55000';
+    end if;
+    -- A resend at a count starts a new write, so it passes consume's write gates again (cold review s7b): every check
+    -- in use, the code's commit rehearsed and reviewed, and a logic run's class at its reviewed commit.
+    v_logic := (v_row.request->'operation'->>'kind') = 'logic';
+    v_commit := v_row.request->'operation'->'class'->>'commit';
+    select coalesce(array_agg(c), '{}') into v_missing
+      from unnest(c_write_checks || case when v_logic then array['tests', 'code_review'] else array[]::text[] end) c
+     where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                        where e->>'check' = c and e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false);
+    if v_until is null or cardinality(v_missing) > 0 then
+      raise exception 'switchboard_retry_run: not every check is in use (missing %); run the pre-check again. Nothing was resent.',
+        array_to_string(v_missing, ', ') using errcode = '55000';
+    end if;
+    if v_row.request ? 'code'
+       and (not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                         where e->>'check' = 'rehearsal' and coalesce((e->>'voided')::boolean, false) = false
+                           and e->>'commit' = v_row.request->'code'->>'commit')
+            or not exists (select 1 from public.switchboard_code_reviews
+                            where request_id = v_row.id and status = 'reviewed' and commit = v_row.request->'code'->>'commit')) then
+      raise exception 'switchboard_retry_run: the code at % was not both rehearsed and reviewed. Nothing was resent.', v_row.request->'code'->>'commit'
+        using errcode = '55000';
+    end if;
+    if v_logic
+       and (exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                     where coalesce((e->>'voided')::boolean, false) = false and (e ? 'commit') and (e->>'commit') is distinct from v_commit)
+            or exists (select 1 from unnest(array['rehearsal', 'tests', 'code_review']) k
+                        where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                                           where (e->>'check') = k and coalesce((e->>'voided')::boolean, false) = false and (e->>'commit') = v_commit))
+            or not exists (select 1 from public.switchboard_code_reviews cr
+                            where cr.id::text = (v_row.request->'code_review'->>'review_id') and cr.user_id = v_user
+                              and cr.status = 'reviewed' and cr.commit = v_commit
+                              -- 7b.1 s9: with the full commit and the helper's diff (either order of the two files).
+                              and (not (to_jsonb(cr) ? 'commit_full')
+                                   or (to_jsonb(cr)->>'commit_full' is not null and jsonb_typeof(to_jsonb(cr)->'diff') = 'object')))) then
+      raise exception 'switchboard_retry_run: the logic run''s class at % was not both rehearsed and reviewed, or its code review is no longer reviewed. Nothing was resent.', v_commit
+        using errcode = '55000';
+    end if;
+  elsif not (coalesce(v_reason = 'expired_not_picked_up', false)
+             or (v_newest.status = 'consumed' and v_newest.picked_up_at is null
+                 and v_newest.created_at < now() - interval '15 minutes')) then
     raise exception 'switchboard_retry_run: the last approval (%) is not "not started"; only a run that never started is resent.', v_newest.status
       using errcode = '55000';
   end if;
@@ -12981,24 +13424,27 @@ begin
               jsonb_build_object('ok', false, 'expired', true, 'reason', 'expired_not_picked_up'), 'expired_not_picked_up', now());
     end if;
   end if;
-  -- The same run, the same payload and so the same fingerprint, the same link id (4.5 point 3).
+  -- The same run, the same payload and so the same fingerprint, the same link id (4.5 point 3). 7b.1: a resend at a
+  -- typed count carries it as payload.count, the count the write's own checks now expect.
   insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by)
-  values (v_user, 'sf_run', v_newest.project_code, v_newest.payload, v_newest.headline, 'claude')
+  values (v_user, 'sf_run', v_newest.project_code,
+          v_newest.payload || case when p_count is not null then jsonb_build_object('count', p_count) else '{}'::jsonb end,
+          v_newest.headline, 'claude')
   returning id into v_action;
   update public.switchboard_run_links
      set action_id       = case when v_newest.id = v_link.rerun_action_id then action_id else v_action end,
          rerun_action_id = case when v_newest.id = v_link.rerun_action_id then v_action else rerun_action_id end,
          desktop         = p_desktop
    where id = v_link.id;
-  return jsonb_build_object('resent', true, 'link_id', v_link.id, 'action_id', v_action, 'replaces', v_newest.id);
+  return jsonb_build_object('resent', true, 'link_id', v_link.id, 'action_id', v_action, 'replaces', v_newest.id, 'count', p_count);
 end;
-$$;
+$_$;
 
 
-ALTER FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") OWNER TO "postgres";
+ALTER FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") IS 'Switchboard 3: "Try again: resend this run". Only when the newest sf_run for the link never started (failed expired_not_picked_up, or consumed, never picked up, over 15 minutes old), the request is unchanged, the checks are valid (not for an undo), (s35, O24) a delete page''s one org is a sandbox target, its pre-check''s kept sets not yet deleted are still exactly test_run_ids with their sum its count, kept in that sandbox, and no other delete page for that pre-check is approved and unfinished, the desktop is ready and nothing else is live for the project (Q10). Fails a still-consumed stale action (consumed -> failed, with its run, mode pretend for a pretend action, s26) in the same step, then inserts the same sf_run again with the same payload, pretend included, so the same link id (4.5 points 2, 3). Returns {resent, link_id, action_id, replaces}. Called by switchboard-run-pages with Alex''s JWT. 261: a removal page is resent only while what its logic run left is still what it removes. 263: what a logic run left closes on a removal page''s remove.already_gone as well as remove.removed (and its Id file on a dataop-ids: name there).';
+COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) IS 'Switchboard 3: resends a run page''s approved run, with the same link id. With no p_count (4.5), only a run that never started (expired_not_picked_up, or consumed, unpicked and over 15 minutes old): its stale action fails in the same step, and the same payload goes again. 7b.1 (contract 6, option B): with p_count, only a data operation whose approved run finished and recorded outcome.stopped.fresh {count, inside_tolerance} having changed nothing (changed and already_changed 0 or absent), and p_count must be that count; as a new write it passes consume''s write gates again (every check in use, the code''s and a logic class''s commit rehearsed and reviewed); the new sf_run''s payload is the last one''s with count (the helper reads it). Either way: the request unchanged since the page (fingerprint), the checks in date (never for an undo), a delete page''s and a removal page''s state re-checked as at Approve, the desktop ready, one live action per project. A Check results action (payload phase check_results), nor (s8) a Deploy and count action (phase deploy_count), is never the one resent. Returns {resent, link_id, action_id, replaces, count}. Called by switchboard-run-pages with Alex''s JWT.';
 
 
 
@@ -13017,6 +13463,12 @@ declare
   v_review  public.switchboard_code_reviews;
   v_started boolean;
   v_mine    boolean;
+  -- 7b.1 (contract 7): the link's newest Check results action and its run.
+  v_ck      public.switchboard_actions;
+  v_ck_run  public.switchboard_runs;
+  -- 7b.1 s8 (contract 7): and its newest Deploy and count action and its run.
+  v_dc      public.switchboard_actions;
+  v_dc_run  public.switchboard_runs;
 begin
   if v_user is null then
     raise exception 'switchboard_run_preview: no signed-in user.' using errcode = '28000';
@@ -13032,8 +13484,10 @@ begin
    where e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false;
 
   -- The newest action for this link id: a resend or a rerun keeps the link id, and the newest one is the state.
+  -- 7b.1: never a Check results action; that one is check_results below. s8: nor Deploy and count (deploy_count below).
   select * into v_action from public.switchboard_actions
    where user_id = v_user and kind = 'sf_run' and payload->>'link_id' = v_link.id::text
+     and coalesce(payload->>'phase', '') not in ('check_results', 'deploy_count')
    order by created_at desc, id desc limit 1;
   if v_action.id is not null then
     select * into v_run from public.switchboard_runs where action_id = v_action.id order by started_at desc limit 1;
@@ -13042,6 +13496,20 @@ begin
   v_started := v_action.id is not null
     and not (coalesce(v_run.failure_reason = 'expired_not_picked_up', false)
              or (v_action.status = 'consumed' and v_action.picked_up_at is null and v_action.created_at < now() - interval '15 minutes'));
+  select * into v_ck from public.switchboard_actions
+   where user_id = v_user and kind = 'sf_run' and payload->>'link_id' = v_link.id::text
+     and payload->>'phase' = 'check_results'
+   order by created_at desc, id desc limit 1;
+  if v_ck.id is not null then
+    select * into v_ck_run from public.switchboard_runs where action_id = v_ck.id order by started_at desc limit 1;
+  end if;
+  select * into v_dc from public.switchboard_actions
+   where user_id = v_user and kind = 'sf_run' and payload->>'link_id' = v_link.id::text
+     and payload->>'phase' = 'deploy_count'
+   order by created_at desc, id desc limit 1;
+  if v_dc.id is not null then
+    select * into v_dc_run from public.switchboard_runs where action_id = v_dc.id order by started_at desc limit 1;
+  end if;
 
   -- The sample: deleted by this read once past expires_at (part 7).
   select * into v_sample from public.switchboard_run_samples where request_id = v_row.id;
@@ -13089,11 +13557,41 @@ begin
                      then jsonb_build_object('kept_test_records', v_run.result->'kept_test_records') else '{}'::jsonb end
              -- 260 (17.13 item 1): what a delete's or an undelete's pre-check read, only when its result carries an object.
              || case when jsonb_typeof(v_run.result->'reads') = 'object'
-                     then jsonb_build_object('reads', v_run.result->'reads') else '{}'::jsonb end end,
+                     then jsonb_build_object('reads', v_run.result->'reads') else '{}'::jsonb end
+             -- 7b.1 s8 (contract 6): a resend at a typed count (retry's p_count), so the page says the backup was retaken.
+             || case when jsonb_typeof(v_action.payload->'count') = 'number'
+                     then jsonb_build_object('count', v_action.payload->'count') else '{}'::jsonb end end,
+    -- 7b.1 s8 (contract 7): the newest Deploy and count run, and what it found (the code checks and the count) when its
+    -- result carries an object.
+    'deploy_count', case when v_dc.id is null then null else jsonb_build_object(
+             'action_id', v_dc.id, 'status', v_dc.status, 'consumed_at', v_dc.created_at,
+             'picked_up_at', v_dc.picked_up_at, 'finished_at', v_dc_run.finished_at,
+             'failure_reason', v_dc_run.failure_reason,
+             'not_started', coalesce(v_dc_run.failure_reason = 'expired_not_picked_up', false)
+                            or (v_dc.status = 'consumed' and v_dc.picked_up_at is null and v_dc.created_at < now() - interval '15 minutes'),
+             'ok', case when jsonb_typeof(v_dc_run.result->'ok') = 'boolean' then (v_dc_run.result->>'ok')::boolean end,
+             'pass', case when jsonb_typeof(v_dc_run.result->'pass') = 'boolean' then (v_dc_run.result->>'pass')::boolean end,
+             'summary', left(v_dc_run.summary, 500),
+             'found', case when jsonb_typeof(v_dc_run.result->'deploy_count') = 'object' then v_dc_run.result->'deploy_count' end) end,
+    -- 7b.1 (contract 7): the newest Check results run, and what it found when its result carries an object.
+    'check_results', case when v_ck.id is null then null else jsonb_build_object(
+             'action_id', v_ck.id, 'status', v_ck.status, 'consumed_at', v_ck.created_at,
+             'picked_up_at', v_ck.picked_up_at, 'finished_at', v_ck_run.finished_at,
+             'failure_reason', v_ck_run.failure_reason,
+             'not_started', coalesce(v_ck_run.failure_reason = 'expired_not_picked_up', false)
+                            or (v_ck.status = 'consumed' and v_ck.picked_up_at is null and v_ck.created_at < now() - interval '15 minutes'),
+             'ok', case when jsonb_typeof(v_ck_run.result->'ok') = 'boolean' then (v_ck_run.result->>'ok')::boolean end,
+             'pass', case when jsonb_typeof(v_ck_run.result->'pass') = 'boolean' then (v_ck_run.result->>'pass')::boolean end,
+             'summary', left(v_ck_run.summary, 500),
+             'found', case when jsonb_typeof(v_ck_run.result->'check_results') = 'object' then v_ck_run.result->'check_results' end) end,
     'sample', case when v_sample.id is null then null else v_sample.sample end,
     'review', case when v_review.id is null then null else
                v_review.review || jsonb_build_object('id', v_review.id, 'commit', v_review.commit, 'status', v_review.status,
-                                                     'superseded_by', v_review.superseded_by, 'acknowledged', v_review.acks) end);
+                                                     'superseded_by', v_review.superseded_by, 'acknowledged', v_review.acks)
+               -- s9 (contract 11): the full commit and the desktop helper's diff (review_c3's columns), read through
+               -- to_jsonb so this body doesn't depend on which file is applied first. Null until the diff arrives.
+               || jsonb_build_object('commit_full', to_jsonb(v_review)->'commit_full', 'base_commit', to_jsonb(v_review)->'base_commit',
+                                     'diff', to_jsonb(v_review)->'diff', 'diff_at', to_jsonb(v_review)->'diff_at') end);
 end;
 $$;
 
@@ -13101,7 +13599,304 @@ $$;
 ALTER FUNCTION "public"."switchboard_run_preview"("p_token" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") IS 'Switchboard 3: what a run or review page shows for its token, read at page open and at a click. Returns {link_id, request (with id, page, version, corrected_at, evidence, simulation, rerun_at, and from s35 kept_test_records when the request has kept sets), fingerprint, total_count (the request''s count, which switchboard_consume_run_link checks and the page sends with Approve; null when the request has none), outcome, outcome_run_id, outcome_recorded_at (254: the write''s outcome, null until recorded and on any link but the one whose approved run recorded it), link {version, current, used_at, rerun_at, voided_at, void_reason}, valid_until, expired (never for an undo), run (the newest sf_run for this link id: status, consumed_at, picked_up_at, finished_at, failure_reason, not_started, rerun, and from s21b ok and pass (result.ok and result.pass when booleans, null once the result is pruned) and summary (its first 500 characters), and from s35 kept_test_records when the result carries one, and from 260 reads when the result carries an object), sample, review}. Deletes the sample when it is past expires_at. Called by switchboard-run-pages with Alex''s JWT.';
+COMMENT ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") IS 'Switchboard 3: what a run or review page shows for its token, read at page open and at a click. Returns {link_id, request (with id, page, version, corrected_at, evidence, simulation, rerun_at, and from s35 kept_test_records when the request has kept sets), fingerprint, total_count (the request''s count, which switchboard_consume_run_link checks and the page sends with Approve; null when the request has none), outcome, outcome_run_id, outcome_recorded_at (254: the write''s outcome, null until recorded and on any link but the one whose approved run recorded it), link {version, current, used_at, rerun_at, voided_at, void_reason}, valid_until, expired (never for an undo), run (the newest sf_run for this link id: status, consumed_at, picked_up_at, finished_at, failure_reason, not_started, rerun, and from s21b ok and pass (result.ok and result.pass when booleans, null once the result is pruned) and summary (its first 500 characters), and from s35 kept_test_records when the result carries one, and from 260 reads when the result carries an object), sample, review}. Deletes the sample when it is past expires_at. Called by switchboard-run-pages with Alex''s JWT. 7b.1 (contract 7): check_results, the link''s newest Check results run {action_id, status, consumed_at, picked_up_at, finished_at, failure_reason, not_started, ok, pass, summary, found (the run''s result.check_results when an object)}, or null; deploy_count, its newest Deploy and count run in the same shape (found: result.deploy_count); run is never either, and carries count after a resend at a typed count.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") RETURNS "text"
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $_$
+declare
+  c_api   constant text := '^[A-Za-z][A-Za-z0-9_]{0,79}$';
+  c_sha   constant text := '^[0-9a-f]{64}$';
+  c_id    constant text := '^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$';
+  c_write constant text[] := array['precheck', 'dataop', 'correction'];
+  v_page  text;
+  v_op    jsonb;
+  v_kind  text;
+  v_logic boolean;
+  v_s     jsonb;
+  v_sk    text;
+  v_v     jsonb;
+  v_x     jsonb;
+  v_h     jsonb;
+  v_num   numeric;
+  v_codes text[];
+  v_own   text;
+  v_k     text;
+  v_i     bigint;
+begin
+  -- A request that isn't an object is each caller's own refusal.
+  if jsonb_typeof(p) is distinct from 'object' then
+    return null;
+  end if;
+  v_page  := coalesce(p->>'page', '');
+  v_op    := case when jsonb_typeof(p->'operation') = 'object' then p->'operation' else '{}'::jsonb end;
+  v_kind  := v_op->>'kind';
+  v_logic := coalesce(v_kind = 'logic', false);
+  v_s     := case when jsonb_typeof(p->'selected_by') = 'object' then p->'selected_by' else '{}'::jsonb end;
+  v_sk    := v_s->>'kind';
+  select array_remove(coalesce(array_agg(s->>'code'), '{}'), null) into v_codes
+    from jsonb_array_elements(case when jsonb_typeof(p->'steps') = 'array' then p->'steps' else '[]'::jsonb end) s;
+
+  -- ---- Section 1: the selection, on every page that selects (a check, delete page or removal page selects nothing).
+  if v_page not in ('check', 'delete_test_data', 'remove_temp_code') then
+    if v_sk = 'filter' then
+      return 'Fix selected_by.kind: the structured filter is gone; select by soql (selected_by.where), ids or file.';
+    end if;
+    if v_logic and v_sk = 'file' then
+      return 'Fix selected_by.kind: a logic run selects by soql or ids, never a file.';
+    end if;
+    if v_logic and v_sk = 'ids' and (v_op->'class'->>'input') = 'search' then
+      return 'Fix selected_by.kind: with operation.class.input search the class finds its records by its own query, so select by soql.';
+    end if;
+    if v_sk = 'file' and v_kind in ('delete', 'remove_class') then
+      return format('Fix selected_by.kind: a file of rows selects only for an insert, upsert, update (values.per_row) or multi; %s %s picks records that exist, so use soql or ids.',
+                    case when v_kind = 'delete' then 'a' else 'an' end, v_kind);
+    end if;
+    if v_kind in ('update', 'insert', 'upsert', 'delete', 'multi', 'logic')
+       and coalesce(v_sk, '') not in ('soql', 'ids')
+       and not coalesce(v_sk = 'file' and v_kind in ('insert', 'upsert', 'update', 'multi'), false) then
+      return case when v_kind in ('insert', 'upsert', 'update', 'multi') then 'Add selected_by: kind soql, ids or file, and its text.'
+                  else 'Add selected_by: kind soql or ids, and its text.' end;
+    end if;
+    -- An undo selects what its run changed, from the backup: it lists no Ids and has no WHERE of its own.
+    if v_page <> 'undo' then
+      if v_s ? 'sandbox_text' then
+        return 'Leave selected_by.sandbox_text out: the rehearsal finds its TEST records by rehearsal.test_records.';
+      end if;
+      if coalesce(v_sk, '') <> 'soql' and v_s ? 'where' then
+        return 'Leave selected_by.where out: only kind soql has a WHERE clause.';
+      end if;
+      if coalesce(v_sk, '') <> 'ids' and (v_s ? 'ids' or v_s ? 'ids_file') then
+        return 'Leave selected_by.ids and ids_file out: only kind ids lists Ids.';
+      end if;
+      if v_sk = 'soql' then
+        if not coalesce(jsonb_typeof(v_s->'text') = 'string' and (v_s->>'text') ~ '\S', false) then
+          return 'Add selected_by.text: why these records, in diagnosis''s words.';
+        end if;
+        if not coalesce(jsonb_typeof(v_s->'where') = 'string' and (v_s->>'where') ~ '\S', false) then
+          return 'Add selected_by.where: diagnosis''s WHERE clause, as text.';
+        end if;
+        if length(v_s->>'where') > 90000 then
+          return format('Fix selected_by.where: at most 90,000 characters (it has %s).', to_char(length(v_s->>'where'), 'FM999,999,999,999'));
+        end if;
+        v_own := public.switchboard_where_own_clause(v_s->>'where');
+        if v_own is not null then
+          return format('Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has %s); the code adds them.', v_own);
+        end if;
+      end if;
+      if v_sk = 'ids' then
+        if (v_s ? 'ids') = (v_s ? 'ids_file') then
+          return 'Add selected_by.ids or selected_by.ids_file: the Ids, inline (up to 10,000) or in a file, not both.';
+        end if;
+        if v_s ? 'ids' then
+          if not coalesce(case when jsonb_typeof(v_s->'ids') = 'array' then jsonb_array_length(v_s->'ids') between 1 and 10000 end, false) then
+            return 'Fix selected_by.ids: a list of 1 to 10,000 Salesforce Ids; more go in ids_file.';
+          end if;
+          select min(t.n) - 1 into v_i
+            from jsonb_array_elements(v_s->'ids') with ordinality t(x, n)
+           where jsonb_typeof(t.x) <> 'string' or (t.x #>> '{}') !~ c_id;
+          if v_i is not null then
+            return format('Fix selected_by.ids[%s]: a 15 or 18 character Salesforce Id.', v_i);
+          end if;
+          if (select count(distinct x) from jsonb_array_elements(v_s->'ids') x) <> jsonb_array_length(v_s->'ids') then
+            return 'Fix selected_by.ids: an Id is listed twice.';
+          end if;
+        else
+          v_x := v_s->'ids_file';
+          v_num := case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'count') = 'number' then (v_x->>'count')::numeric end;
+          if not coalesce(case when jsonb_typeof(v_x) = 'object'
+                               then (v_x - array['path', 'sha256', 'count']) = '{}'::jsonb
+                                    and jsonb_typeof(v_x->'path') = 'string' and (v_x->>'path') ~ '\S'
+                                    and jsonb_typeof(v_x->'sha256') = 'string' and (v_x->>'sha256') ~ c_sha
+                                    and v_num is not null and v_num = trunc(v_num) and v_num >= 1 end, false) then
+            return 'Fix selected_by.ids_file: {path, sha256, count}: the file on the PC, its SHA-256 (64 lower-case hex) and its Id count, a whole number of 1 or more.';
+          end if;
+        end if;
+      end if;
+    end if;
+  end if;
+
+  -- ---- Section 2: an update's values (a check page carries the interrupted operation as it was).
+  if v_page <> 'check' then
+    if v_op ? 'field' or v_op ? 'value' then
+      return 'Leave operation.field and operation.value out: an update''s values are operation.values.';
+    end if;
+    v_v := v_op->'values';
+    if v_kind is distinct from 'update' then
+      if v_op ? 'values' then
+        return 'Leave operation.values out: only an update has values.';
+      end if;
+    elsif not (v_op ? 'values') then
+      -- An undo puts back from the backup: it names no values.
+      if v_page = any(c_write) then
+        return 'Add operation.values: one {fields} or per_row {file, columns, sha256}.';
+      end if;
+    elsif not coalesce(case when jsonb_typeof(v_v) = 'object'
+                            then (select count(*) from jsonb_object_keys(v_v)) = 1 and (v_v ?| array['one', 'per_row']) end, false) then
+      return 'Fix operation.values: exactly one of one {fields} or per_row {file, columns, sha256}.';
+    elsif v_v ? 'one' then
+      v_x := v_v->'one';
+      if not coalesce(case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'fields') = 'object'
+                           then (v_x - 'fields'::text) = '{}'::jsonb
+                                and (select count(*) from jsonb_each(v_x->'fields')) between 1 and 100
+                                and not exists (select 1 from jsonb_each(v_x->'fields') f
+                                                 where f.key !~ c_api or jsonb_typeof(f.value) not in ('string', 'number', 'boolean', 'null')) end, false) then
+        return 'Fix operation.values.one: {fields: {Field: value}}, 1 to 100 fields, each an API name with text, a number, true, false or null (null blanks it).';
+      end if;
+      if v_sk = 'file' then
+        return 'Fix operation.values: an update selected by a file uses per_row.';
+      end if;
+    else
+      v_x := v_v->'per_row';
+      if not coalesce(case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'columns') = 'array'
+                           then (v_x - array['file', 'columns', 'sha256']) = '{}'::jsonb
+                                and jsonb_typeof(v_x->'file') = 'string' and (v_x->>'file') ~ '\S'
+                                and jsonb_typeof(v_x->'sha256') = 'string' and (v_x->>'sha256') ~ c_sha
+                                and jsonb_array_length(v_x->'columns') between 2 and 100
+                                and (v_x->'columns'->0) = '"Id"'::jsonb
+                                and not exists (select 1 from jsonb_array_elements(v_x->'columns') c
+                                                 where jsonb_typeof(c) <> 'string' or (c #>> '{}') !~ c_api)
+                                and (select count(distinct c) from jsonb_array_elements(v_x->'columns') c) = jsonb_array_length(v_x->'columns') end, false) then
+        return 'Fix operation.values.per_row: {file, columns, sha256}: the file on the PC, columns Id first then 1 to 99 fields (API names, none twice), and its SHA-256 (64 lower-case hex).';
+      end if;
+      if v_sk is distinct from 'file' then
+        return 'Fix selected_by.kind: values.per_row selects by its file''s Ids, so use kind file.';
+      end if;
+    end if;
+  end if;
+
+  -- ---- Section 3: batch_size, a logic run's only.
+  if p ? 'batch_size' and not v_logic then
+    return 'Leave batch_size out: only a logic run has a batch size.';
+  end if;
+  if v_logic and v_page = any(c_write) then
+    if not (p ? 'batch_size') then
+      return 'Add batch_size: {size, why}, the batch scope 1 to 200 and diagnosis''s reason.';
+    end if;
+    v_x := p->'batch_size';
+    v_num := case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'size') = 'number' then (v_x->>'size')::numeric end;
+    if not coalesce(case when jsonb_typeof(v_x) = 'object'
+                         then (v_x - array['size', 'why']) = '{}'::jsonb
+                              and v_num is not null and v_num = trunc(v_num) and v_num between 1 and 200
+                              and jsonb_typeof(v_x->'why') = 'string' and (v_x->>'why') ~ '\S' and length(v_x->>'why') <= 300 end, false) then
+      return 'Fix batch_size: {size (a whole number 1 to 200), why (1 to 300 characters)}, nothing else.';
+    end if;
+  end if;
+
+  -- ---- Section 4: check, how success is read, on the pages that write.
+  if p ? 'check' then
+    if not (v_page = any(c_write)) then
+      return 'Leave check out: only a pre-check, a data operation or a correction says how success is checked.';
+    end if;
+    v_x := p->'check';
+    if not coalesce(case when jsonb_typeof(v_x) = 'object'
+                         then ((v_x->'mode') = '"read_back"'::jsonb and (v_x - 'mode'::text) = '{}'::jsonb)
+                              or ((v_x->'mode') = '"separate"'::jsonb and (v_x - array['mode', 'query', 'reason']) = '{}'::jsonb
+                                  and jsonb_typeof(v_x->'query') = 'string' and (v_x->>'query') ~* '^\s*select\s' and length(v_x->>'query') <= 20000
+                                  and jsonb_typeof(v_x->'reason') = 'string' and (v_x->>'reason') ~ '\S' and length(v_x->>'reason') <= 300) end, false) then
+      return 'Fix check: {mode: read_back}, or {mode: separate, query (a SELECT of at most 20,000 characters), reason (1 to 300 characters)}.';
+    end if;
+  end if;
+
+  -- ---- Section 5: the rehearsal, needed wherever the rehearsal runs.
+  if p ? 'rehearsal' and not (v_page = any(c_write)) then
+    return 'Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.';
+  end if;
+  if not (p ? 'rehearsal') then
+    if v_page in ('precheck', 'correction') and 'rehearse_operation' = any(v_codes) then
+      return 'Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.';
+    end if;
+  else
+    v_h := p->'rehearsal';
+    if not coalesce(case when jsonb_typeof(v_h) = 'object' then (v_h - array['setup', 'test_records', 'expect']) = '{}'::jsonb end, false) then
+      return 'Fix rehearsal: {setup?, test_records, expect}, nothing else.';
+    end if;
+    if not coalesce(jsonb_typeof(v_h->'test_records') = 'string' and (v_h->>'test_records') ~* '^\s*select\s', false) then
+      return 'Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.';
+    end if;
+    v_x := v_h->'expect';
+    if not coalesce(case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'pick') = 'array' and jsonb_typeof(v_x->'skip') = 'array'
+                         then (v_x - array['key_field', 'pick', 'skip']) = '{}'::jsonb
+                              and jsonb_typeof(v_x->'key_field') = 'string' and (v_x->>'key_field') ~ c_api
+                              and jsonb_array_length(v_x->'pick') + jsonb_array_length(v_x->'skip') >= 1
+                              and not exists (select 1 from jsonb_array_elements((v_x->'pick') || (v_x->'skip')) e
+                                               where not (jsonb_typeof(e) = 'number' or (jsonb_typeof(e) = 'string' and (e #>> '{}') ~ '\S'))) end, false) then
+      return 'Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.';
+    end if;
+    if v_h ? 'setup' then
+      v_x := v_h->'setup';
+      if not coalesce(case when jsonb_typeof(v_x) = 'array'
+                           then jsonb_array_length(v_x) between 1 and 10
+                                and not exists (select 1 from jsonb_array_elements(v_x) e
+                                                 where not coalesce(case when jsonb_typeof(e) = 'object' and jsonb_typeof(e->'insert') = 'object'
+                                                                         then (e - 'insert'::text) = '{}'::jsonb
+                                                                              and ((e->'insert') - array['object', 'file', 'sha256']) = '{}'::jsonb
+                                                                              and jsonb_typeof(e->'insert'->'object') = 'string' and (e->'insert'->>'object') ~ c_api
+                                                                              and jsonb_typeof(e->'insert'->'file') = 'string' and (e->'insert'->>'file') ~ '\S'
+                                                                              and jsonb_typeof(e->'insert'->'sha256') = 'string' and (e->'insert'->>'sha256') ~ c_sha end, false)) end, false) then
+        return 'Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).';
+      end if;
+    end if;
+  end if;
+
+  -- ---- Section 8: every undo names the data operation it undoes.
+  if v_page = 'undo' and not coalesce(jsonb_typeof(p->'undo_of') = 'object' and (p->'undo_of') ? 'request_id', false) then
+    return 'Add undo_of.request_id: the data operation request this undoes, a lower-case uuid; every undo names it.';
+  end if;
+
+  -- ---- Section 7: a logic run's operation.writes, and nothing else of a write on its operation.
+  if v_page <> 'remove_temp_code' then
+    if v_logic then
+      v_x := v_op->'writes';
+      if not coalesce(case when jsonb_typeof(v_x) = 'array' then jsonb_array_length(v_x) between 1 and 20 end, false) then
+        return 'Add operation.writes: [{object, operation, fields}], 1 to 20 entries, every object, operation and field the class writes.';
+      end if;
+      select min(t.n) - 1 into v_i
+        from jsonb_array_elements(v_x) with ordinality t(w, n)
+       where not coalesce(case when jsonb_typeof(t.w) = 'object'
+                               then (t.w - array['object', 'operation', 'fields']) = '{}'::jsonb
+                                    and jsonb_typeof(t.w->'object') = 'string' and (t.w->>'object') ~ c_api
+                                    and jsonb_typeof(t.w->'operation') = 'string' and (t.w->>'operation') in ('insert', 'update', 'delete')
+                                    and case when (t.w->>'operation') = 'delete' then not (t.w ? 'fields')
+                                             else coalesce(case when jsonb_typeof(t.w->'fields') = 'array'
+                                                                then jsonb_array_length(t.w->'fields') between 1 and 100
+                                                                     and not exists (select 1 from jsonb_array_elements(t.w->'fields') f
+                                                                                      where jsonb_typeof(f) <> 'string' or (f #>> '{}') !~ c_api)
+                                                                     and (select count(distinct f) from jsonb_array_elements(t.w->'fields') f) = jsonb_array_length(t.w->'fields') end, false) end end, false);
+      if v_i is not null then
+        return format('Fix operation.writes[%s]: {object (an API name), operation insert, update or delete, fields (1 to 100 API names, none twice; none for a delete)}, nothing else.', v_i);
+      end if;
+      -- The first object and operation named a second time, as runContract reports it.
+      select g.k into v_k
+        from (select (t.w->>'object') || ' ' || (t.w->>'operation') as k, (array_agg(t.n order by t.n))[2] as second
+                from jsonb_array_elements(v_x) with ordinality t(w, n)
+               group by 1 having count(*) > 1) g
+       order by g.second limit 1;
+      if v_k is not null then
+        return format('Fix operation.writes: %s is named twice.', v_k);
+      end if;
+      select string_agg('operation.' || u.k, ', ' order by u.o) into v_k
+        from unnest(array['fields', 'file', 'file_sha256', 'external_id', 'steps', 'match_field']) with ordinality u(k, o)
+       where v_op ? u.k;
+      if v_k is not null then
+        return format('Leave %s out of a logic run: the class does the write, on what operation.writes declares.', v_k);
+      end if;
+    elsif v_op ? 'writes' then
+      return 'Leave operation.writes out: only a logic run declares its writes.';
+    end if;
+  end if;
+  return null;
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
 
 
 
@@ -13553,6 +14348,50 @@ ALTER FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") OWNER
 
 
 COMMENT ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") IS 'Switchboard: return the rows of the signed-in caller''s sf_read p_action_id and delete them in the same statement, so they come back once; null when there are none, they were taken, or they expired. Every expired result, anyone''s, is deleted first. Called by the Salesforce read fetch tool (spec 10). 265 (O48): for an action with queries, {action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason when not ok}]} ordered by index, every query''s row taken at once, and null (nothing deleted) until every query has stored its row; a single read keeps today''s shape.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") RETURNS "text"
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $_$
+declare
+  -- One element per character; each character inside a quoted string or brackets, and each quote and bracket, is
+  -- blanked, so only the clause's own words are left (runContract's whereTopLevel walk).
+  v_c      text[] := string_to_array(coalesce(p_where, ''), null);
+  v_depth  integer := 0;
+  v_quoted boolean := false;
+  v_skip   boolean := false;
+  v_ch     text;
+  v_m      text;
+begin
+  for i in 1 .. coalesce(array_length(v_c, 1), 0) loop
+    v_ch := v_c[i];
+    if v_skip then
+      v_skip := false; v_c[i] := ' ';
+    elsif v_quoted then
+      if v_ch = E'\\' then v_skip := true; elsif v_ch = '''' then v_quoted := false; end if;
+      v_c[i] := ' ';
+    elsif v_ch = '''' then
+      v_quoted := true; v_c[i] := ' ';
+    elsif v_ch = '(' then
+      v_depth := v_depth + 1; v_c[i] := ' ';
+    elsif v_ch = ')' then
+      v_depth := greatest(0, v_depth - 1); v_c[i] := ' ';
+    elsif v_depth > 0 then
+      v_c[i] := ' ';
+    end if;
+  end loop;
+  v_m := substring(array_to_string(v_c, '') from '(?i)(?:^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY)(?:[^A-Za-z0-9_]|$)');
+  return case when v_m is null then null else regexp_replace(upper(v_m), '\s+', ' ', 'g') end;
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") IS '7b.1: the SELECT, FROM, LIMIT or ORDER BY (upper-cased) a WHERE clause has of its own, outside quoted strings and brackets, or null. runContract.js whereOwnClause.';
 
 
 
@@ -23288,11 +24127,22 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_code_reviews" (
     "answered_at" timestamp with time zone,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "commit_full" "text",
+    "base_commit" "text",
+    "diff" "jsonb",
+    "diff_sha256" "text",
+    "diff_at" timestamp with time zone,
     CONSTRAINT "switchboard_code_reviews_acks_check" CHECK (("jsonb_typeof"("acks") = 'object'::"text")),
     CONSTRAINT "switchboard_code_reviews_answers_check" CHECK ((("jsonb_typeof"("answers") = 'array'::"text") AND ("octet_length"(("answers")::"text") <= 200000))),
+    CONSTRAINT "switchboard_code_reviews_base_commit_check" CHECK ((("base_commit" IS NULL) OR ("base_commit" ~ '^[0-9a-f]{40}$'::"text"))),
     CONSTRAINT "switchboard_code_reviews_check" CHECK ((("status" = 'superseded'::"text") = ("superseded_by" IS NOT NULL))),
     CONSTRAINT "switchboard_code_reviews_commit_check" CHECK (("commit" ~ '^[0-9a-f]{7,40}$'::"text")),
+    CONSTRAINT "switchboard_code_reviews_commit_full_check" CHECK ((("commit_full" IS NULL) OR (("commit_full" ~ '^[0-9a-f]{40}$'::"text") AND ("left"("commit_full", "length"("commit")) = "commit")))),
+    CONSTRAINT "switchboard_code_reviews_diff_check" CHECK ((("diff" IS NULL) OR (("jsonb_typeof"("diff") = 'object'::"text") AND ("octet_length"(("diff")::"text") <= 2621440)))),
+    CONSTRAINT "switchboard_code_reviews_diff_sha256_check" CHECK ((("diff_sha256" IS NULL) OR ("diff_sha256" ~ '^[0-9a-f]{64}$'::"text"))),
+    CONSTRAINT "switchboard_code_reviews_diff_whole" CHECK (((("diff" IS NULL) = ("base_commit" IS NULL)) AND (("diff" IS NULL) = ("diff_sha256" IS NULL)) AND (("diff" IS NULL) = ("diff_at" IS NULL)) AND (("diff" IS NULL) OR ("commit_full" IS NOT NULL)))),
     CONSTRAINT "switchboard_code_reviews_review_check" CHECK ((("jsonb_typeof"("review") = 'object'::"text") AND ("octet_length"(("review")::"text") <= 2000000))),
+    CONSTRAINT "switchboard_code_reviews_reviewed_has_diff" CHECK ((("status" <> 'reviewed'::"text") OR ("commit_full" IS NULL) OR ("diff" IS NOT NULL))),
     CONSTRAINT "switchboard_code_reviews_status_check" CHECK (("status" = ANY (ARRAY['open'::"text", 'reviewed'::"text", 'changes_required'::"text", 'superseded'::"text"]))),
     CONSTRAINT "switchboard_code_reviews_superseded_by_check" CHECK ((("superseded_by" IS NULL) OR ("superseded_by" ~ '^[0-9a-f]{7,40}$'::"text")))
 );
@@ -23350,6 +24200,26 @@ COMMENT ON COLUMN "public"."switchboard_code_reviews"."created_at" IS 'When it w
 
 
 COMMENT ON COLUMN "public"."switchboard_code_reviews"."updated_at" IS 'Last change.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_code_reviews"."commit_full" IS 'The reviewed commit, all 40 characters (7b.1 section 11); commit is its start, the request''s class commit. Null on reviews from before s9.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_code_reviews"."base_commit" IS 'The commit the diff is taken against (40 characters), from the desktop helper.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_code_reviews"."diff" IS 'The desktop helper''s git diff at commit_full: {repo, commit, base_commit, files [{path, old_path?, status added|modified|deleted|renamed, patch (git diff -U10, no colour)}], git_version}. Written once, by switchboard_record_code_diff.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_code_reviews"."diff_sha256" IS 'SHA-256 of the stored diff, so the same diff sent again is recognised.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_code_reviews"."diff_at" IS 'When the diff arrived. Until then the page says "Waiting for the desktop helper''s diff" and Reviewed stays off.';
 
 
 
@@ -32570,6 +33440,12 @@ GRANT ALL ON FUNCTION "public"."switchboard_cancel_run_link"("p_token" "text", "
 
 
 
+REVOKE ALL ON FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_check_results_gone"("p_request_id" "uuid", "p_item" "text") TO "service_role";
+
+
+
 REVOKE ALL ON FUNCTION "public"."switchboard_consume_link"("p_token" "text", "p_fingerprint" "text") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_consume_link"("p_token" "text", "p_fingerprint" "text") TO "authenticated";
 
@@ -32602,6 +33478,12 @@ GRANT ALL ON FUNCTION "public"."switchboard_datawrite_payload_ok"("p_payload" "j
 REVOKE ALL ON FUNCTION "public"."switchboard_datawrite_payload_problem"("p_payload" "jsonb", "p_project_code" "text") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_datawrite_payload_problem"("p_payload" "jsonb", "p_project_code" "text") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."switchboard_datawrite_payload_problem"("p_payload" "jsonb", "p_project_code" "text") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_deploy_count_deployed"("p_request_id" "uuid") TO "service_role";
 
 
 
@@ -32670,6 +33552,11 @@ GRANT ALL ON FUNCTION "public"."switchboard_queue_run_request"("p_request" "json
 
 
 
+REVOKE ALL ON FUNCTION "public"."switchboard_record_code_diff"("p_user" "uuid", "p_diff" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_record_code_diff"("p_user" "uuid", "p_diff" "jsonb") TO "service_role";
+
+
+
 REVOKE ALL ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") TO "service_role";
@@ -32691,15 +33578,21 @@ GRANT ALL ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid
 
 
 
-REVOKE ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) TO "service_role";
 
 
 
 REVOKE ALL ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."switchboard_run_preview"("p_token" "text") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") TO "service_role";
 
 
 
@@ -32729,6 +33622,12 @@ GRANT ALL ON FUNCTION "public"."switchboard_store_run_sample"("p_request_id" "uu
 REVOKE ALL ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") TO "service_role";
 
 
 
@@ -37499,6 +38398,26 @@ GRANT SELECT("created_at") ON TABLE "public"."switchboard_code_reviews" TO "clau
 
 
 GRANT SELECT("updated_at") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
+
+
+
+GRANT SELECT("commit_full") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
+
+
+
+GRANT SELECT("base_commit") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
+
+
+
+GRANT SELECT("diff") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
+
+
+
+GRANT SELECT("diff_sha256") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
+
+
+
+GRANT SELECT("diff_at") ON TABLE "public"."switchboard_code_reviews" TO "claude_reader";
 
 
 

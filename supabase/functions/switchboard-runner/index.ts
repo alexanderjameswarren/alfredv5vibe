@@ -21,20 +21,21 @@ import {
 //                  unless it's a test action, whose one run this is.
 //   POST /approve  Alex's JWT. { token, fingerprint } -> { run_id, summary, conformance, counts }. Needs a clean latest dry run.
 //   POST /cancel   Alex's JWT. { token, reason? } -> { run_id, cancelled, reason }. Spends the link; runs nothing.
-//   A git, sf_check (s86pa), sb_setup, sf_read, sf_dataop, sf_dataquery or sf_datawrite link: /preview adds kind and payload; /approve
+//   A git, sf_check (s86pa), sb_setup, sf_read or sf_dataquery link: /preview adds kind and payload; /approve
 //   only spends the link, so the action is consumed for the helper, and runs nothing here; /cancel needs no dry run;
-//   /dry-run is refused.
+//   /dry-run is refused. 7b.1 C3: an sf_dataop or sf_datawrite link is refused on every route (409), saying the kind
+//   is retired.
 //   POST /pickup   x-switchboard-pickup-key. { kinds? } -> { action (with kind) | null, timed_out }. The desktop helper.
-//                  No kinds: git only, by switchboard_pickup_git. All seven, sf_datawrite included, the six of
-//                  dataop_link-k7d or the five of dataops_alfred-d4x: switchboard_pickup_helper with p_kinds (the six
-//                  never get an sf_datawrite, the five never an sf_dataquery). The
-//                  four without sf_dataop, or the older three (a helper before s89c): the same, with no p_kinds, so
+//                  No kinds: git only, by switchboard_pickup_git. HELPER_KINDS, or an older full set naming
+//                  sf_dataquery or sf_run: switchboard_pickup_helper with p_kinds, minus sf_dataop and sf_datawrite
+//                  (7b.1 C3: never handed out). An older set left with no production kind (the five of
+//                  dataops_alfred-d4x, the four, or the three of a helper before s89c): the same, with no p_kinds, so
 //                  never a production kind (dataops_alfred-d4x O3). A pick with no result is failed after 30 minutes,
-//                  an sf_dataop's, sf_dataquery's or sf_datawrite's (LONG_PICK_KINDS) after 4 hours.
+//                  an sf_dataquery's or sf_run's (LONG_PICK_KINDS) after 4 hours.
 //                  sb3_runner-r4q r4: optional pickup_id, a uuid the helper makes per approve click and sends on every
 //                  retry; passed as p_pickup_id, so a repeat gets the same action (migration 247). Anything else is
 //                  refused with its fix.
-//                  sb3_runner-r4q s4: all eight kinds (sf_run too) are passed whole; the seven never get an sf_run.
+//                  sb3_runner-r4q s4: a set naming sf_run is passed on; the seven of dataop_write-j5w never get one.
 //                  A picked sf_run comes with link (its switchboard_run_links row by payload.link_id, without
 //                  token_hash) and request (that link's switchboard_run_requests row, whole); a missing one fails the
 //                  action and answers 409 with the fix. sf_run picks get 4 hours.
@@ -46,15 +47,11 @@ import {
 //                  approved_at, stale}], unreported: [{action_id, run_id, kind, project_code, picked_up_at, stale}] }.
 //                  Read-only, for B's reinstall check at Alex's click, never on a timer. An unpicked stale one never
 //                  runs and doesn't block; every unreported one blocks, since the helper may still be running it.
-//   POST /result   x-switchboard-pickup-key. { action_id, run_id, ok, summary, exit_code?, output?, query_counts?, pass?,
-//                  datawrite? }
-//                  -> { status }. Any helper kind. An sf_read's or sf_dataop's run keeps no output (O8): a read's rows
-//                  went to /sf-result, a data run's receipt is a clip push. An sf_dataquery's keeps only ok, exit_code,
-//                  query_counts (one whole number per query) and pass, with Ids scrubbed from its summary; a report that
-//                  doesn't fit is refused and closes the run as failed (dataop_link-k7d). An sf_datawrite's keeps only
-//                  ok, exit_code, pass and datawrite {stage, query_counts, gate, write, check}, every number checked
-//                  against the payload, and the reply carries the line "datawrite <id> done|failed"; any other key,
-//                  output included, is refused (dataop_write-j5w).
+//   POST /result   x-switchboard-pickup-key. { action_id, run_id, ok, summary, exit_code?, output?, query_counts?, pass? }
+//                  -> { status }. Any helper kind. An sf_read's run keeps no output (O8): its rows went to /sf-result.
+//                  An sf_dataquery's keeps only ok, exit_code, query_counts (one whole number per query) and pass, with
+//                  Ids scrubbed from its summary; a report that doesn't fit is refused and closes the run as failed
+//                  (dataop_link-k7d). 7b.1 C3: the sf_datawrite result is removed.
 //                  An sf_run's body adds pass, checks [{check, org, commit?}] and sample?. Its run keeps only ok,
 //                  exit_code, pass and checks, never the sample or output; then switchboard_record_run_evidence (251)
 //                  for a pass with checks, then switchboard_store_run_sample (250) by the link's request_id, then the
@@ -166,7 +163,7 @@ function deps(): Deps {
     // r4: p_pickup_id (migration 247) only when the helper sent one.
     pickupGit: async (userId, pickupId) =>
       must(await db.rpc("switchboard_pickup_git", { p_user: userId, ...(pickupId ? { p_pickup_id: pickupId } : {}) })) as PickedAction | null,
-    // p_kinds only when the helper runs sf_dataop; the default leaves it out (O3).
+    // p_kinds only when the helper runs a production kind; the default leaves them out (O3).
     pickupHelper: async (userId, kinds, pickupId) =>
       must(await db.rpc("switchboard_pickup_helper", {
         p_user: userId, ...(kinds ? { p_kinds: kinds } : {}), ...(pickupId ? { p_pickup_id: pickupId } : {}),
@@ -188,6 +185,15 @@ function deps(): Deps {
       const picked = pickedRows.map((a) => ({ ...a, run_id: runs.find((r) => r.action_id === a.id)?.id ?? null }));
       return { unpicked, picked };
     },
+    // 7b.1 s9 (contract 11): open reviews with a full commit and no diff, for /pending's code_diff. Reads only.
+    codeDiffsPending: async (userId) => {
+      const rows = must(await db.from("switchboard_code_reviews").select("id, commit_full, review")
+        .eq("user_id", userId).eq("status", "open").is("diff", null).not("commit_full", "is", null)
+        .order("created_at").limit(50)) as { id: string; commit_full: string; review: Record<string, unknown> | null }[];
+      return rows.map((r) => ({ review_id: r.id, repo: typeof r.review?.repo === "string" ? r.review.repo : null, commit: r.commit_full }));
+    },
+    recordCodeDiff: async (userId, diff) =>
+      coded(await db.rpc("switchboard_record_code_diff", { p_user: userId, p_diff: diff })) as Record<string, unknown>,
     expiredSince: async (userId, since) => {
       // s6 (M): the run rows 247's and 248's pickups close for an approval never picked up, then their actions.
       const runs = must(await db.from("switchboard_runs").select("action_id").eq("user_id", userId)
@@ -200,7 +206,7 @@ function deps(): Deps {
       return actions.map((a) => ({ action_id: a.id, kind: a.kind, project_code: a.project_code }));
     },
     stalePicks: async (userId, before, dataopBefore) => {
-      // sf_dataop, sf_dataquery and sf_datawrite (LONG_PICK_KINDS) get 4 hours; every other helper kind 30 minutes.
+      // sf_dataquery and sf_run (LONG_PICK_KINDS) get 4 hours; every other helper kind 30 minutes.
       const others = HELPER_KINDS.filter((k) => !LONG_PICK_KINDS.includes(k));
       const actions = [
         ...must(await db.from("switchboard_actions").select("id").eq("user_id", userId).in("kind", others)

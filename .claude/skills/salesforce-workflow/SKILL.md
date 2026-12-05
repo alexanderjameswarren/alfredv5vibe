@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-12-03a (data operations rewritten to the live run pages; the old data run links are retired)
+Skill version: 2026-12-04a (a logic run's three phases, and finish()'s email as the cue for Check results; code reviews take the full commit and the helper's diff)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -508,9 +508,13 @@ reverse-batch undo. Plan files and stamps belonged to those paths.
   can use the Ids an earlier one created. Undelete is not offered.
 - **A logic run**, when logic must re-run: a temporary batch class built from the
   repo's `salesforce/templates/logic-batch/`, written with its test. The data
-  operation validates it, deploys it, checks it matches the reviewed commit,
-  starts it and removes it. Its code is reviewed on Alfred's code review page and
-  recorded with `record_switchboard_code_review` before its link.
+  operation deploys it, checks it matches the reviewed commit, starts it and
+  removes it, in three phases (below). Its code is reviewed on Alfred's code
+  review page and recorded with `record_switchboard_code_review` before its link:
+  the full 40-character commit as `commit_full` (pushed to GitHub), findings and
+  notes as `{path, line}`, and no file text. The desktop helper sends the diff
+  at that commit itself; until it arrives the page says "Waiting for the desktop
+  helper's diff" and Alex can't mark it reviewed.
 
 ### Building the request
 
@@ -547,10 +551,20 @@ login can still write and the automation is unchanged, then asks Alex to **type
 the exact count in digits**; anything else stops it with nothing written. Then it
 writes, reads every record back and saves the results.
 
-A logic run instead validates, deploys and checks the class against the reviewed
-commit, takes the typed count, uploads its Id file (or searches), runs the class's
-own batch job, reads back, removes the class and its test, and deletes the Id
-file.
+A logic run is three requests on the same page, one button each (three PINs on
+a vaulted org):
+1. **Deploy and count:** checks the commit is on GitHub, deploys the class and
+   its test with named tests, each file taken at the reviewed commit, reads the
+   class and its -meta.xml back from production and compares them with the
+   commit, and counts. Alex sees PASS or FAIL for each check, and the count.
+   Nothing is written; the link stays unused.
+2. **Start:** Alex types the count; the request uploads the Id file (or the
+   class searches) and starts the batch job, recording its job Id.
+3. **Check results:** the class's finish() emails Alex (the user who started
+   the batch): status, records processed, errors. **That email is Alex's cue to
+   press Check results.** It reads the job by its Id, reads back what the request
+   declared it writes, removes the class and its test, and deletes the Id file.
+   Don't tell Alex to press it before the email arrives.
 
 ### Refusals that matter
 
@@ -597,10 +611,11 @@ prediction is a knock-on row instead.
 
 ### Closeout
 
-- **A logic run cleans up after itself:** the data operation removes the class,
+- **A logic run cleans up after itself:** its Check results removes the class,
   its test and its start marker, and deletes the Id file, unless the client keeps
   temp code (`sb client temp-code <client> on|off`).
-- **Anything left** goes through the removal page (remove_temp_code): it finds
+- **Anything left** (Check results couldn't remove it, or the run stopped after
+  Deploy and count) goes through the removal page (remove_temp_code): it finds
   the kept class, validates the removal, takes the typed count, removes it,
   deletes the Id file and confirms it's gone.
 - **Kept sandbox TEST records** go through "Delete sandbox test data".

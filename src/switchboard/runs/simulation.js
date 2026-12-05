@@ -2,9 +2,10 @@
 // client, no network: every answer is made up here. A page reading through it carries the SIMULATION strip, because
 // RunShell draws the strip unless the source's kind is exactly 'real'.
 
+import { structuredPatch } from 'diff';
 import { ANSWERS, simulatedState } from './desktopCheck';
 import {
-  DELETE_TEST_STEPS, EDIT_RERUNS, LOGIC_PRECHECK_STEPS, RECORDS_QUERY, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, SANDBOX_RECORDS_QUERY, logicDataopSteps,
+  DELETE_TEST_STEPS, EDIT_RERUNS, RECORDS_QUERY, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, logicDataopSteps, logicPhaseGroup, logicPrecheckSteps,
   idFileName, precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
 } from './runContract';
 
@@ -28,15 +29,26 @@ const SIM_TEXTS = {
   count_children: (r) => `Count the child records that would be deleted with the ${num(r.counts?.expected)} records. It also reads the records that point at them.`,
   check_blanked_links: () => 'Count the links on other records that the delete would leave blank. It also reads the records that point at them.',
   check_blocking_links: () => 'Count the links on other records that would stop the delete. It also reads the records that point at them.',
-  create_test: () => 'Create 3 TEST records like the sample. It also saves rehearsal-ids.csv on your PC.',
+  // 7b.1 s8 (item c, contract 5): with a set-up, its inserts in order; the org's triggers build the rest.
+  create_test: (r) => (setupInserts(r).length
+    ? `Insert the set-up's TEST records, in order: ${andList(setupInserts(r).map((s) => `${s.object} from ${s.file ?? '?'}`))}, so the sandbox's triggers build the records the operation needs. It also saves rehearsal-ids.csv on your PC.`
+    : 'Create 3 TEST records like the sample. It also saves rehearsal-ids.csv on your PC.'),
   rehearse_operation: (r) => (r.operation?.kind === 'delete'
     ? 'Run the same delete and confirm each one is in the recycle bin. It also reads the records in the sandbox.'
     : 'Run the same operation and confirm each one changed. It also reads the records in the sandbox.'),
   rehearse_undo: () => 'Run the standard undo and confirm each one is back.',
   delete_test: (r) => (r.operation?.kind === 'delete'
     ? "Delete any TEST record still live (for a filter, the 1 that doesn't match) and confirm none is; the rest stay in the sandbox's recycle bin until Salesforce empties it."
-    : 'Delete the TEST records.'),
-  keep_test: () => 'Keep the TEST records in the sandbox for later.',
+    : setupInserts(r).length ? 'Delete everything the TEST-records query finds, children before parents, and confirm none is left.'
+      : 'Delete the TEST records.'),
+  keep_test: (r) => (setupInserts(r).length ? 'Keep everything the TEST-records query finds in the sandbox for later.' : 'Keep the TEST records in the sandbox for later.'),
+  // 7b.1 s8 (contract 7): a logic data operation's three requests, in plain words.
+  validate_class: (r) => `Validate ${r.operation?.class?.name ?? 'the class'} and its test class against production, running the named tests; nothing is deployed yet.`,
+  deploy_class: () => 'Deploy the class and its test class, each file taken at the reviewed commit, never from the working copy.',
+  confirm_reviewed_code: () => 'Read the class and its -meta.xml back from production and compare each with the file at the reviewed commit: PASS or FAIL.',
+  count_search: () => "Count the records the class's own query finds now.",
+  count_ids: (r) => `Count how many of the Id file's ${num(r.selected_by?.ids_file?.count ?? r.counts?.expected)} records still exist.`,
+  upload_ids: () => "Upload the Id file for the class to read.",
   skip_edited: () => 'Skip any record edited since the run, and list who changed it and when. It also saves changed-since.csv on your PC.',
   // s52: a delete's step 1 also counts what points at them, which its read_back recounts (cold review).
   still_match_backup: (r) => (r.operation?.kind === 'delete'
@@ -44,14 +56,21 @@ const SIM_TEXTS = {
     : 'Confirm the records still match the backup.'),
   login_can_write: (r) => `Confirm the login can still ${r.operation?.kind === 'delete' ? 'delete' : 'write'} ${r.operation?.object ?? 'these'} records.`,
   automation_unchanged: () => 'Confirm the triggers and flows are the same as when the pre-check read them. If they differ, the run stops with nothing changed.',
-  type_count: (r) => `You type the count, ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`,
+  // 7b.1 s9 (Alex's slip c): a removal page has no record count; its count is what it removes, found by find_kept_class.
+  type_count: (r) => (r.page === 'remove_temp_code'
+    ? `You type the count of what it will remove, at most ${removalParts(r).length} (${andList(removalParts(r))}), less any find_kept_class found already gone, in the terminal; anything else stops with nothing changed.`
+    : `You type the count, ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`),
   // s52: a delete's data operation in a delete's words (W6a's undo, a delete, is the module's example).
   write: (r) => (r.operation?.kind === 'delete'
     ? `Delete the ${num(r.counts?.total ?? r.counts?.expected)} records to the recycle bin (a bulk job), with their cascade children, and clear links to them. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`
-    : `Write the ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)} records. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`),
+    : r.operation?.kind === 'logic'
+      ? "Start the class's batch job and record its job Id. Its email to you, when it finishes, is your cue for Check results."
+      : `Write the ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)} records. It also saves progress.json, write.csv, written.csv and failures.csv on your PC.`),
   read_back: (r) => (r.operation?.kind === 'delete'
     ? 'Confirm each record is in the recycle bin, and recount the children deleted with them that step 1 found.'
-    : 'Read each record back and confirm the goal, and that nothing else changed.'),
+    : r.operation?.kind === 'logic'
+      ? 'Read the batch job by its Id (status, batches, errors), then read back what the Writes row declares.'
+      : 'Read each record back and confirm the goal, and that nothing else changed.'),
   save_results: () => "Save the run's results to your PC and to Alfred. It also saves results.json on your PC.",
   // s57 (data runs' s52d, the start marker): a removal page's two clean-up steps, in the module's words. Elsewhere
   // (a logic data operation's delete_id_file, a delete page's confirm_gone) they keep the code's words.
@@ -65,6 +84,19 @@ const SIM_TEXTS = {
   },
 };
 const codeWords = (code) => `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}.`;
+const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+/** 7b.1 s8 (contract 5): the rehearsal set-up's inserts, {object, file}, in order. */
+const setupInserts = (r) => (Array.isArray(r.rehearsal?.setup) ? r.rehearsal.setup : []).map((s) => s?.insert).filter((x) => x && typeof x.object === 'string');
+/** 7b.1 s8 (contract 7): a logic run's declared writes. */
+const logicWrites = (r) => (r.operation?.kind === 'logic' && Array.isArray(r.operation.writes) ? r.operation.writes.filter((w) => w && typeof w.object === 'string') : []);
+const WRITE_VERBS = { insert: 'creates', update: 'updates', delete: 'deletes' };
+/** 7b.1 s9 (slips b, c): what a removal page removes: the class and its test class, and the Id file, by its steps. */
+const removalParts = (r) => {
+  const codes = (r.steps ?? []).map((s) => s.code);
+  const c = r.operation?.class ?? {};
+  return [...(codes.includes('remove_class') ? [`the class ${c.name ?? '?'}`, `its test class ${c.test_class ?? '?'}`] : []),
+    ...(codes.includes('delete_id_file') ? [`the Id file ${idFileName(r)}`] : [])];
+};
 
 /** A scenario request's manifest, version 1. */
 export function simManifest(r) {
@@ -72,8 +104,14 @@ export function simManifest(r) {
   const sbx = rehearsalOrg(r);
   const prod = (r.orgs ?? []).some((o) => o.org_type === 'production');
   const obj = r.operation?.object ?? 'the records';
+  // 7b.1 s8 (item b): every object the run reads or writes: a logic run's writes, and the set-up's inserts in the sandbox.
+  const lw = logicWrites(r);
+  const targetObjects = [...new Set([obj, ...lw.map((w) => w.object)])];
+  const sandboxObjects = [...new Set([...targetObjects, ...setupInserts(r).map((s) => s.object)])];
+  // 7b.1 s8 (contract 7): a logic data operation's steps are grouped by its three requests.
+  const phaseGroup = (code) => (r.page === 'dataop' && r.operation?.kind === 'logic' ? logicPhaseGroup(code, r.operation.class?.input) : null);
   const steps = (r.steps ?? []).map((s) => {
-    const g = stepDef(s.code, r.page)?.group ?? 'Steps';
+    const g = phaseGroup(s.code) ?? stepDef(s.code, r.page)?.group ?? 'Steps';
     const text = (SIM_TEXTS[s.code]?.(r) ?? (s.code === 'write_step' ? `${s.object ?? '?'}: ${s.kind ?? '?'} ${num(s.count)} records.` : codeWords(s.code)));
     // The module never says production on a run on sandboxes only (share item 6).
     return { code: s.code, group: prod ? g : g.replace(/^Production /, 'Target '), text: prod ? text : text.replace(/production/gi, 'the target') };
@@ -84,15 +122,31 @@ export function simManifest(r) {
   const del = r.operation?.kind === 'delete';
   const c = r.counts ?? {};
   const total = r.page === 'undo' ? c.undo_up_to ?? c.expected : c.total ?? c.expected;
+  // 7b.1 s9 (Alex's slip b): a removal page changes no record; it reads and removes code and the Id file.
+  if (r.page === 'remove_temp_code') {
+    const parts = andList(removalParts(r));
+    return {
+      version: 1,
+      orgs: (r.orgs ?? []).map(({ alias, role, org_type }) => ({ alias, role, org_type })),
+      identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user): ${(r.orgs ?? []).map((o) => `${o.alias} (target, ${o.org_type})`).join(', ')}.`,
+      steps,
+      reads: [{ org: t?.alias ?? '?', what: `whether ${parts} are still there` }],
+      writes: [{ org: t?.alias ?? '?', what: `removes ${parts}; it changes no record` }],
+      counts: {},
+      pc: { files: ['results.json'], file_of_rows: null },
+      alfred: ['the counts and pass or fail of each step', 'what it removed and what it found already gone', 'where it stopped and why, if it stops (names and counts only)'],
+    };
+  }
   return {
     version: 1,
     orgs: (r.orgs ?? []).map(({ alias, role, org_type }) => ({ alias, role, org_type })),
     identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user) and the object's description: ${(r.orgs ?? []).map((o) => `${o.alias} (${o.role === 'rehearsal' ? 'rehearsal' : 'target'}, ${o.org_type})`).join(', ')}.`,
     steps,
-    reads: [{ org: t?.alias ?? '?', what: `${obj} records` }, ...(pre && sbx ? [{ org: sbx.alias, what: `TEST ${obj} records` }] : [])],
+    reads: [{ org: t?.alias ?? '?', what: `${andList(targetObjects)} records` }, ...(pre && sbx ? [{ org: sbx.alias, what: `TEST ${andList(sandboxObjects)} records` }] : [])],
     // s52: a delete deletes to the recycle bin, and its rehearsal deletes its TEST records there.
-    writes: [...(writes ? [{ org: t?.alias ?? '?', what: del ? `deletes ${obj} records to the recycle bin` : `writes ${obj} records` }] : []),
-      ...(pre && sbx ? [{ org: sbx.alias, what: del ? `creates TEST ${obj} records and deletes them to the recycle bin` : `creates and changes TEST ${obj} records` }] : [])],
+    writes: [...(writes ? [{ org: t?.alias ?? '?', what: del ? `deletes ${obj} records to the recycle bin`
+      : lw.length ? andList(lw.map((w) => `${WRITE_VERBS[w.operation] ?? 'writes'} ${w.object} records`)) : `writes ${obj} records` }] : []),
+      ...(pre && sbx ? [{ org: sbx.alias, what: del ? `creates TEST ${obj} records and deletes them to the recycle bin` : `creates and changes TEST ${andList(sandboxObjects)} records` }] : [])],
     counts: {
       ...(Number.isInteger(total) ? { records: total } : {}),
       ...(Number.isInteger(c.update) ? { update: c.update } : {}), ...(Number.isInteger(c.create) ? { create: c.create } : {}),
@@ -121,13 +175,20 @@ const hash = (n) => `${String(n).repeat(6)}9c2a7be104d55c86a1e0f2b7c943d1a8e65f0
 const PROD = { alias: 'example-prod', org_type: 'production', role: 'target' };
 const SANDBOX = { alias: 'example-dev1', org_type: 'sandbox', role: 'rehearsal' };
 const CODE = 'demo_gift_campaign-x1y';
-const IDS_SOQL = "SELECT Id, Campaign__c FROM Gift__c\nWHERE Id IN ('a0B5g00000AbCdEAAV', 'a0B5g00000AbCdFAAV', ...)";
+/** 7b.1 s7: `count` made-up 18-character Gift Ids, the `seed` keeping two lists apart. */
+const simIds = (count, seed = 0) => Array.from({ length: count }, (_, i) => `a0B5g0000${seed}${String(i).padStart(5, '0')}AAV`);
+const IDS_SOQL = "SELECT Id, Campaign__c FROM Gift__c\nWHERE Id IN ('a0B5g0000000000AAV', 'a0B5g0000000001AAV', ...)";
 // s30 (16.2): a fixed cutoff, never a relative date, so the count can't move between the pre-check and the write.
-const FILTER_SOQL = "SELECT Id, Campaign__c FROM Gift__c\nWHERE Source__c = 'Spring import'\n  AND CreatedDate < 2026-11-20T00:00:00Z\n  AND Campaign__c = null";
-const SANDBOX_FILTER_SOQL = "SELECT Id, Campaign__c FROM Gift__c\nWHERE Source__c = 'Spring import'\n  AND Campaign__c = null";
+// 7b.1 s7 (contract 1): the WHERE alone; the code adds SELECT and FROM.
+const FILTER_WHERE = "Source__c = 'Spring import'\n  AND CreatedDate < 2026-11-20T00:00:00Z\n  AND Campaign__c = null";
 const FILTER_TEXT = "Source__c = 'Spring import', created before 20 November 2026, with no campaign.";
-const filterQueries = (sandboxSoql) => [{ label: RECORDS_QUERY, soql: FILTER_SOQL },
-  ...(sandboxSoql ? [{ label: SANDBOX_RECORDS_QUERY, soql: sandboxSoql }] : [])];
+const soqlQueries = (where) => [{ label: RECORDS_QUERY, soql: `SELECT Id, Campaign__c FROM Gift__c\nWHERE ${where}` }];
+/** Contract 5: how the rehearsal finds its TEST records, and which of them the selection must pick and skip. */
+const REHEARSAL = {
+  test_records: "SELECT Id, Name, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'",
+  expect: { key_field: 'Name', pick: ['TEST-1', 'TEST-2'], skip: ['TEST-3'] },
+};
+const VALUES_ONE = (fields) => ({ one: { fields } });
 
 const base = (over) => ({
   simulation: true,
@@ -136,11 +197,14 @@ const base = (over) => ({
   client: 'Example Charity',
   problem: { label: 'P1a', sentence: 'Gifts imported on 3 November were saved with no campaign, so the Spring appeal report shows them as unattributed.' },
   side_effects: "Saving a gift recalculates its donor's campaign rollups, and the Gift After Save flow sends no email for this field.",
-  operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', field: 'Campaign__c', value: 'Spring 2026 Appeal' },
-  selected_by: { kind: 'ids', text: 'The 45 Ids diagnosis listed from the import log.' },
+  operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', values: VALUES_ONE({ Campaign__c: 'Spring 2026 Appeal' }) },
+  selected_by: { kind: 'ids', text: 'The 45 Ids diagnosis listed from the import log.', ids: simIds(45) },
   counts: { expected: 45, total: 45 },
+  rehearsal: REHEARSAL,
   ...over,
 });
+/** The request without the parts only a pre-check, data operation or correction carries. */
+const withoutRunParts = ({ rehearsal: _h, check: _c, batch_size: _b, ...r }) => r;
 
 const PRECHECK_STEPS = ['count_listed', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'];
 const PRECHECK_FILTER_STEPS = ['count_filter', ...PRECHECK_STEPS.slice(1)];
@@ -169,12 +233,24 @@ const UNDO_HEADLINES = {
   insert: (up) => `UNDO ${CODE}: DELETES UP TO ${up} GIFTS THE RUN CREATED IN example-prod`,
   upsert: (up, c) => `UNDO ${CODE}: PUTS BACK UP TO ${c.update} UPDATED GIFTS AND DELETES UP TO ${c.create} CREATED IN example-prod`,
 };
+/** 7b.1 s7 (option B): a data operation whose run stopped at the fresh count, before the write, changing nothing. */
+function freshStop(now, count, inside) {
+  return {
+    ...SCENARIOS['dataop-update'].build(now),
+    run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 17 * MIN), status: 'succeeded', ok: true, pass: false,
+      summary: `The fresh count was ${count}, not the 45 approved, so the run stopped before the write with nothing changed.` },
+    outcome: { changed: 0, stopped: { already_changed: 0, fresh: { count, inside_tolerance: inside },
+      saved_on_pc: [`data-ops/${CODE}/2026-11-23/backup.csv`], next: 'Retype the fresh count on this page to run it again, or ask Claude to correct the request.' } },
+  };
+}
+const UNDONE_REQUEST_ID ='9e5f1a4c-2b3d-4e5f-8a6b-7c8d9e0f1a2b';
 const GONE_AGAIN = (label) => ({ role: 'record', id_label: label, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] });
 function undoPage(now, undoOf, base = 'dataop-update') {
   const s = SCENARIOS[base].build(now);
   const kind = s.request.operation.kind;
   const up = undoOf.changed ?? s.request.counts.expected;
-  const { undo, ...rest } = s.request;
+  // 7b.1 s7 (contract 8): an undo carries no rehearsal or check; it names its request.
+  const { undo, ...rest } = withoutRunParts(s.request);
   // An upsert's undo puts back the updated and deletes the created, so it keeps both counts.
   const split = kind === 'upsert' ? { update: s.request.counts.update, create: s.request.counts.create } : {};
   const updated = { role: 'update', id_label: 'Gift G-000123', fields: [
@@ -192,7 +268,7 @@ function undoPage(now, undoOf, base = 'dataop-update') {
       page: 'undo',
       headline: (UNDO_HEADLINES[kind] ?? ((n) => `UNDO ${CODE}: PUTS BACK UP TO ${n} LIVE GIFTS IN example-prod FROM THE BACKUP`))(up, split),
       counts: { expected: s.request.counts.expected, undo_up_to: up, ...split },
-      undo_of: { run_tag: `${CODE}-s5-cd34`, ...undoOf },
+      undo_of: { run_tag: `${CODE}-s5-cd34`, request_id: UNDONE_REQUEST_ID, ...undoOf },
       steps: codes(UNDO_STEPS),
       phases: [{ name: 'Data operation', state: undoOf.stopped ? 'interrupted' : 'passed', at: iso(now - HOUR) }, { name: 'Undo', state: 'waiting' }],
     },
@@ -213,8 +289,8 @@ function correction(now, kind, over, reason, items) {
     request: base({
       page: 'correction', version: 2, corrected_at: iso(now - 10 * MIN), orgs: [PROD, SANDBOX],
       headline: `CORRECTED REQUEST ${CODE}: RUNS AGAIN WHAT THE ${kind.toUpperCase().replace('_', ' ')} EDIT TOUCHES`,
-      // The count step that fits the selection: listed Ids or a filter.
-      steps: codes(rerunSteps(kind).filter((c) => c !== (over.selected_by?.kind === 'filter' ? 'count_listed' : 'count_filter'))),
+      // The count step that fits the selection: listed Ids or a WHERE.
+      steps: codes(rerunSteps(kind).filter((c) => c !== (over.selected_by?.kind === 'soql' ? 'count_listed' : 'count_filter'))),
       evidence,
       phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
       changed: {
@@ -246,7 +322,7 @@ function keptPrecheck(now, kept) {
 
 /** s34 (O24): the delete page for the two kept sets: one sandbox org, no selection, the summed count, its four steps. */
 function deleteTestPage(now) {
-  const { selected_by: _s, ...frame } = base({});
+  const { selected_by: _s, ...frame } = withoutRunParts(base({}));
   return {
     request: {
       ...frame,
@@ -316,8 +392,18 @@ const LOGIC_CLASS = (input) => ({
   name: 'GiftStageFixBatch', test_class: 'GiftStageFixBatchTest', commit: LOGIC_COMMIT, input,
   files: ['force-app/main/default/classes/GiftStageFixBatch.cls', 'force-app/main/default/classes/GiftStageFixBatchTest.cls'],
 });
-const LOGIC_OPERATION = (input) => ({ kind: 'logic', object: 'Gift__c', object_label: 'Gift', fields: ['Stage__c', 'Closed_Reason__c'], class: LOGIC_CLASS(input) });
-const LOGIC_SOQL = "SELECT Id, Stage__c, Closed_Reason__c FROM Gift__c\nWHERE Stage__c = 'Pledged'\n  AND Last_Payment_Date__c < 2026-11-01";
+// 7b.1 s7 (contract 7): operation.writes in place of fields: every object, operation and field the class writes.
+const LOGIC_WRITES = [{ object: 'Gift__c', operation: 'update', fields: ['Stage__c', 'Closed_Reason__c'] }];
+const LOGIC_OPERATION = (input, writes = LOGIC_WRITES) => ({ kind: 'logic', object: 'Gift__c', object_label: 'Gift', writes, class: LOGIC_CLASS(input) });
+const LOGIC_WHERE = "Stage__c = 'Pledged'\n  AND Last_Payment_Date__c < 2026-11-01";
+const LOGIC_SOQL = `SELECT Id, Stage__c, Closed_Reason__c FROM Gift__c\nWHERE ${LOGIC_WHERE}`;
+const LOGIC_TEXT = 'Gifts at Stage Pledged whose last payment was before 1 November 2026.';
+// Contract 3: the batch scope, and diagnosis's reason for it.
+const LOGIC_BATCH = { size: 200, why: 'Each gift saves on its own and touches one donor, so a full batch stays inside the limits.' };
+/** Contract 1: ids input lists its 1,240 Ids in a file on the PC; search selects by its WHERE. */
+const logicSelection = (input) => (input === 'ids'
+  ? { kind: 'ids', text: 'The 1,240 pledged gifts diagnosis listed from the payments report.', ids_file: { path: `data-ops/${CODE}/2026-11-28/ids.csv`, sha256: hash(3), count: 1240 } }
+  : { kind: 'soql', text: LOGIC_TEXT, where: LOGIC_WHERE });
 const LOGIC_TEMP_CODE = { delete_after: true, from: 'client', removal_test: 'GiftTriggerHandlerTest' };
 const LOGIC_PREDICTED = {
   test_records: [
@@ -335,8 +421,9 @@ function logicRequest(now, page, input) {
     operation: LOGIC_OPERATION(input),
     problem: { label: 'P4', sentence: 'Pledged gifts paid in full before November were never moved to Received, so the pledge report counts them as still owed.' },
     side_effects: "Saving a gift recalculates its donor's rollups (310 donors); the Gift After Save flow sends no email for a stage change.",
-    selected_by: { kind: 'filter', text: 'Gifts at Stage Pledged whose last payment was before 1 November 2026.' },
+    selected_by: logicSelection(input),
     counts: { expected: e, total: e },
+    batch_size: LOGIC_BATCH,
     temp_code: LOGIC_TEMP_CODE,
     predicted: { ...LOGIC_PREDICTED, counts: { ...LOGIC_PREDICTED.counts, before: e, goal: e } },
     undo: { level: 'backup_only', mechanics: 'Puts Stage__c and Closed_Reason__c back from the backup on your PC, as a new request.',
@@ -348,7 +435,8 @@ function logicRequest(now, page, input) {
   });
 }
 function logicPrecheck(now) {
-  return { request: { ...logicRequest(now, 'precheck', 'ids'), orgs: [PROD, SANDBOX], steps: codes(LOGIC_PRECHECK_STEPS), evidence: [],
+  // 7b.1 s8 (item d): an Id file's pre-check has no check_search_count.
+  return { request: { ...logicRequest(now, 'precheck', 'ids'), orgs: [PROD, SANDBOX], steps: codes(logicPrecheckSteps('ids')), evidence: [],
     phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
     pretend: { scenario: 'logic_precheck_ok' } } };
 }
@@ -368,6 +456,28 @@ function logicDataop(now, input) {
   };
 }
 const LOGIC_KEPT = { name: 'GiftStageFixBatch', why: 'the batch job stopped at batch 3 of 7 on a row error' };
+/** 7b.1 s8 (contract 7): the job Id Start records on the outcome, which Check results reads. */
+const LOGIC_JOB = (now) => ({ id: '7075g00000XyZ12AAB', started_at: iso(now - 69 * MIN) });
+/** 7b.1 s8: the Deploy and count run (the preview's deploy_count): waiting, pass, or fail (the class read back differs). */
+function deployCountRun(now, state, count = 1240) {
+  const at = { action_id: 'd4e5f6a7-b8c9-4d0e-8f1a-2b3c4d5e6f70', consumed_at: iso(now - (state === 'waiting' ? 3 : 30) * MIN) };
+  if (state === 'waiting') return { ...at, picked_up_at: null, finished_at: null, status: 'consumed', not_started: false, found: null };
+  const fail = state === 'fail';
+  // A count other than the page's still passes its code checks; the page offers no Start for it.
+  return { ...at, picked_up_at: iso(now - 29 * MIN), finished_at: iso(now - 25 * MIN), status: 'succeeded', ok: true, pass: !fail,
+    failure_reason: null, not_started: false,
+    summary: fail ? 'The class read back from production is not the class at the reviewed commit, so the run stopped before Start. Nothing was written.'
+      : count === 1240 ? null : `The count found ${count.toLocaleString('en-US')} records, not the 1,240 approved.`,
+    // s8b (hub m4): both deployed the class (a FAIL is the class read back after its deploy), so it is in production.
+    found: { count, deployed: true, checks: [{ check: 'on_github', pass: true }, fail
+      ? { check: 'class', pass: false, detail: 'Line 41 differs: the deployed class sets Closed_Reason__c to "Paid", the commit to "Paid in full".' }
+      : { check: 'class', pass: true }, { check: 'meta_xml', pass: true }] } };
+}
+/** 7b.1 s8: a passed Check results run that removed `removed` and left the Id file `idFile`. */
+const checkResultsRun = (now, removed, idFile, summary = 'The batch job completed, every declared write read back as predicted, and the class and Id file are gone.') => ({
+  action_id: 'c7d8e9f0-1a2b-4c3d-8e4f-5a6b7c8d9e0f', consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN),
+  finished_at: iso(now - 15 * MIN), status: 'succeeded', ok: true, pass: true, failure_reason: null, not_started: false, summary,
+  found: { job: { status: 'Completed', batches_done: 7, batches: 7, errors: 0 }, read_back: { checked: 1240, matched: 1240 }, removed, id_file: idFile } });
 /**
  * s40b: the removal page, data runs' shape: the whole removal, or (`file`) only the Id file left. s41d: or (`class`)
  * no Id file left (the logic run deleted it, never uploaded it, or ran on search input): delete_id_file left out.
@@ -375,8 +485,9 @@ const LOGIC_KEPT = { name: 'GiftStageFixBatch', why: 'the batch job stopped at b
 const REMOVE_STEPS_BY_SHAPE = { whole: REMOVE_CLASS_STEPS, file: REMOVE_FILE_ONLY_STEPS, class: REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file') };
 function removeTempCode(now, shape = 'whole') {
   const fileOnly = shape === 'file';
-  const { selected_by: _s, counts: _c, undo: _u, predicted: _p, temp_code: _t, operation, ...frame } = logicRequest(now, 'dataop', 'ids');
+  const { selected_by: _s, counts: _c, undo: _u, predicted: _p, temp_code: _t, operation, ...frame } = withoutRunParts(logicRequest(now, 'dataop', 'ids'));
   const { input: _i, ...cls } = operation.class;
+  // (operation.writes stays with the logic run: the removal page names only the class.)
   return {
     request: {
       ...frame,
@@ -415,34 +526,50 @@ export const SCENARIOS = {
       }),
     }),
   },
-  'precheck-filter': {
-    title: 'Pre-check and rehearsal, records chosen by a filter',
+  'precheck-soql': {
+    title: 'Pre-check and rehearsal, records chosen by a WHERE clause, shown in full',
     build: () => ({
       request: base({
         page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
         headline: `PRE-CHECK AND REHEARSAL ${CODE}: READS WHAT THE FILTER MATCHES IN example-prod, REHEARSES ON example-dev1`,
-        selected_by: { kind: 'filter', text: FILTER_TEXT },
+        selected_by: { kind: 'soql', text: FILTER_TEXT, where: FILTER_WHERE },
         steps: codes(PRECHECK_FILTER_STEPS), evidence: [],
         phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
-        details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(2) }, { name: 'selection.soql', sha256: hash(3) }], queries: filterQueries() },
+        details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(2) }, { name: 'selection.soql', sha256: hash(3) }], queries: soqlQueries(FILTER_WHERE) },
       }),
     }),
   },
-  'precheck-filter-differs': {
-    title: 'Pre-check and rehearsal, a sandbox filter that must differ',
+  // 7b.1 s7 (contract 5): a rehearsal that inserts its own TEST records first, then names which the WHERE picks and skips.
+  'precheck-rehearsal-setup': {
+    title: 'Pre-check and rehearsal: the rehearsal sets up its TEST records, and says which the WHERE must pick and skip',
     build: () => ({
       request: base({
         page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
-        headline: `PRE-CHECK AND REHEARSAL ${CODE}: READS WHAT THE FILTER MATCHES IN example-prod, REHEARSES ON example-dev1`,
-        selected_by: {
-          kind: 'filter',
-          text: FILTER_TEXT,
-          sandbox_text: "Source__c = 'Spring import', with no campaign (the sandbox copy is older than the cutoff).",
-          not_rehearsed: 'The CreatedDate cutoff.',
+        headline: `PRE-CHECK AND REHEARSAL ${CODE}: READS WHAT THE WHERE MATCHES IN example-prod, REHEARSES ON example-dev1`,
+        selected_by: { kind: 'soql', text: FILTER_TEXT, where: FILTER_WHERE },
+        rehearsal: {
+          setup: [{ insert: { object: 'Account', file: 'test-donors.csv', sha256: hash(5) } }, { insert: { object: 'Gift__c', file: 'test-gifts.csv', sha256: hash(6) } }],
+          test_records: "SELECT Id, Name, Source__c, CreatedDate, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'",
+          expect: { key_field: 'Name', pick: ['TEST-1', 'TEST-2'], skip: ['TEST-3 (created after the cutoff)', 'TEST-4 (has a campaign)'] },
         },
         steps: codes(PRECHECK_FILTER_STEPS), evidence: [],
         phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
-        details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(4) }], queries: filterQueries(SANDBOX_FILTER_SOQL) },
+        details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(4) }], queries: soqlQueries(FILTER_WHERE) },
+      }),
+    }),
+  },
+  // 7b.1 s7 (contract 1): more Ids than fit inline, in a file on the PC, by its path, count and checksum.
+  'precheck-ids-file': {
+    title: 'Pre-check and rehearsal, 12,400 records listed by Id in a file',
+    build: () => ({
+      request: base({
+        page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
+        headline: `PRE-CHECK AND REHEARSAL ${CODE}: READS 12,400 GIFTS IN example-prod, REHEARSES ON example-dev1`,
+        selected_by: { kind: 'ids', text: 'The 12,400 Ids diagnosis listed from the import log.', ids_file: { path: `data-ops/${CODE}/2026-11-23/ids.csv`, sha256: hash(7), count: 12400 } },
+        counts: { expected: 12400, total: 12400 },
+        steps: codes(PRECHECK_STEPS), evidence: [],
+        phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }],
+        details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(1) }, { name: 'ids.csv', sha256: hash(7) }] },
       }),
     }),
   },
@@ -475,13 +602,55 @@ export const SCENARIOS = {
       return { ...s, request: { ...s.request, kept: { sandbox_test_data: '3 TEST gifts left in example-dev1 for the next rehearsal.', temp_code_in_production: 'GiftCampaignFixBatch, deleted after the run.' } } };
     },
   },
+  // 7b.1 s7 (contract 2): an update whose values differ by record, from a file of rows, selected by that file's Ids.
+  'dataop-per-row': {
+    title: "Data operation, update, each record's values from a file of rows (values.per_row)",
+    build: (now) => dataop(now, {
+      headline: `DATA OPERATION ${CODE}: UPDATES 45 LIVE GIFTS IN example-prod FROM gift-campaigns.csv`,
+      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift',
+        values: { per_row: { file: 'gift-campaigns.csv', columns: ['Id', 'Campaign__c', 'Appeal__c'], sha256: hash(4) } } },
+      selected_by: { kind: 'file', text: 'The 45 gifts in gift-campaigns.csv, each with the campaign and appeal the import log gave it.' },
+    }, [{ role: 'record', id_label: 'Gift G-000123', fields: [
+      { name: 'Campaign__c', now: '(empty)', after: 'Spring 2026 Appeal' }, { name: 'Appeal__c', now: '(empty)', after: 'Online' },
+    ] }]),
+  },
+  // 7b.1 s7 (contract 4): success checked by its own query, not the read-back, and why.
+  'dataop-check-separate': {
+    title: 'Data operation, update, success checked by a separate query, with its reason',
+    build: (now) => dataop(now, {
+      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', values: VALUES_ONE({ Campaign__c: 'Spring 2026 Appeal', Gift_Aid_Claimed__c: null }) },
+      check: {
+        mode: 'separate',
+        query: "SELECT COUNT() FROM Gift__c WHERE Source__c = 'Spring import' AND Campaign__c = null AND CreatedDate < 2026-11-20T00:00:00Z",
+        reason: 'The campaign rollup trigger rewrites Campaign__c on save, so reading back each record would see the trigger, not the run.',
+      },
+    }, [{ role: 'record', id_label: 'Gift G-000123', fields: [
+      { name: 'Campaign__c', now: '(empty)', after: 'Spring 2026 Appeal' }, { name: 'Gift_Aid_Claimed__c', now: 'true', after: '(empty)' },
+    ] }]),
+  },
+  // 7b.1 s7 (contract 6, option B): the run stopped before the write because the fresh count wasn't the approved one;
+  // the page shows the fresh count and takes a retyped one, inside the tolerance or not.
+  'dataop-stopped-fresh': {
+    title: 'Data operation stopped before the write: the fresh count is 47, inside the tolerance; retype it to run again',
+    build: (now) => freshStop(now, 47, true),
+  },
+  'dataop-stopped-fresh-outside': {
+    title: 'Data operation stopped before the write: the fresh count is 61, outside the tolerance; the page warns',
+    build: (now) => freshStop(now, 61, false),
+  },
+  // 7b.1 s8 (contract 6): resent at the retyped 47, which retakes the backup; the undo restores from that latest one.
+  'dataop-resent-new-count': {
+    title: 'Data operation resent at the retyped count 47, waiting: the page says this run retakes the backup',
+    build: (now) => ({ ...SCENARIOS['dataop-update'].build(now),
+      run: { consumed_at: iso(now - 2 * MIN), picked_up_at: null, finished_at: null, status: 'consumed', count: 47 } }),
+  },
   // A4: the other operations on screen b, each on the update page's frame.
   'dataop-insert': {
     title: 'Data operation, insert from a file of rows',
     build: (now) => dataop(now, {
       headline: `DATA OPERATION ${CODE}: CREATES 12 LIVE GIFTS IN example-prod`,
-      operation: { kind: 'insert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-to-create.csv', match_field: 'Import_Ref__c' },
-      selected_by: { kind: 'ids', text: 'The 12 rows in gifts-to-create.csv, from the import log diagnosis read.' },
+      operation: { kind: 'insert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-to-create.csv', file_sha256: hash(2), match_field: 'Import_Ref__c' },
+      selected_by: { kind: 'file', text: 'The 12 rows in gifts-to-create.csv, from the import log diagnosis read.' },
       counts: { expected: 12, total: 12 },
       undo: { level: 'standard', mechanics: 'Deletes them again.' },
     }, [{ role: 'create', id_label: 'Row 1 of gifts-to-create.csv', fields: [
@@ -492,8 +661,8 @@ export const SCENARIOS = {
     title: 'Data operation, upsert by external Id',
     build: (now) => dataop(now, {
       headline: `DATA OPERATION ${CODE}: UPDATES 30 AND CREATES 15 LIVE GIFTS IN example-prod`,
-      operation: { kind: 'upsert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-upsert.csv', external_id: 'Import_Ref__c' },
-      selected_by: { kind: 'ids', text: 'The 45 rows in gifts-upsert.csv, matched by Import_Ref__c.' },
+      operation: { kind: 'upsert', object: 'Gift__c', object_label: 'Gift', file: 'gifts-upsert.csv', file_sha256: hash(3), external_id: 'Import_Ref__c' },
+      selected_by: { kind: 'file', text: 'The 45 rows in gifts-upsert.csv, matched by Import_Ref__c.' },
       counts: { expected: 45, total: 45, update: 30, create: 15 },
       undo: { level: 'standard', mechanics: 'Sets the 30 updated back from the backup and deletes the 15 created.' },
     }, [
@@ -508,7 +677,7 @@ export const SCENARIOS = {
       operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' },
       // s52: a delete's side effects, as its pre-check's (the update's were carried over from dataop-update).
       side_effects: "Deleting a gift deletes its 11 payment allocations with it and blanks 3 links to it; each donor's rollups recalculate.",
-      selected_by: { kind: 'ids', text: 'The 8 duplicate gifts diagnosis listed.' },
+      selected_by: { kind: 'ids', text: 'The 8 duplicate gifts diagnosis listed.', ids: simIds(8, 2) },
       counts: { expected: 8, total: 8, children: 11, links_blanked: 3, links_blocking: 0 },
       // s51 (H1): a delete's undo is backup only; its restore is by hand.
       undo: { level: 'backup_only', cannot_undo: DELETE_CANNOT_UNDO },
@@ -517,19 +686,21 @@ export const SCENARIOS = {
   'dataop-multi': {
     title: 'Data operation, a run across several objects',
     build: (now) => {
+      // 7b.1 s7 (contract 1): a run across several objects is selected by its files of rows.
       const steps = [
-        { object: 'Account', label_plural: 'Accounts', kind: 'insert', count: 20 },
-        { object: 'Contact', label_plural: 'Contacts', kind: 'insert', count: 35 },
-        { object: 'Opportunity', label_plural: 'Opportunities', kind: 'insert', count: 35, pause_before: true },
+        { object: 'Account', label_plural: 'Accounts', kind: 'insert', count: 20, file: 'households.csv', file_sha256: hash(1), match_field: 'Ext_Key__c' },
+        { object: 'Contact', label_plural: 'Contacts', kind: 'insert', count: 35, file: 'contacts.csv', file_sha256: hash(2), match_field: 'Email' },
+        { object: 'Opportunity', label_plural: 'Opportunities', kind: 'insert', count: 35, file: 'pledges.csv', file_sha256: hash(3), match_field: 'Ext_Key__c', pause_before: true },
       ];
       return dataop(now, {
         headline: `DATA OPERATION ${CODE}: CREATES 90 LIVE RECORDS ACROSS 3 OBJECTS IN example-prod`,
         operation: { kind: 'multi', steps },
-        selected_by: { kind: 'ids', text: 'The rows in households.csv, contacts.csv and pledges.csv.' },
+        selected_by: { kind: 'file', text: 'The rows in households.csv, contacts.csv and pledges.csv.' },
         counts: { expected: 90, total: 90 },
         undo: { level: 'backup_only', mechanics: 'Deletes what was created, newest step first, from the backup of Ids.' },
         steps: [...codes(['still_match_backup', 'login_can_write', 'automation_unchanged', 'type_count']),
-          ...steps.map((s) => ({ code: 'write_step', ...s })), ...codes(['read_back', 'save_results'])],
+          ...steps.map(({ object, label_plural, kind, count, pause_before }) => ({ code: 'write_step', object, label_plural, kind, count, ...(pause_before ? { pause_before } : {}) })),
+          ...codes(['read_back', 'save_results'])],
       }, [{ role: 'create', id_label: 'Account row 1 of households.csv', fields: [{ name: 'Name', now: '(new)', after: 'The Example Household' }] }]);
     },
   },
@@ -596,7 +767,7 @@ export const SCENARIOS = {
   // s41d: a logic records_filter correction runs again the count, backup, sample and rehearsal, never the sandbox
   // tests, so its passing run reports no tests check and the tests evidence stays in use.
   'pretend-logic-correction-records-filter': {
-    title: 'Pretend corrected logic pre-check: the filter, so the count, backup, sample and rehearsal run again; the sandbox tests stay',
+    title: 'Pretend corrected logic pre-check: the WHERE, so the whole pre-check runs again; the sandbox tests stay',
     kind: 'pretend',
     build: (now) => {
       const r = logicPrecheck(now).request;
@@ -606,7 +777,7 @@ export const SCENARIOS = {
       return { request: { ...r, page: 'correction', version: 2, corrected_at: iso(now - 10 * MIN),
         headline: `CORRECTED REQUEST ${CODE}: RUNS AGAIN WHAT THE RECORDS FILTER EDIT TOUCHES`,
         steps: codes(rerunSteps('records_filter', r)), evidence,
-        selected_by: { kind: 'filter', text: 'Gifts at Stage Pledged whose last payment was before 15 November 2026.' },
+        selected_by: { kind: 'soql', text: 'Gifts at Stage Pledged whose last payment was before 15 November 2026.', where: LOGIC_WHERE.replace('2026-11-01', '2026-11-15') },
         changed: { edit_kind: 'records_filter', from_version: 1, reason: 'The client moved the cutoff to 15 November.',
           items: [{ what: 'Filter', old: 'last payment before 1 November 2026', new: 'last payment before 15 November 2026' }],
           still_valid: evidence.filter((e) => !e.voided).map(({ check, passed_at }) => ({ check, passed_at })) },
@@ -652,7 +823,7 @@ export const SCENARIOS = {
       outcome: {
         changed: 400,
         rows: [{ label: 'Gifts at Pledged, paid in full', before: 1240, goal: 0, after: 840 }],
-        job: { batches_done: 2, batches: 7, errors: 1 },
+        job: { ...LOGIC_JOB(now), batches_done: 2, batches: 7, errors: 1 },
         input: 'ids',
         // s40b: the stop came before delete_id_file, so both lines show.
         id_file: 'left',
@@ -671,13 +842,101 @@ export const SCENARIOS = {
       request: { ...logicDataop(now, 'ids').request, pretend: { scenario: 'logic_id_file_left' } },
       run: { consumed_at: iso(now - 70 * MIN), picked_up_at: iso(now - 69 * MIN), finished_at: iso(now - HOUR), status: 'succeeded', ok: true, pass: true },
       outcome: { changed: 1240, rows: [{ label: 'Gifts at Pledged, paid in full', before: 1240, goal: 0, after: 0 }],
-        job: { batches_done: 7, batches: 7, errors: 0 }, input: 'ids', id_file: 'left' },
+        job: LOGIC_JOB(now), input: 'ids', id_file: 'left' },
     }),
+  },
+  // 7b.1 s7 (contracts 3 and 7): a logic pre-check whose class writes several objects, one record per batch.
+  'pretend-precheck-logic-writes': {
+    title: 'Pretend logic pre-check: the class writes three objects, one record per batch, and its input is the Id file',
+    kind: 'pretend',
+    build: (now) => {
+      const s = logicPrecheck(now);
+      return { request: { ...s.request,
+        operation: LOGIC_OPERATION('ids', [...LOGIC_WRITES, { object: 'Payment_Allocation__c', operation: 'insert', fields: ['Gift__c', 'Amount__c'] },
+          { object: 'Pledge_Reminder__c', operation: 'delete' }]),
+        // 7b.1 s8 (items b, c): the set-up inserts donors (Account) and gifts; the triggers build the reminders.
+        rehearsal: { ...REHEARSAL, setup: [{ insert: { object: 'Account', file: 'test-donors.csv', sha256: hash(5) } }, { insert: { object: 'Gift__c', file: 'test-gifts.csv', sha256: hash(6) } }] },
+        batch_size: { size: 1, why: 'Each gift closes its pledge reminders in a flow that is not bulk-safe, so one gift per batch.' },
+        pretend: { scenario: 'logic_precheck_writes_ok' } } };
+    },
+  },
+  // 7b.1 s7 (contract 7): a logic run that ended having run its batch job, offering Check results; and after it.
+  'pretend-logic-check-results': {
+    title: 'Pretend logic run, finished: Check results is offered (job, read-back, class and Id file removal)',
+    kind: 'pretend',
+    build: (now) => ({
+      ...logicDataop(now, 'ids'),
+      request: { ...logicDataop(now, 'ids').request, pretend: { scenario: 'logic_check_results' } },
+      deploy_count: deployCountRun(now, 'pass'),
+      // The Start request: it started the batch job, recorded its Id, and kept the class and Id file for Check results.
+      run: { consumed_at: iso(now - 70 * MIN), picked_up_at: iso(now - 69 * MIN), finished_at: iso(now - HOUR), status: 'succeeded', ok: true, pass: true },
+      outcome: { changed: 1240, rows: [{ label: 'Gifts at Pledged, paid in full', before: 1240, goal: 0, after: 0 }],
+        job: LOGIC_JOB(now), input: 'ids', id_file: 'left' },
+    }),
+  },
+  'pretend-logic-check-results-done': {
+    title: 'Pretend logic run after Check results: what it found; the class and the Id file no longer show as left',
+    kind: 'pretend',
+    build: (now) => ({
+      ...SCENARIOS['pretend-logic-check-results'].build(now),
+      check_results: checkResultsRun(now, ['GiftStageFixBatch', 'GiftStageFixBatchTest'], 'deleted'),
+    }),
+  },
+  // 7b.1 s8 (contract 7): a passed Check results whose class removal failed: the class still shows as left, the file not.
+  'pretend-logic-check-results-partial': {
+    title: 'Pretend logic run after Check results that deleted the Id file but could not remove the class: the class still shows as left',
+    kind: 'pretend',
+    build: (now) => ({
+      ...SCENARIOS['pretend-logic-check-results'].build(now),
+      check_results: checkResultsRun(now, [], 'deleted', 'The batch job completed and read back as predicted, and the Id file is gone; removing the class failed: a test class ran red.'),
+    }),
+  },
+  // 7b.1 s8 (contract 7): the logic data operation's three phases. Deploy and count, waiting for the helper.
+  'pretend-logic-deploy-waiting': {
+    title: 'Pretend logic run: Deploy and count asked for, waiting for the desktop helper; Start not offered yet',
+    kind: 'pretend',
+    build: (now) => ({ ...logicDataop(now, 'ids'), deploy_count: deployCountRun(now, 'waiting') }),
+  },
+  'pretend-logic-deploy-passed': {
+    title: 'Pretend logic run: Deploy and count passed (three code checks PASS, 1,240 counted); Start takes the typed count',
+    kind: 'pretend',
+    build: (now) => ({ ...logicDataop(now, 'ids'), deploy_count: deployCountRun(now, 'pass') }),
+  },
+  'pretend-logic-code-check-failed': {
+    title: 'Pretend logic run: a code check failed (the class read back differs from the commit); nothing written, Start not offered',
+    kind: 'pretend',
+    build: (now) => ({ ...logicDataop(now, 'ids'), deploy_count: deployCountRun(now, 'fail') }),
+  },
+  'pretend-logic-count-moved': {
+    title: 'Pretend logic run: Deploy and count passed its code checks but counted 1,251, not 1,240; Start not offered',
+    kind: 'pretend',
+    build: (now) => ({ ...logicDataop(now, 'ids'), deploy_count: deployCountRun(now, 'pass', 1251) }),
+  },
+  // s8b (Alex's test): Start ended once it started the batch job and recorded outcome.job {id, started_at}; the job
+  // runs on in Salesforce, so no counts yet, and the class and the Id file wait for Check results.
+  'pretend-logic-started': {
+    title: 'Pretend logic run: Start started the batch job (its Id and start time); Check results is offered',
+    kind: 'pretend',
+    build: (now) => ({ ...logicDataop(now, 'ids'), deploy_count: deployCountRun(now, 'pass'),
+      run: { consumed_at: iso(now - 72 * MIN), picked_up_at: iso(now - 71 * MIN), finished_at: iso(now - 69 * MIN), status: 'succeeded', ok: true, pass: true,
+        summary: 'The batch job started; its email arrives when it finishes.' },
+      outcome: { job: LOGIC_JOB(now), input: 'ids', id_file: 'left' } }),
   },
   'pretend-remove-temp-code': {
     title: 'Pretend removal of the temporary code the stopped logic run kept: the class, its test class and the Id file',
     kind: 'pretend',
     build: (now) => removeTempCode(now),
+  },
+  // s8b (hub m4): the removal of a class Deploy and count deployed when no Start followed (no outcome): class only,
+  // since Deploy and count uploads no Id file.
+  'pretend-remove-temp-code-after-deploy': {
+    title: 'Pretend removal of the class Deploy and count deployed when Start never ran (no outcome): the class and its test class',
+    kind: 'pretend',
+    build: (now) => {
+      const s = removeTempCode(now, 'class');
+      return { ...s, request: { ...s.request,
+        phases: [{ name: 'Data operation', state: 'not_started' }, { name: 'Remove the temporary code', state: 'waiting' }] } };
+    },
   },
   'pretend-remove-temp-code-file-only': {
     title: 'Pretend removal when only the Id file is left',
@@ -775,19 +1034,19 @@ export const SCENARIOS = {
   'correction-field': {
     title: 'Corrected request: which field, so the rehearsal, the login check, the backup and the sample record run again',
     build: (now) => correction(now, 'field', {
-      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', field: 'Appeal__c', value: 'Spring 2026 Appeal' },
+      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', values: VALUES_ONE({ Appeal__c: 'Spring 2026 Appeal' }) },
     }, 'The Spring appeal report reads Appeal__c, not Campaign__c; diagnosis named the wrong field.', [{ what: 'Field', old: 'Campaign__c', new: 'Appeal__c' }]),
   },
   'correction-value': {
     title: 'Corrected request: the value, so the rehearsal runs again',
     build: (now) => correction(now, 'value', {
-      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', field: 'Campaign__c', value: 'Spring 2026 Appeal (Online)' },
+      operation: { kind: 'update', object: 'Gift__c', object_label: 'Gift', values: VALUES_ONE({ Campaign__c: 'Spring 2026 Appeal (Online)' }) },
     }, 'The online gifts belong to the online appeal; the client confirmed the campaign name.', [{ what: 'Value', old: 'Spring 2026 Appeal', new: 'Spring 2026 Appeal (Online)' }]),
   },
   'correction-records': {
     title: 'Corrected request: which records (Id list), so the count, the backup and the sample run again',
     build: (now) => correction(now, 'records', {
-      selected_by: { kind: 'ids', text: 'The 48 Ids diagnosis listed from the import log, including 3 found later.' },
+      selected_by: { kind: 'ids', text: 'The 48 Ids diagnosis listed from the import log, including 3 found later.', ids: simIds(48) },
       counts: { expected: 48, total: 48 },
       details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(7) }], queries: [{ label: RECORDS_QUERY, soql: IDS_SOQL.replace("...)", "... 48 Ids)") }] },
     }, 'Three more gifts from the same import were found in the log.', [{ what: 'Records', old: '45 listed Ids', new: '48 listed Ids' }]),
@@ -795,20 +1054,17 @@ export const SCENARIOS = {
   'correction-records-filter': {
     title: 'Corrected request: which records (filter), so the count, the backup, the sample and the rehearsal run again',
     build: (now) => correction(now, 'records_filter', {
-      selected_by: { kind: 'filter', text: "Source__c = 'Spring import', created before 22 November 2026, with no campaign." },
-      details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(8) }], queries: [{ label: RECORDS_QUERY, soql: FILTER_SOQL.replace('2026-11-20T', '2026-11-22T') }] },
+      selected_by: { kind: 'soql', text: "Source__c = 'Spring import', created before 22 November 2026, with no campaign.", where: FILTER_WHERE.replace('2026-11-20T', '2026-11-22T') },
+      details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(8) }], queries: soqlQueries(FILTER_WHERE.replace('2026-11-20T', '2026-11-22T')) },
     }, 'The import ran until 21 November, so the 20 November cutoff missed the last batch.', [{ what: 'Filter', old: 'created before 20 November 2026', new: 'created before 22 November 2026' }]),
   },
   'correction-sandbox-filter': {
-    title: 'Corrected request: the sandbox filter, so only the rehearsal runs again',
+    title: 'Corrected request: the rehearsal (its TEST records and what it expects), so only the rehearsal runs again',
     build: (now) => correction(now, 'sandbox_filter', {
-      selected_by: {
-        kind: 'filter', text: FILTER_TEXT,
-        sandbox_text: "Source__c = 'Spring import', with no campaign, in the 2026-11-01 sandbox refresh.", not_rehearsed: 'The CreatedDate cutoff.',
-      },
-      details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(9) }],
-        queries: filterQueries(`${SANDBOX_FILTER_SOQL}\n  AND CreatedDate < 2026-11-01T00:00:00Z`) },
-    }, 'The sandbox was refreshed on 1 November, so its copy needs its own date.', [{ what: 'Sandbox filter', old: 'with no campaign', new: 'with no campaign, in the 2026-11-01 sandbox refresh' }]),
+      selected_by: { kind: 'soql', text: FILTER_TEXT, where: FILTER_WHERE },
+      rehearsal: { ...REHEARSAL, expect: { key_field: 'Name', pick: ['TEST-1', 'TEST-2'], skip: ['TEST-3', 'TEST-4'] } },
+      details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'request.json', sha256: hash(9) }], queries: soqlQueries(FILTER_WHERE) },
+    }, 'TEST-4 has a campaign already, so the WHERE must skip it too.', [{ what: 'Rehearsal', old: 'skip TEST-3', new: 'skip TEST-3 and TEST-4' }]),
   },
   'correction-code': {
     title: 'Corrected request: the code, so the rehearsal runs again and a new code review follows',
@@ -927,14 +1183,14 @@ export const SCENARIOS = {
   check: {
     title: 'Check what happened after an interrupted run',
     build: (now) => ({
-      request: base({
+      request: withoutRunParts(base({
         page: 'check', version: 1, orgs: [PROD],
         headline: `CHECK WHAT HAPPENED ${CODE}: READS 45 GIFTS IN example-prod, CHANGES NOTHING`,
         interrupted: { run_tag: `${CODE}-s5-cd34`, at: iso(now - 2 * HOUR), where: 'Write, after about 20 of 45 records; the terminal window closed.' },
         steps: codes(['job_state', 'compare_records', 'find_temp_code']), evidence: [],
         phases: [{ name: 'Data operation', state: 'interrupted', at: iso(now - 2 * HOUR) }, { name: 'Check what happened', state: 'waiting' }],
         details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'backup.csv', sha256: hash(5) }], queries: [{ label: RECORDS_QUERY, soql: IDS_SOQL }] },
-      }),
+      })),
     }),
   },
   // s28: a pretend pre-check: its source's kind is 'pretend', so the page carries the extension's marks with
@@ -1072,7 +1328,8 @@ export function simSource(name, { now = Date.now(), desktop } = {}) {
     // s28: a pretend scenario's kind is 'pretend' (still a simulation: RunShell draws the strip).
     kind: scenario.kind ?? 'sim',
     name,
-    load: async () => ({ link_id: linkId, request: built.request, sample: built.sample ?? null, run: built.run ?? null, outcome: built.outcome ?? null }),
+    load: async () => ({ link_id: linkId, request: built.request, sample: built.sample ?? null, run: built.run ?? null, outcome: built.outcome ?? null,
+      check_results: built.check_results ?? null, deploy_count: built.deploy_count ?? null }),
     checkDesktop: async () => {
       return simulatedState(answers.length > 1 ? answers.shift() : answers[0]);
     },
@@ -1085,6 +1342,11 @@ export function simSource(name, { now = Date.now(), desktop } = {}) {
     rerun: async () => ({ sent: true, rerun: true, link_id: linkId }),
     // Not started: resend the same run, same link id (spec 4.5).
     resend: async () => ({ sent: true, resent: true, link_id: linkId }),
+    // 7b.1 s7: option B's resend at the retyped count (contract 6), and a logic run's Check results (contract 7).
+    retryCount: async (count) => ({ sent: true, resent: true, count, link_id: linkId }),
+    checkResults: async () => ({ sent: true, check_results: true, link_id: linkId }),
+    // 7b.1 s8: a logic run's Deploy and count (contract 7).
+    deployCount: async () => ({ sent: true, deploy_count: true, link_id: linkId }),
     cancel: async (reason) => ({ cancelled: true, reason: String(reason ?? '').trim() }),
   };
 }
@@ -1176,33 +1438,65 @@ const HANDLER_NEW = `public with sharing class GiftTriggerHandler {
 }
 `;
 
+// 7b.1 s9 (contract 11): the review names the full commit; the files come from the desktop helper's diff at it.
+const COMMIT_FULL = `${COMMIT}a1b2c3d4e5f60718293a4b5c`;
+const BASE_FULL = 'c01d2e3f4a5b6c7d8e9f00112233445566778899';
+const OTHER_FULL = '9d8c7b6a5f4e3d2c1b0a99887766554433221100';
+const HANDLER = 'force-app/main/default/classes/GiftTriggerHandler.cls';
+
+/** A patch as git diff -U10 writes it, built from the two texts (jsdiff), so the simulation's patches are real ones. */
+const gitPatch = (path, oldText, newText, { oldPath = path } = {}) => {
+  const p = structuredPatch(oldPath, path, oldText, newText, '', '', { context: 10 });
+  const head = `diff --git a/${oldPath} b/${path}\n--- ${oldText ? `a/${oldPath}` : '/dev/null'}\n+++ ${newText ? `b/${path}` : '/dev/null'}\n`;
+  // An empty side starts at 0, as git writes it.
+  return head + p.hunks.map((h) => `@@ -${h.oldLines ? h.oldStart : 0},${h.oldLines} +${h.newLines ? h.newStart : 0},${h.newLines} @@\n${h.lines.join('\n')}\n`).join('');
+};
+
+/** The helper's diff of these files at the review's commit. */
+const helperDiff = (files, commit = COMMIT_FULL) => ({ repo: 'example-charity-sf', commit, base_commit: BASE_FULL, git_version: 'git version 2.47.0.windows.1', files });
+
 const reviewBase = (now, over) => ({
   simulation: true,
   project_code: CODE,
   repo: 'example-charity-sf',
-  base_commit: 'c01d2e3f4a5b6c7d',
   commit: COMMIT,
+  commit_full: COMMIT_FULL,
   rehearsed_at: iso(now - 2 * HOUR),
+  diff_at: iso(now - HOUR),
   ...over,
 });
 
+const handlerDiff = { path: HANDLER, status: 'modified', patch: gitPatch(HANDLER, HANDLER_OLD, HANDLER_NEW) };
+
 const codeFix = (now) => reviewBase(now, {
   headline: `CODE REVIEW ${CODE}: GiftTriggerHandler, 2 CHANGES FOR P1a AND P3`,
-  files: [{ path: 'force-app/main/default/classes/GiftTriggerHandler.cls', status: 'modified', old_text: HANDLER_OLD, new_text: HANDLER_NEW, problem_labels: ['P1a', 'P3'] }],
+  diff: helperDiff([handlerDiff]),
   findings: {
     fixed_by_cli: [{ id: 'f1', text: 'The source match was case-sensitive; it now trims and lowercases both sides.' }],
     for_you: [
-      { id: 'y1', text: 'Inactive campaigns are now skipped. Confirm the client never assigns gifts to an inactive campaign.', file: 'force-app/main/default/classes/GiftTriggerHandler.cls', lines: '17' },
+      { id: 'y1', text: 'Inactive campaigns are now skipped. Confirm the client never assigns gifts to an inactive campaign.', path: HANDLER, line: 17 },
       { id: 'y2', text: "A gift that already has a campaign is left alone. That's the intended fix for P3, but it changes today's behaviour." },
     ],
   },
   notes: [
-    { file: 'force-app/main/default/classes/GiftTriggerHandler.cls', start_line: 9, end_line: 11, problem_label: 'P3',
+    { path: HANDLER, line: 9, problem_label: 'P3',
       text: "Before, every gift's campaign was overwritten on insert, even when the import had already set one (P3). The guard keeps an existing campaign and skips gifts with no source, and the lookup now uses the same trimmed, lowercased key as the map below." },
-    { file: 'force-app/main/default/classes/GiftTriggerHandler.cls', start_line: 17, end_line: 18, problem_label: 'P1a',
+    { path: HANDLER, line: 17, problem_label: 'P1a',
       text: "The Spring import wrote 'spring import ' with a trailing space, so the case-sensitive match found no campaign and the gifts were saved empty (P1a). Keys are now trimmed and lowercased, and only active campaigns are matched." },
   ],
 });
+
+const RERUN_PATH = 'force-app/main/default/classes/GiftCampaignRerun.cls';
+const RERUN_TEST_PATH = 'force-app/main/default/classes/GiftCampaignRerunTest.cls';
+const OLD_BATCH_PATH = 'force-app/main/default/classes/GiftSpringFixBatch.cls';
+const OLD_BATCH = `public with sharing class GiftSpringFixBatch implements Database.Batchable<SObject> {
+    public Database.QueryLocator start(Database.BatchableContext bc) {
+        return Database.getQueryLocator('SELECT Id FROM Gift__c');
+    }
+    public void execute(Database.BatchableContext bc, List<Gift__c> scope) {}
+    public void finish(Database.BatchableContext bc) {}
+}
+`;
 
 /** The code review scenarios, each built against `now`. */
 export const REVIEW_SCENARIOS = {
@@ -1210,21 +1504,54 @@ export const REVIEW_SCENARIOS = {
     title: 'Code review: a logic re-run with two new files',
     build: (now) => reviewBase(now, {
       headline: `CODE REVIEW ${CODE}: GiftCampaignRerun AND ITS TEST, 2 NEW FILES FOR P1a`,
-      files: [
-        { path: 'force-app/main/default/classes/GiftCampaignRerun.cls', status: 'new', new_text: RERUN_CLS, problem_labels: ['P1a'] },
-        { path: 'force-app/main/default/classes/GiftCampaignRerunTest.cls', status: 'new', new_text: RERUN_TEST, problem_labels: ['P1a'] },
-      ],
+      diff: helperDiff([
+        { path: RERUN_PATH, status: 'added', patch: gitPatch(RERUN_PATH, '', RERUN_CLS) },
+        { path: RERUN_TEST_PATH, status: 'added', patch: gitPatch(RERUN_TEST_PATH, '', RERUN_TEST) },
+      ]),
       findings: {
         fixed_by_cli: [{ id: 'f1', text: 'The batch first queried every gift; it now selects only Spring imports with no campaign.' }],
         for_you: [{ id: 'y1', text: 'The batch reuses GiftTriggerHandler.assignCampaigns, so it follows the same matching rules as new gifts.' }],
       },
       notes: [
-        { file: 'force-app/main/default/classes/GiftCampaignRerun.cls', start_line: 1, end_line: 1, problem_label: 'P1a', text: 'A one-off batch that re-runs the campaign assignment for the gifts the Spring import left empty.' },
-        { file: 'force-app/main/default/classes/GiftCampaignRerunTest.cls', start_line: 2, end_line: 2, problem_label: 'P1a', text: 'Proves one Spring import gift gets a campaign; deleted with the batch after the run.' },
+        { path: RERUN_PATH, line: 1, problem_label: 'P1a', text: 'A one-off batch that re-runs the campaign assignment for the gifts the Spring import left empty.' },
+        { path: RERUN_TEST_PATH, line: 2, problem_label: 'P1a', text: 'Proves one Spring import gift gets a campaign; deleted with the batch after the run.' },
       ],
     }),
   },
   'review-code-fix': { title: 'Code review: one class changed in two places, for P1a and P3', build: codeFix },
+  // s9: each status git reports, added, modified, deleted and renamed (a rename with one line changed).
+  'review-diff-statuses': {
+    title: 'Code review: a file added, one changed, one deleted and one renamed',
+    build: (now) => reviewBase(now, {
+      headline: `CODE REVIEW ${CODE}: FOUR FILES, ONE OF EACH KIND OF CHANGE`,
+      diff: helperDiff([
+        { path: RERUN_PATH, status: 'added', patch: gitPatch(RERUN_PATH, '', RERUN_CLS) },
+        handlerDiff,
+        { path: OLD_BATCH_PATH, status: 'deleted', patch: gitPatch(OLD_BATCH_PATH, OLD_BATCH, '') },
+        { path: RERUN_TEST_PATH, old_path: 'force-app/main/default/classes/GiftRerunTest.cls', status: 'renamed',
+          patch: gitPatch(RERUN_TEST_PATH, RERUN_TEST.replace('GiftCampaignRerunTest', 'GiftRerunTest'), RERUN_TEST, { oldPath: 'force-app/main/default/classes/GiftRerunTest.cls' }) },
+      ]),
+      findings: {
+        fixed_by_cli: [],
+        for_you: [{ id: 'y1', text: 'GiftSpringFixBatch is deleted: it queried every gift and was never run.', path: OLD_BATCH_PATH, line: 3 }],
+      },
+      notes: [
+        { path: HANDLER, line: 9, problem_label: 'P3', text: 'An existing campaign is kept (P3).' },
+        { path: OLD_BATCH_PATH, line: 3, problem_label: 'P1a', text: 'The old batch selected every gift; the new one selects only the Spring imports.' },
+        { path: RERUN_TEST_PATH, line: 2, problem_label: 'P1a', text: 'Renamed to match the class it tests.' },
+      ],
+    }),
+  },
+  // s9: the desktop helper hasn't sent its diff yet, so there is nothing to review and Reviewed stays off.
+  'review-waiting-for-diff': {
+    title: "Code review waiting for the desktop helper's diff",
+    build: (now) => ({ ...codeFix(now), diff: null, diff_at: null }),
+  },
+  // s9: a diff at another commit than the reviewed one: the database refuses it, and the page shows why.
+  'review-wrong-commit': {
+    title: 'Code review whose diff is at another commit (refused)',
+    build: (now) => ({ ...codeFix(now), diff: helperDiff([handlerDiff], OTHER_FULL) }),
+  },
   'review-superseded': {
     title: 'Code review superseded by a newer commit',
     build: (now) => ({ ...codeFix(now), superseded_by: NEWER }),

@@ -40,18 +40,58 @@ const removesFile = (r) => (Array.isArray(r?.steps) ? r.steps : []).some((s) => 
 /** s40 (O33): a logic run's pre-check and data operation steps, in order; count_search and upload_ids by input (O38). */
 export const LOGIC_PRECHECK_STEPS = ['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code', 'run_sandbox_tests',
   'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test'];
+/** 7b.1 s8 (item d): a pre-check of a run given an Id file has no search to count, so no check_search_count. */
+export const logicPrecheckSteps = (input) => (input === 'ids' ? LOGIC_PRECHECK_STEPS.filter((c) => c !== 'check_search_count') : LOGIC_PRECHECK_STEPS);
 const LOGIC_ONLY_STEPS = ['confirm_sandbox_code', 'run_sandbox_tests', 'check_predicted', 'check_search_count', 'rehearse_remove',
-  'validate_class', 'deploy_class', 'confirm_reviewed_code', 'count_search', 'upload_ids', 'remove_class', 'delete_id_file'];
-// s40b: the Id file is a ContentVersion, which the destructive deploy can't remove, so delete_id_file is its own step.
+  'validate_class', 'deploy_class', 'confirm_reviewed_code', 'count_search', 'count_ids', 'upload_ids', 'remove_class', 'delete_id_file'];
+/**
+ * 7b.1 s8 (contract 7): a logic data operation is three requests, each its own page phase: Deploy and count (the fresh
+ * checks, the class deployed and read back, the count), Start (the typed count, the Id file, the batch) and Check
+ * results (the read-back, the class and the Id file removed). The phase names are the step groups. A proposal to 7b.2.
+ * s40b: the Id file is a ContentVersion, which the destructive deploy can't remove, so delete_id_file is its own step.
+ */
+export const LOGIC_PHASES = [
+  { phase: 'deploy_count', group: 'Deploy and count' },
+  { phase: 'start', group: 'Start' },
+  { phase: 'check_results', group: 'Check results' },
+];
+export function logicDataopPhases(input) {
+  const ids = input === 'ids';
+  return {
+    deploy_count: ['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code', ids ? 'count_ids' : 'count_search'],
+    start: ['type_count', ...(ids ? ['upload_ids'] : []), 'write'],
+    check_results: ['read_back', 'remove_class', ...(ids ? ['delete_id_file'] : []), 'save_results'],
+  };
+}
 export function logicDataopSteps(input) {
-  return ['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code', 'type_count',
-    ...(input === 'search' ? ['count_search'] : []), ...(input === 'ids' ? ['upload_ids'] : []), 'write', 'read_back', 'remove_class',
-    ...(input === 'ids' ? ['delete_id_file'] : []), 'save_results'];
+  const p = logicDataopPhases(input);
+  return [...p.deploy_count, ...p.start, ...p.check_results];
+}
+/** 7b.1 s8: a logic data operation step's phase group ("Deploy and count", "Start", "Check results"), or null. */
+export function logicPhaseGroup(code, input) {
+  const p = logicDataopPhases(input);
+  const hit = LOGIC_PHASES.find((x) => p[x.phase].includes(code));
+  return hit ? hit.group : null;
 }
 /** s40b: "dataop-ids:<Class>:<run key>", the run key the logic run's tag (the removal page's removal_of.run_tag). */
 export const idFileName = (r) => `dataop-ids:${r?.operation?.class?.name ?? '?'}:${(r?.page === REMOVE_CLASS_PAGE ?r?.removal_of?.run_tag : r?.run_tag) ?? '?'}`;
-/** s40 (O38): the most records a logic run hands its class as Ids; above it the class finds its own. */
-export const LOGIC_IDS_MAX = 50_000;
+// 7b.1 s6 (docs/7b-run-contract.md): the limits that refuse only a malformed request, each in the queue function too.
+// The 50,000-Id rule for a logic run is gone: diagnosis chooses operation.class.input.
+export const SELECT_KINDS = ['soql', 'ids', 'file'];
+export const WHERE_MAX = 90_000;
+export const IDS_INLINE_MAX = 10_000;
+export const QUERY_MAX = 20_000;
+export const VALUES_FIELDS_MAX = 100;
+export const PER_ROW_COLUMNS_MAX = 100;
+export const BATCH_SIZE_MAX = 200;
+export const WHY_MAX = 300;
+export const SETUP_STEPS_MAX = 10;
+export const WRITES_MAX = 20;
+export const WRITE_FIELDS_MAX = 100;
+export const WRITE_OPERATIONS = ['insert', 'update', 'delete'];
+/** A Salesforce Id, 15 or 18 characters. */
+export const SF_ID = /^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/;
+const API_NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 export const isLogic = (r) => r?.operation?.kind === 'logic';
 export const ORG_TYPES = ['production', 'sandbox'];
 export const PHASE_STATES = ['passed', 'waiting', 'not_started', 'interrupted'];
@@ -87,7 +127,9 @@ export const EDIT_RERUNS = {
   // Alex (s7, s8b): a different field means a different backup, and so a new sample record, too.
   field: ['rehearsal', 'login', 'backup', 'sample'],
   records: ['count', 'backup', 'sample'],
-  records_filter: ['count', 'backup', 'sample', 'rehearsal'],
+  // 7b.1 s6 (contract 1): a change to the WHERE reruns the pre-check in full.
+  records_filter: ['count', 'login', 'automation', 'backup', 'sample', 'rehearsal'],
+  // 7b.1 s6: the rehearsal's set-up, TEST records and expect (rehearsal), which reruns the rehearsal.
   sandbox_filter: ['rehearsal'],
   code: ['rehearsal', 'code_review'],
   object: 'new_request',
@@ -103,13 +145,14 @@ export const CHECK_STEPS = {
   backup: ['save_backup'],
   sample: ['save_backup'],
   login: ['login_can_change'],
+  automation: ['list_automation'],
   rehearsal: ['create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'],
   code_review: [],
   // s40 (O39): a logic run's sandbox tests, with the sandbox's code they ran on.
   tests: ['confirm_sandbox_code', 'run_sandbox_tests'],
 };
-/** s40 (O33): a logic run's rehearsal is the last six of its pre-check; it has no rehearse_undo. */
-const LOGIC_REHEARSAL = LOGIC_PRECHECK_STEPS.slice(-6);
+/** s40 (O33): a logic run's rehearsal is its pre-check from create_test on; it has no rehearse_undo. 7b.1 s8: by input. */
+const logicRehearsal = (r) => { const s = logicPrecheckSteps(classOf(r).input); return s.slice(s.indexOf('create_test')); };
 /**
  * s40 (O37): what a logic run's correction runs again, by edit kind. A code edit reruns the rehearsal and the code
  * review, and the sandbox tests, since they ran on the old commit (validate_class compares their count). The edits a
@@ -121,8 +164,8 @@ const LOGIC_EDIT_REFUSED = ['value', 'file', 'records', 'field'];
 const correctionCodes = (r, kind) => {
   const reruns = (isLogic(r) && LOGIC_EDIT_RERUNS[kind]) || EDIT_RERUNS[kind];
   if (!Array.isArray(reruns)) return [];
-  const out = [...new Set(reruns.flatMap((c) => (isLogic(r) && c === 'rehearsal' ? LOGIC_REHEARSAL : CHECK_STEPS[c] ?? [])))];
-  // A logic run selects by a filter only, so it never counts a list (cold review). s48d: a delete rehearses no restore.
+  const out = [...new Set(reruns.flatMap((c) => (isLogic(r) && c === 'rehearsal' ? logicRehearsal(r) : CHECK_STEPS[c] ?? [])))];
+  // A logic run's count step is count_filter even when it selects by ids (7b.2 to revisit). s48d: a delete rehearses no restore.
   const kept = isLogic(r) ? out.filter((c) => c !== 'count_listed')
     : r?.operation?.kind === 'delete' ? deleteCodes(r, reruns, out) : out;
   // s50 (spec 17.28.3): in the module's order, as its pre-check runs them.
@@ -148,9 +191,10 @@ const KIND_STEP_CHECKS = {
  */
 function deleteCodes(r, reruns, codes) {
   const sk = r?.selected_by?.kind;
-  const drop = sk === 'filter' ? 'count_listed' : sk === 'ids' || sk === 'file' ? 'count_filter' : null;
+  const drop = sk === 'soql' ? 'count_listed' : sk === 'ids' || sk === 'file' ? 'count_filter' : null;
+  // 7b.1 s6: a full rerun (records_filter) checks a delete's login as login_can_delete.
   const out = codes.filter((c) => c !== 'rehearse_undo' && c !== drop)
-    .map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
+    .map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c === 'login_can_change' ? 'login_can_delete' : c));
   // Only the three knock-on counts (s48f2), with the count check; the login stays as the module lists it.
   const extra = Object.entries(KIND_STEP_CHECKS).filter(([code, check]) => check === 'count' && reruns.includes(check) && !out.includes(code)).map(([code]) => code);
   return [...out, ...extra];
@@ -174,7 +218,22 @@ const pluralLabel = (o) => o?.label_plural ?? o?.object ?? '?';
  */
 export const REF_COLUMN = /^([A-Za-z][A-Za-z0-9_]*)@([1-9][0-9]?)$/;
 /** s40 (O31): a logic run's fields as people read them ("Stage__c and Amount__c"), its class, its removal test. */
-const fieldWords = (op) => (Array.isArray(op?.fields) && op.fields.length ? andList(op.fields) : '?');
+// 7b.1 s6: a logic run's fields are every field operation.writes names; an update's, its values' fields.
+const writeFields = (op) => [...new Set((Array.isArray(op?.writes) ? op.writes : []).flatMap((w) => (Array.isArray(w?.fields) ? w.fields : [])))];
+const valueFields = (op) => {
+  const v = isPlain(op?.values) ? op.values : {};
+  if (isPlain(v.one?.fields)) return Object.keys(v.one.fields);
+  return Array.isArray(v.per_row?.columns) ? v.per_row.columns.slice(1) : [];
+};
+const fieldWords = (op) => (writeFields(op).length ? andList(writeFields(op)) : '?');
+/** 7b.1 s8 (item a): one declared write in words: "sets X and Y on A records", "creates B records (setting Z)". */
+const writeWords = (w, main) => {
+  const f = Array.isArray(w.fields) && w.fields.length ? andList(w.fields) : '?';
+  const them = w.object === main ? 'them' : `${w.object ?? '?'} records`;
+  if (w.operation === 'insert') return `creates ${w.object ?? '?'} records (setting ${f})`;
+  if (w.operation === 'delete') return `deletes ${them}`;
+  return `sets ${f} on ${them}`;
+};
 const classOf = (r) => (isPlain(r?.operation?.class) ? r.operation.class : {});
 const className = (r) => classOf(r).name ?? '?';
 const removalTest = (r) => r?.temp_code?.removal_test ?? '?';
@@ -218,7 +277,9 @@ export const STEPS = {
   deploy_class: { group: 'Before the write', org: 'production' },
   confirm_reviewed_code: { group: 'Before the write', org: 'production' },
   type_count: { group: 'Write', org: 'production' },
-  count_search: { group: 'Write', org: 'production' },
+  count_search: { group: 'Before the write', org: 'production' },
+  // 7b.1 s8: Deploy and count's count of a run given an Id file: how many of its Ids the selection still finds.
+  count_ids: { group: 'Before the write', org: 'production' },
   upload_ids: { group: 'Write', org: 'production' },
   write: { group: 'Write', org: 'production' },
   write_step: { group: 'Write', org: 'production' },
@@ -274,9 +335,10 @@ export function whatChanges(r) {
     // s39 (data runs' w24): worded by the kind of run it undoes. A multi has no undo page (requestProblems).
     switch (o.kind) {
       case 'insert': return `Deletes up to ${recs(up)} of ${obj} that run ${run} created, by the Ids it saved.`;
-      case 'upsert': return `Puts back up to ${n(c.update)} updated ${obj} ${plural(c.update, 'record')} from the backup of run ${run}, and deletes up to ${n(c.create)} it created.`;
+      // 7b.1 s8 (contract 8): the latest backup, a resend's fresh one when it took one (contract 6).
+      case 'upsert': return `Puts back up to ${n(c.update)} updated ${obj} ${plural(c.update, 'record')} from the latest backup of run ${run}, and deletes up to ${n(c.create)} it created.`;
       case 'multi': return `Nothing: a run across several objects has no undo page. ${MULTI_UNDO}`;
-      default: return `Puts back up to ${recs(up)} of ${obj} from the backup of run ${run}.`;
+      default: return `Puts back up to ${recs(up)} of ${obj} from the latest backup of run ${run}.`;
     }
   }
   if (r?.page === 'check') return 'Nothing: this page only reads.';
@@ -285,12 +347,24 @@ export function whatChanges(r) {
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `${removalWords(r)} from ${targetOrg(r)?.alias ?? '?'}, which logic run ${r.removal_of?.run_tag ?? '?'} left. No record changes.`;
   switch (o.kind) {
-    case 'update': return `Sets ${o.field ?? '?'} to ${JSON.stringify(o.value ?? null)} on ${recs(c.expected)} of ${obj}.`;
+    // 7b.1 s6: by operation.values; s7: null is "blank".
+    case 'update': {
+      const one = o.values?.one?.fields;
+      if (isPlain(one) && Object.keys(one).length) {
+        return `Sets ${andList(Object.entries(one).map(([f, v]) => `${f} to ${valueWords(v)}`))} on ${recs(c.expected)} of ${obj}.`;
+      }
+      if (valueFields(o).length) return `Sets ${andList(valueFields(o))} from ${o.values.per_row.file ?? '?'}, row by row, on ${recs(c.expected)} of ${obj}.`;
+      return `Sets ? on ${recs(c.expected)} of ${obj}.`;
+    }
     case 'insert': return `Creates ${recs(c.expected)} of ${obj} from ${o.file ?? '?'}.`;
     case 'upsert': return `Updates ${n(c.update)} and creates ${recs(c.create)} of ${obj}, matched by ${o.external_id ?? '?'}.`;
     case 'delete': return `Deletes ${recs(c.expected)} of ${obj} to the recycle bin.`;
-    // s40 (O31): the agreed words.
-    case 'logic': return `Sets ${fieldWords(o)} on up to ${recs(c.expected)} of ${obj} by the reviewed class ${className(r)}.`;
+    // s40 (O31). 7b.1 s8 (item a): each write by its own object and operation, as operation.writes declares it.
+    case 'logic': {
+      const ws = Array.isArray(o.writes) ? o.writes.filter(isPlain) : [];
+      if (!ws.length) return `Sets ${fieldWords(o)} on up to ${recs(c.expected)} of ${obj} by the reviewed class ${className(r)}.`;
+      return `On up to ${recs(c.expected)} of ${obj}, the reviewed class ${className(r)} ${andList(ws.map((w) => writeWords(w, o.object)))}.`;
+    }
     case 'multi': {
       const steps = Array.isArray(o.steps) ? o.steps : [];
       // s42b (cold review): the hub's rule here too, by each step's plural label: "Gifts (Gift__c)".
@@ -437,7 +511,8 @@ export function afterApproveLines(r) {
     lines.push(r.page === 'undo'
       ? 'A terminal window on your desktop runs the checks before the write, lists any records skipped, then asks you to type the exact count left. Anything else stops it with nothing changed.'
       // s40: a logic run's class is in production before the count, so a wrong count stops it before any record changes.
-      : isLogic(r) ? `A terminal window on your desktop runs the checks before the write and deploys the reviewed class, then asks you to type the count, ${n(r.counts?.total ?? r.counts?.expected)}. Anything else stops it before any record changes.`
+      // s8b (contract 7): a logic run is three requests, each by its own button; the count is typed at Start.
+      : isLogic(r) ? `Three requests, each by its own button. Deploy and count first: a terminal window on your desktop runs the checks before the write, deploys the reviewed class, checks it against the reviewed commit and counts the records; nothing is written. Then Start: you type the count, ${n(r.counts?.total ?? r.counts?.expected)}, and the batch job starts; anything else stops it before any record changes. Then Check results, once the batch job's email arrives.`
       : `A terminal window on your desktop runs the checks before the write, then asks you to type the count, ${n(r.counts?.total ?? r.counts?.expected)}. Anything else stops it with nothing changed.`);
     lines.push('Back to Alfred: the counts and pass or fail for each step. The run\'s results are saved on your PC and in Alfred.');
   } else if (r?.page === 'check') {
@@ -513,10 +588,12 @@ export function undoScopeLine(r) {
   const u = r.undo_of ?? {};
   const c = r.counts ?? {};
   const skips = 'Records edited since the run are skipped and listed with who changed them and when.';
+  // 7b.1 s7 (contract 8): the data operation request it undoes, by its id.
+  const req = typeof u.request_id === 'string' ? `request ${u.request_id}, ` : '';
   if (u.stopped) {
-    return `Run ${u.run_tag ?? '?'} stopped before it finished, so this undo covers only the ${recs(u.changed ?? c.undo_up_to)} it changed. ${skips}`;
+    return `Run ${u.run_tag ?? '?'} (${req}stopped before it finished), so this undo covers only the ${recs(u.changed ?? c.undo_up_to)} it changed. ${skips}`;
   }
-  return `Undoes run ${u.run_tag ?? '?'}: up to ${recs(c.undo_up_to ?? c.expected)}. ${skips}`;
+  return `Undoes ${req}run ${u.run_tag ?? '?'}: up to ${recs(c.undo_up_to ?? c.expected)}. ${skips}`;
 }
 
 /**
@@ -590,8 +667,8 @@ function precheckOrderProblem(r, codes) {
 export function precheckCodes(r) {
   const kind = r?.operation?.kind;
   // s40 (O33): a logic run's pre-check, in its own order.
-  if (kind === 'logic') return LOGIC_PRECHECK_STEPS.map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
-  const slot = { count: r?.selected_by?.kind === 'filter' ? 'count_filter' : 'count_listed', end: keepsTestRecords(r) ? 'keep_test' : 'delete_test' };
+  if (kind === 'logic') return logicPrecheckSteps(classOf(r).input).map((c) => (c === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : c));
+  const slot = { count: r?.selected_by?.kind === 'soql' ? 'count_filter' : 'count_listed', end: keepsTestRecords(r) ? 'keep_test' : 'delete_test' };
   return (PRECHECK_ORDER[kind] ?? PRECHECK_ORDER.default).map((c) => slot[c] ?? c);
 }
 
@@ -870,9 +947,19 @@ export function predictedView(r) {
  * O36: a stopped or failed logic run that kept its class: "temporary class X kept: <why>; it still needs removing, as
  * its own run, validated first with <removal test>, then quick-deployed." From the outcome's class_kept; null otherwise.
  */
-export function classKeptLine(r, outcome) {
+export function classKeptLine(r, outcome, cr = null) {
   if (!isLogic(r) || r.page !== 'dataop') return null;
+  // 7b.1 s8 (contract 7): a passed Check results that removed the class and its test.
+  if (checkResultsGone(r, cr).class) return null;
   const k = isPlain(outcome) ? outcome.class_kept : undefined;
+  // 7b.1 s8: Start leaves the class in production for its batch job; it is left until Check results removes it.
+  if (k === undefined && outcomeView(outcome)?.job?.id) {
+    // Once a Check results run passed (and so isn't offered again) without removing them, only a removal run is left.
+    const passed = runEnd(cr)?.state === 'pass';
+    return passed
+      ? `temporary class ${className(r)} or its test class is still in production: Check results couldn't remove it; it still needs removing, by "Remove the temporary code", as its own run.`
+      : `temporary class ${className(r)} and its test class are still in production; Check results removes them (or "Remove the temporary code", as its own run).`;
+  }
   if (classKeptProblem(k) || k.name !== className(r)) return null;
   return `temporary class ${k.name} kept: ${k.why.trim()}; it still needs removing, by its own run (validated with ${removalTest(r)}, then quick-deployed).`;
 }
@@ -886,11 +973,34 @@ const idFileOf = (r, outcome) => {
 };
 /**
  * s40b: a file left behind never reads clean: "the Id file dataop-ids:<Class>:<run key> was left in production; it still
- * needs deleting, by its own run." Null unless the run reported id_file "left".
+ * needs deleting, by its own run." Null unless the run reported id_file "left". 7b.1 s9 (Alex's slip a): on a started
+ * logic run (outcome.job.id), Check results deletes it, with the removal page as the fallback, as classKeptLine says.
  */
-export function idFileLeftLine(r, outcome) {
+export function idFileLeftLine(r, outcome, cr = null) {
   if (idFileOf(r, outcome) !== 'left') return null;
+  const logicOp = isLogic(r) && r.page === 'dataop';
+  // 7b.1 s8: a passed Check results that deleted it.
+  if (logicOp && checkResultsGone(r, cr).id_file) return null;
+  if (logicOp && outcomeView(outcome)?.job?.id) {
+    return runEnd(cr)?.state === 'pass'
+      ? `the Id file ${idFileName(r)} is still in production: Check results couldn't delete it; it still needs deleting, by "Remove the temporary code", as its own run.`
+      : `the Id file ${idFileName(r)} is still in production; Check results deletes it (or "Remove the temporary code", as its own run).`;
+  }
   return `the Id file ${idFileName(r)} was left in production; it still needs deleting, by its own run.`;
+}
+/**
+ * 7b.1 s8 (contract 7): what a passed Check results run (the preview's check_results) marked gone: the class, once it
+ * and its test class read back as absent (both in found.removed), and the Id file, once deleted. Anything whose removal
+ * failed is not in them, so it still shows as left. switchboard_check_results_gone is the database's same rule.
+ */
+export function checkResultsGone(r, cr) {
+  const found = isPlain(cr) && runEnd(cr)?.state === 'pass' ? checkResultsFound(cr.found) : null;
+  const c = classOf(r);
+  return {
+    class: Boolean(found?.removed && typeof c.name === 'string' && typeof c.test_class === 'string'
+      && found.removed.includes(c.name) && found.removed.includes(c.test_class)),
+    id_file: found?.id_file === 'deleted',
+  };
 }
 
 const APEX_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
@@ -939,11 +1049,11 @@ function tempCodeProblem(t, r) {
 function predictedProblem(p, r) {
   const shape = 'Fix predicted: {test_records: [{label, before: {field: value}, after: {field: value}}], counts: {before, goal, knock_on}}';
   if (!isPlain(p) || Object.keys(p).some((k) => !['test_records', 'counts'].includes(k))) return `${shape}.`;
-  const fields = Array.isArray(r?.operation?.fields) ? r.operation.fields : [];
+  const fields = writeFields(r?.operation);
   const fieldMap = (m) => isPlain(m) && Object.keys(m).length > 0 && Object.entries(m).every(([k, v]) => fields.includes(k) && scalar(v));
   if (!(Array.isArray(p.test_records) && p.test_records.length && p.test_records.every((t) => isPlain(t) && text(t.label)
     && Object.keys(t).every((k) => ['label', 'before', 'after'].includes(k)) && fieldMap(t.before) && fieldMap(t.after)))) {
-    return `${shape}: one TEST record or more, each before and after naming only operation.fields, each value text, a number, true, false or null.`;
+    return `${shape}: one TEST record or more, each before and after naming only fields operation.writes names, each value text, a number, true, false or null.`;
   }
   const c = p.counts;
   if (!(isPlain(c) && Object.keys(c).length === 3 && ['before', 'goal', 'knock_on'].every((k) => count0(c[k])))) {
@@ -1043,7 +1153,8 @@ export function manifestShapeProblems(m, r, key = 'manifest') {
   // claim about the org (cold review).
   const prodOrg = (Array.isArray(r?.orgs) ? r.orgs : []).some((o) => o?.org_type === 'production');
   const op = isPlain(r?.operation) ? r.operation : {};
-  const names = [op.object, op.field, ...(Array.isArray(op.fields) ? op.fields : [])].filter((x) => typeof x === 'string' && x.length);
+  const names = [op.object, ...valueFields(op), ...writeFields(op), ...(Array.isArray(op.writes) ? op.writes.map((w) => w?.object) : [])]
+    .filter((x) => typeof x === 'string' && x.length);
   const said = isPlain(pc) ? strings({ ...m, pc: { files: pc.files } }) : strings(m);
   if (!prodOrg && said.some((s) => /production/i.test(names.reduce((t, x) => t.split(x).join(''), s)))) {
     out.push(fix('it says production, but no org in the request is production'));
@@ -1146,7 +1257,9 @@ export function groupedSteps(r) {
   const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s, i) => {
     const def = stepDef(s?.code, r.page);
     if (!def) return null;
-    return { code: s.code, org: orgWord(def.org, r), group: m ? m.steps[i].group : def.group, text: m ? m.steps[i].text : null };
+    // 7b.1 s8: without a manifest, a logic data operation's steps fall under its three requests' names.
+    const own = isLogic(r) && r.page === 'dataop' ? logicPhaseGroup(s.code, classOf(r).input) : null;
+    return { code: s.code, org: orgWord(def.org, r), group: m ? m.steps[i].group : own ?? def.group, text: m ? m.steps[i].text : null };
   }).filter(Boolean);
   const groups = [...new Set(steps.map((s) => s.group))];
   return groups.map((group) => ({ group, steps: steps.filter((s) => s.group === group) }));
@@ -1170,13 +1283,15 @@ export const isPretendRequest = (r) => r?.simulation === true && isPlain(r?.pret
 /** s28 (item c): why an undo page has no sample record. */
 export const UNDO_NO_SAMPLE = 'No sample record here: an undo has no pre-check. The terminal shows a fresh sample before it counts.';
 
-/** s28 (O17): the details.queries label that carries an Id list's Ids, or a filter's production query (s30). */
+/**
+ * s28 (O17), s30: the details.queries labels a filter's or an Id list's queries carried. 7b.1 s6: no longer checked
+ * (the structured filter is gone); kept only for simulation.js's scenarios until s7 moves them to the new shapes.
+ */
 export const RECORDS_QUERY = 'records';
-/** s30 (16.2): the label of a filter's sandbox query, there exactly when selected_by.sandbox_text is. */
 export const SANDBOX_RECORDS_QUERY = 'sandbox records';
 
-/** s37 (O29): the operations a file of rows may select for; an update and a delete pick existing records. */
-export const FILE_SELECT_KINDS = ['insert', 'upsert', 'multi'];
+/** s37 (O29): the operations a file of rows may select for; 7b.1 s6: an update too, by values.per_row. */
+export const FILE_SELECT_KINDS = ['insert', 'upsert', 'update', 'multi'];
 /** s37 (O27): a file's SHA-256, 64 lower-case hex characters. */
 export const FILE_SHA256 = /^[0-9a-f]{64}$/;
 const SHA_FIX = "64 lower-case hex characters (0-9 and a-f), the file's SHA-256 (Get-FileHash's, lower-cased)";
@@ -1193,56 +1308,252 @@ function fileHashProblem(o, where, needed) {
   return typeof o.file_sha256 === 'string' && FILE_SHA256.test(o.file_sha256) ? null : `Fix ${where}.file_sha256: ${SHA_FIX}.`;
 }
 
-// s30 (16.2): a filter's WHERE clause is comparisons joined by AND, nothing else, so the count can't move between the
-// pre-check and the write. Tokens: a quoted string, an operator, a bracket, a word (fields, values, keywords), or any
-// other one character (a comma in the SELECT list; inside the WHERE clause it breaks a comparison).
-const SOQL_TOKEN = /\s*('(?:\\.|[^'\\])*'|<=|>=|!=|<>|=|<|>|\(|\)|[A-Za-z0-9_.:+-]+|[^\s'])/y;
-const SOQL_END = /^(ORDER|LIMIT|GROUP|OFFSET|FOR|WITH)$/i;
-const SOQL_REFUSED = /^(OR|NOT|IN|LIKE|INCLUDES|EXCLUDES)$/i;
-const SOQL_FIELD = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/;
-const SOQL_OPS = ['=', '!=', '<>', '<', '<=', '>', '>='];
-const SOQL_VALUE = /^('(?:\\.|[^'\\])*'|-?\d+(\.\d+)?|true|false|null|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2}))$/i;
-// Salesforce's relative date literals: TODAY, YESTERDAY, TOMORROW, THIS_WEEK, LAST_N_DAYS:30, NEXT_90_DAYS and the like.
-const SOQL_RELATIVE = /^(TODAY|YESTERDAY|TOMORROW|(THIS|LAST|NEXT)_[A-Z0-9_]+(:\d+)?|N_[A-Z_]+_AGO:\d+)$/i;
-const FILTER_RULE = 'only comparisons <field> <op> <value> joined by AND (op = != < <= > >=; value a quoted string, a number, true, false, null, or an ISO date or datetime)';
-
 /**
- * s30 (16.2): the one problem with a filter query's WHERE clause, as a sentence starting `Fix details.queries "<label>"`,
- * or null when it is comparisons joined by AND. Quoted strings are skipped, so an AND inside quotes isn't a join.
+ * 7b.1 s6 (contract 1): what a WHERE clause says outside its quoted strings and brackets, so a subquery's own SELECT and
+ * FROM aren't the clause's. The queue function's switchboard_where_top_level is the same walk.
  */
-export function filterQueryProblem(label, soql) {
-  const fix = (why) => `Fix details.queries "${label}": ${why}.`;
-  if (typeof soql !== 'string' || !soql.trim()) return fix('its soql, the query, as text');
-  const tokens = [];
-  let pos = 0;
-  for (;;) {
-    SOQL_TOKEN.lastIndex = pos;
-    const m = SOQL_TOKEN.exec(soql);
-    if (!m) break;
-    tokens.push(m[1]);
-    pos = SOQL_TOKEN.lastIndex;
+export function whereTopLevel(where) {
+  let out = '';
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < where.length; i += 1) {
+    const ch = where[i];
+    if (quoted) {
+      if (ch === '\\') i += 1;
+      else if (ch === "'") quoted = false;
+      continue;
+    }
+    if (ch === "'") { quoted = true; out += ' '; } else if (ch === '(') { depth += 1; out += ' '; } else if (ch === ')') {
+      depth = Math.max(0, depth - 1); out += ' ';
+    } else if (depth === 0) out += ch;
   }
-  // An unclosed quote is the one thing left over.
-  if (soql.slice(pos).trim()) return fix(`${FILTER_RULE}; it has an unclosed quote`);
-  const start = tokens.findIndex((t) => /^WHERE$/i.test(t));
-  if (start < 0) return fix(`a WHERE clause of ${FILTER_RULE}`);
-  const end = tokens.findIndex((t, i) => i > start && SOQL_END.test(t));
-  const where = tokens.slice(start + 1, end < 0 ? undefined : end);
-  // What follows ORDER BY, LIMIT and the like is checked too (s30 cold review), so nothing slips in after them; WITH
-  // is only a security or user mode, never WITH DATA CATEGORY (a filter of its own).
-  const after = end < 0 ? [] : tokens.slice(end);
-  const bad = [...where, ...after].find((t) => SOQL_REFUSED.test(t));
-  if (bad) return fix(`${FILTER_RULE}; it has ${bad.toUpperCase()}`);
-  if ([...where, ...after].some((t) => t === '(' || t === ')')) return fix(`${FILTER_RULE}; it has brackets`);
-  const w = after.findIndex((t) => /^WITH$/i.test(t));
-  if (w >= 0 && !/^(SECURITY_ENFORCED|USER_MODE|SYSTEM_MODE)$/i.test(after[w + 1] ?? '')) return fix(`${FILTER_RULE}; it has WITH ${after[w + 1] ?? ''}`.trimEnd());
-  const groups = [[]];
-  where.forEach((t) => (/^AND$/i.test(t) ? groups.push([]) : groups[groups.length - 1].push(t)));
-  // A relative date is a value: only the token after an operator, so a field such as Last_Name__c isn't one.
-  const rel = groups.map(([, op, v]) => (SOQL_OPS.includes(op) && SOQL_RELATIVE.test(v ?? '') ? v : null)).find(Boolean);
-  if (rel) return fix(`no relative date such as ${rel}: a moving filter changes the count between the pre-check and the write; use a fixed date or datetime`);
-  const whole = groups.every(([f, op, v, ...more]) => !more.length && SOQL_FIELD.test(f ?? '') && SOQL_OPS.includes(op) && SOQL_VALUE.test(v ?? ''));
-  return whole ? null : fix(FILTER_RULE);
+  return out;
+}
+const OWN_CLAUSE = /(^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY)([^A-Za-z0-9_]|$)/i;
+/** The first SELECT, FROM, LIMIT or ORDER BY a WHERE clause has of its own, upper-cased, or null. */
+export const whereOwnClause = (where) => {
+  const m = OWN_CLAUSE.exec(whereTopLevel(where));
+  return m ? m[2].toUpperCase().replace(/\s+/g, ' ') : null;
+};
+const isSelect = (q) => typeof q === 'string' && /^\s*select\s/i.test(q) && q.length <= QUERY_MAX;
+const whyText = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= WHY_MAX;
+/** 7b.1 s6 (contract 1): the selection's own problems, by its kind. */
+function selectionProblems(r) {
+  const out = [];
+  const s = r.selected_by;
+  if (!isPlain(s)) return out;
+  if (s.sandbox_text !== undefined) out.push('Leave selected_by.sandbox_text out: the rehearsal finds its TEST records by rehearsal.test_records.');
+  if (s.kind !== 'soql' && s.where !== undefined) out.push('Leave selected_by.where out: only kind soql has a WHERE clause.');
+  if (s.kind !== 'ids' && (s.ids !== undefined || s.ids_file !== undefined)) out.push('Leave selected_by.ids and ids_file out: only kind ids lists Ids.');
+  if (s.kind === 'soql') {
+    if (!text(s.text)) out.push("Add selected_by.text: why these records, in diagnosis's words.");
+    if (typeof s.where !== 'string' || !s.where.trim()) out.push("Add selected_by.where: diagnosis's WHERE clause, as text.");
+    else if (s.where.length > WHERE_MAX) out.push(`Fix selected_by.where: at most ${n(WHERE_MAX)} characters (it has ${n(s.where.length)}).`);
+    else {
+      const own = whereOwnClause(s.where);
+      if (own) out.push(`Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has ${own}); the code adds them.`);
+    }
+  }
+  if (s.kind === 'ids') {
+    const inline = s.ids !== undefined;
+    const file = s.ids_file !== undefined;
+    if (inline === file) out.push(`Add selected_by.ids or selected_by.ids_file: the Ids, inline (up to ${n(IDS_INLINE_MAX)}) or in a file, not both.`);
+    if (inline) {
+      if (!Array.isArray(s.ids) || !s.ids.length || s.ids.length > IDS_INLINE_MAX) {
+        out.push(`Fix selected_by.ids: a list of 1 to ${n(IDS_INLINE_MAX)} Salesforce Ids; more go in ids_file.`);
+      } else {
+        const bad = s.ids.findIndex((x) => typeof x !== 'string' || !SF_ID.test(x));
+        if (bad >= 0) out.push(`Fix selected_by.ids[${bad}]: a 15 or 18 character Salesforce Id.`);
+        else if (new Set(s.ids).size !== s.ids.length) out.push('Fix selected_by.ids: an Id is listed twice.');
+      }
+    }
+    const f = s.ids_file;
+    if (file && (!isPlain(f) || Object.keys(f).some((k) => !['path', 'sha256', 'count'].includes(k)) || !text(f.path)
+      || typeof f.sha256 !== 'string' || !FILE_SHA256.test(f.sha256) || !Number.isInteger(f.count) || f.count < 1)) {
+      out.push('Fix selected_by.ids_file: {path, sha256, count}: the file on the PC, its SHA-256 (64 lower-case hex) and its Id count, a whole number of 1 or more.');
+    }
+  }
+  return out;
+}
+
+/** 7b.1 s6 (contract 2): an update's values; operation.field and operation.value are gone. */
+function valuesProblems(r) {
+  const out = [];
+  const o = r.operation;
+  if (!isPlain(o) || r.page === 'check') return out;
+  if (o.field !== undefined || o.value !== undefined) out.push("Leave operation.field and operation.value out: an update's values are operation.values.");
+  const v = o.values;
+  if (o.kind !== 'update') {
+    if (v !== undefined) out.push('Leave operation.values out: only an update has values.');
+    return out;
+  }
+  // An undo puts back from the backup: it names no values.
+  if (v === undefined) return WRITE_PAGES.includes(r.page) ? [...out, 'Add operation.values: one {fields} or per_row {file, columns, sha256}.'] : out;
+  if (!isPlain(v) || Object.keys(v).length !== 1 || !['one', 'per_row'].includes(Object.keys(v)[0])) {
+    return [...out, 'Fix operation.values: exactly one of one {fields} or per_row {file, columns, sha256}.'];
+  }
+  if (v.one !== undefined) {
+    const f = isPlain(v.one) ? v.one.fields : undefined;
+    const keys = isPlain(f) ? Object.keys(f) : [];
+    if (!isPlain(v.one) || Object.keys(v.one).some((k) => k !== 'fields') || !isPlain(f) || !keys.length || keys.length > VALUES_FIELDS_MAX
+      || keys.some((k) => !API_NAME.test(k) || !scalar(f[k]))) {
+      out.push(`Fix operation.values.one: {fields: {Field: value}}, 1 to ${VALUES_FIELDS_MAX} fields, each an API name with text, a number, true, false or null (null blanks it).`);
+    }
+    if (r.selected_by?.kind === 'file') out.push('Fix operation.values: an update selected by a file uses per_row.');
+  } else {
+    const p = v.per_row;
+    const cols = isPlain(p) ? p.columns : undefined;
+    if (!isPlain(p) || Object.keys(p).some((k) => !['file', 'columns', 'sha256'].includes(k)) || !text(p.file)
+      || typeof p.sha256 !== 'string' || !FILE_SHA256.test(p.sha256) || !Array.isArray(cols) || cols.length < 2 || cols.length > PER_ROW_COLUMNS_MAX
+      || cols[0] !== 'Id' || cols.some((c) => typeof c !== 'string' || !API_NAME.test(c)) || new Set(cols).size !== cols.length) {
+      out.push(`Fix operation.values.per_row: {file, columns, sha256}: the file on the PC, columns Id first then 1 to ${PER_ROW_COLUMNS_MAX - 1} fields (API names, none twice), and its SHA-256 (64 lower-case hex).`);
+    }
+    if (r.selected_by?.kind !== 'file') out.push("Fix selected_by.kind: values.per_row selects by its file's Ids, so use kind file.");
+  }
+  return out;
+}
+
+/** The pages that write, or rehearse a write: where check and rehearsal go. */
+const WRITE_PAGES = ['precheck', 'dataop', 'correction'];
+
+/** 7b.1 s6 (contracts 3, 4 and 5): batch_size, check and rehearsal. */
+function runPartsProblems(r) {
+  const out = [];
+  const b = r.batch_size;
+  if (b !== undefined && !isLogic(r)) out.push('Leave batch_size out: only a logic run has a batch size.');
+  else if (isLogic(r) && LOGIC_LINE_PAGES.includes(r.page)) {
+    if (b === undefined) out.push("Add batch_size: {size, why}, the batch scope 1 to 200 and diagnosis's reason.");
+    else if (!isPlain(b) || Object.keys(b).some((k) => !['size', 'why'].includes(k)) || !Number.isInteger(b.size) || b.size < 1 || b.size > BATCH_SIZE_MAX || !whyText(b.why)) {
+      out.push(`Fix batch_size: {size (a whole number 1 to ${BATCH_SIZE_MAX}), why (1 to ${WHY_MAX} characters)}, nothing else.`);
+    }
+  }
+  const c = r.check;
+  if (c !== undefined) {
+    if (!WRITE_PAGES.includes(r.page)) out.push('Leave check out: only a pre-check, a data operation or a correction says how success is checked.');
+    else if (!checkOk(c)) {
+      out.push(`Fix check: {mode: read_back}, or {mode: separate, query (a SELECT of at most ${n(QUERY_MAX)} characters), reason (1 to ${WHY_MAX} characters)}.`);
+    }
+  }
+  const h = r.rehearsal;
+  const codes = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);
+  if (h !== undefined && !WRITE_PAGES.includes(r.page)) {
+    out.push('Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.');
+  } else if (h === undefined && ['precheck', 'correction'].includes(r.page) && codes.includes('rehearse_operation')) {
+    out.push('Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.');
+  } else if (h !== undefined) out.push(...rehearsalShapeProblems(h));
+  return out;
+}
+
+/** Contract 4: a whole check, {mode: read_back} or {mode: separate, query, reason}. */
+const checkOk = (c) => isPlain(c) && ((c.mode === 'read_back' && Object.keys(c).length === 1)
+  || (c.mode === 'separate' && Object.keys(c).every((k) => ['mode', 'query', 'reason'].includes(k)) && isSelect(c.query) && whyText(c.reason)));
+
+/** Contract 5: the rehearsal's own problems, {setup?, test_records, expect}. */
+function rehearsalShapeProblems(h) {
+  if (!isPlain(h) || Object.keys(h).some((k) => !['setup', 'test_records', 'expect'].includes(k))) return ['Fix rehearsal: {setup?, test_records, expect}, nothing else.'];
+  const out = [];
+  if (!(typeof h.test_records === 'string' && /^\s*select\s/i.test(h.test_records))) out.push('Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.');
+  const e = h.expect;
+  const vals = (xs) => Array.isArray(xs) && xs.every((x) => (typeof x === 'string' && x.trim() !== '') || Number.isFinite(x));
+  if (!isPlain(e) || Object.keys(e).some((k) => !['key_field', 'pick', 'skip'].includes(k)) || typeof e.key_field !== 'string' || !API_NAME.test(e.key_field)
+    || !vals(e.pick) || !vals(e.skip) || e.pick.length + e.skip.length < 1) {
+    out.push('Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.');
+  }
+  const st = h.setup;
+  if (st !== undefined && (!Array.isArray(st) || !st.length || st.length > SETUP_STEPS_MAX || st.some((x) => !isPlain(x) || Object.keys(x).join() !== 'insert'
+    || !isPlain(x.insert) || Object.keys(x.insert).some((k) => !['object', 'file', 'sha256'].includes(k)) || typeof x.insert.object !== 'string'
+    || !API_NAME.test(x.insert.object) || !text(x.insert.file) || typeof x.insert.sha256 !== 'string' || !FILE_SHA256.test(x.insert.sha256)))) {
+    out.push(`Fix rehearsal.setup: 1 to ${SETUP_STEPS_MAX} steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).`);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 7b.1 s7: what a run page shows of contract sections 1 to 7. Each is null where the page doesn't show it or the
+// request is malformed (requestProblems refuses that at queue time), never half drawn.
+// ---------------------------------------------------------------------------
+
+/** Contract 1: {kind: soql, object, where} in full, {kind: ids, ids} inline, or {kind: ids_file, path, count, sha256}. */
+export function selectionView(r) {
+  const s = r?.selected_by;
+  if (!isPlain(s) || r.page === 'undo' || selectionProblems(r).length) return null;
+  if (s.kind === 'soql') return { kind: 'soql', object: r.operation?.object ?? '?', where: s.where };
+  if (s.kind === 'ids' && Array.isArray(s.ids)) return { kind: 'ids', ids: [...s.ids] };
+  if (s.kind === 'ids' && isPlain(s.ids_file)) return { kind: 'ids_file', path: s.ids_file.path, count: s.ids_file.count, sha256: s.ids_file.sha256 };
+  return null;
+}
+
+/** A value as the page shows it: null is "blank", text in quotes, a number or true and false as they are. */
+const valueWords = (v) => (v === null ? 'blank' : typeof v === 'string' ? JSON.stringify(v) : String(v));
+/**
+ * Contract 2: {one: [{field, value, blank}]}, or {per_row: {file, columns, rows, sha256}}, rows the count of records
+ * (one row each).
+ */
+export function valuesView(r) {
+  const o = r?.operation;
+  if (!isPlain(o) || o.kind !== 'update' || !isPlain(o.values) || valuesProblems(r).length) return null;
+  if (isPlain(o.values.one)) {
+    return { one: Object.entries(o.values.one.fields).map(([field, v]) => ({ field, value: valueWords(v), blank: v === null })) };
+  }
+  const p = o.values.per_row;
+  return { per_row: { file: p.file, columns: [...p.columns], rows: shownTotal(r), sha256: p.sha256 } };
+}
+
+/** Contract 4: {mode: read_back, default} or {mode: separate, query, reason}, on a page that writes or rehearses one. */
+export function checkView(r) {
+  if (!WRITE_PAGES.includes(r?.page) || ['delete', 'multi'].includes(r.operation?.kind)) return null;
+  if (r.check === undefined) return { mode: 'read_back', default: true };
+  if (!checkOk(r.check)) return null;
+  return r.check.mode === 'read_back' ? { mode: 'read_back', default: false } : { mode: 'separate', query: r.check.query, reason: r.check.reason.trim() };
+}
+
+/** Contract 5: {setup: [{object, file, sha256}], test_records, key_field, pick, skip}. */
+export function rehearsalView(r) {
+  const h = r?.rehearsal;
+  if (!WRITE_PAGES.includes(r?.page) || h === undefined || rehearsalShapeProblems(h).length) return null;
+  return {
+    setup: (h.setup ?? []).map((s) => ({ object: s.insert.object, file: s.insert.file, sha256: s.insert.sha256 })),
+    test_records: h.test_records, key_field: h.expect.key_field, pick: h.expect.pick.map(String), skip: h.expect.skip.map(String),
+  };
+}
+
+/** Contract 7: a logic run's writes, one line each: "Gift__c: update Stage__c and Closed_Reason__c", "Allocation__c: delete". */
+export function writesView(r) {
+  if (!isLogic(r) || !LOGIC_LINE_PAGES.includes(r.page) || !isPlain(r.operation) || writesProblems(r.operation).length) return null;
+  return r.operation.writes.map((w) => `${w.object}: ${w.operation}${Array.isArray(w.fields) ? ` ${andList(w.fields)}` : ''}`);
+}
+
+/** Contract 3: a logic run's scope line, "1 record per batch. <why>". */
+export function batchScopeLine(r) {
+  const b = r?.batch_size;
+  if (!isLogic(r) || !LOGIC_LINE_PAGES.includes(r.page) || !isPlain(b) || Object.keys(b).some((k) => !['size', 'why'].includes(k))
+    || !Number.isInteger(b.size) || b.size < 1 || b.size > BATCH_SIZE_MAX || !whyText(b.why)) return null;
+  return `${n(b.size)} ${plural(b.size, 'record')} per batch. ${b.why.trim()}`;
+}
+
+/** 7b.1 s6 (contract 7): a logic run's declaration of every object, operation and field its class writes. */
+function writesProblems(o) {
+  const w = o.writes;
+  if (!Array.isArray(w) || !w.length || w.length > WRITES_MAX) {
+    return [`Add operation.writes: [{object, operation, fields}], 1 to ${WRITES_MAX} entries, every object, operation and field the class writes.`];
+  }
+  const out = [];
+  w.forEach((x, i) => {
+    const del = x?.operation === 'delete';
+    const f = x?.fields;
+    if (!isPlain(x) || Object.keys(x).some((k) => !['object', 'operation', 'fields'].includes(k)) || typeof x.object !== 'string' || !API_NAME.test(x.object)
+      || !WRITE_OPERATIONS.includes(x.operation)
+      || (del ? f !== undefined : !(Array.isArray(f) && f.length && f.length <= WRITE_FIELDS_MAX && f.every((y) => typeof y === 'string' && API_NAME.test(y)) && new Set(f).size === f.length))) {
+      out.push(`Fix operation.writes[${i}]: {object (an API name), operation insert, update or delete, fields (1 to ${WRITE_FIELDS_MAX} API names, none twice; none for a delete)}, nothing else.`);
+    }
+  });
+  const seen = new Set();
+  for (const x of w) {
+    const k = isPlain(x) ? `${x.object} ${x.operation}` : null;
+    if (k && seen.has(k)) { out.push(`Fix operation.writes: ${k} is named twice.`); break; }
+    if (k) seen.add(k);
+  }
+  return out;
 }
 
 /** s28 (O2): the allowed modes of the structured allows. */
@@ -1313,40 +1624,45 @@ export function requestProblems(r, opts = {}) {
   if (!targetOrg(r) && orgs.length) out.push('Add the target org (role target).');
   if (r.page !== 'check' && !OPERATIONS.includes(r.operation?.kind)) out.push(`Add operation.kind: one of ${OPERATIONS.join(', ')}.`);
   if (r.page !== 'check' && !text(r.operation?.object) && r.operation?.kind !== 'multi') out.push('Add operation.object.');
-  if (r.operation?.kind === 'update' && !text(r.operation?.field)) out.push('Add operation.field: the field the update changes.');
   if (r.operation?.kind === 'insert' && !text(r.operation?.file)) out.push('Add operation.file: the file of rows on the PC.');
   if (r.operation?.kind === 'upsert' && !text(r.operation?.external_id)) out.push('Add operation.external_id.');
   if (r.operation?.kind === 'multi' && !(Array.isArray(r.operation?.steps) && r.operation.steps.length)) out.push('Add operation.steps: each object, its operation and count.');
   const del = r.page === DELETE_TEST_PAGE;
   const rem = r.page === REMOVE_CLASS_PAGE;
-  // s37 (O29): a file of rows selects only for an insert, upsert or multi; it needs the file and its hash (O27).
+  // s37 (O29): a file of rows selects for an insert, upsert, multi or (7b.1 s6) an update by values.per_row; an insert's
+  // and an upsert's file needs its hash (O27). 7b.1 s6: the kinds are soql, ids and file; the structured filter is gone.
   const sk = r.selected_by?.kind;
   const fileOk = FILE_SELECT_KINDS.includes(r.operation?.kind);
   if (r.page !== 'check' && !del && !rem) {
-    // s40 (O31): the class runs on what a filter matches; a list of Ids or a file is refused.
-    if (isLogic(r) && sk !== 'filter') {
-      out.push(`Fix selected_by.kind: a logic run selects by a filter only${['ids', 'file'].includes(sk) ? `, never by ${sk}` : ''}; the class runs on what the filter matches.`);
+    if (sk === 'filter') {
+      out.push('Fix selected_by.kind: the structured filter is gone; select by soql (selected_by.where), ids or file.');
+    } else if (isLogic(r) && sk === 'file') {
+      out.push('Fix selected_by.kind: a logic run selects by soql or ids, never a file.');
+    } else if (isLogic(r) && sk === 'ids' && classOf(r).input === 'search') {
+      out.push('Fix selected_by.kind: with operation.class.input search the class finds its records by its own query, so select by soql.');
     } else if (sk === 'file' && !fileOk && OPERATIONS.includes(r.operation?.kind)) {
       const k = r.operation.kind;
-      out.push(`Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; ${k === 'delete' ? 'a' : 'an'} ${k} picks records that exist, so use ids or filter.`);
-    } else if (!(sk === 'file' && !OPERATIONS.includes(r.operation?.kind)) && !['ids', 'filter', ...(fileOk ? ['file'] : [])].includes(sk)) {
+      out.push(`Fix selected_by.kind: a file of rows selects only for an insert, upsert, update (values.per_row) or multi; ${k === 'delete' ? 'a' : 'an'} ${k} picks records that exist, so use soql or ids.`);
+    } else if (!(sk === 'file' && !OPERATIONS.includes(r.operation?.kind)) && !['ids', 'soql', ...(fileOk && !isLogic(r) ? ['file'] : [])].includes(sk)) {
       // (A file with no known operation kind: "Add operation.kind" above is the whole fix.)
-      out.push(fileOk ? 'Add selected_by: kind ids, filter or file, and its text.' : 'Add selected_by: kind ids or filter, and its text.');
+      out.push(fileOk && !isLogic(r) ? 'Add selected_by: kind soql, ids or file, and its text.' : 'Add selected_by: kind soql or ids, and its text.');
     }
+    // An undo selects what its run changed, from the backup: it lists no Ids and has no WHERE of its own.
+    if (r.page !== 'undo') out.push(...selectionProblems(r));
   }
   if (sk === 'file' && fileOk) {
     if (!text(r.selected_by.text)) out.push('Add selected_by.text: the rows the file holds, in words.');
     // s37b (O30): a multi has no file on the operation; its files are on its steps.
     if (r.operation.kind === 'upsert' && !text(r.operation.file)) out.push('Add operation.file: the file of rows on the PC that selects the rows.');
-    if (r.selected_by.sandbox_text !== undefined) out.push("Leave selected_by.sandbox_text out: only a filter has the sandbox's filter in words.");
   }
   const fileMulti = sk === 'file' && r.operation?.kind === 'multi';
   if (r.operation?.kind === 'multi' && (r.operation.file !== undefined || r.operation.file_sha256 !== undefined)) {
     out.push("Leave operation.file and operation.file_sha256 out of a multi: each step names its own file and file_sha256.");
   } else {
-    const opHash = fileHashProblem(r.operation, 'operation', sk === 'file' && fileOk && !fileMulti);
+    const opHash = fileHashProblem(r.operation, 'operation', sk === 'file' && ['insert', 'upsert'].includes(r.operation?.kind));
     if (opHash) out.push(opHash);
   }
+  out.push(...valuesProblems(r), ...runPartsProblems(r));
   if (r.operation?.kind === 'multi' && Array.isArray(r.operation?.steps)) {
     r.operation.steps.forEach((s, i) => {
       const where = `operation.steps[${i}]`;
@@ -1430,37 +1746,15 @@ export function requestProblems(r, opts = {}) {
       out.push(`Fix pretend: it needs simulation true, since a pretend run is a simulation whose data the helper makes up. ${NO_LINK}`);
     }
   }
-  // s28 (O17): an Id list's Ids are the details.queries entry labelled "records", exactly one.
-  const qs = Array.isArray(r.details?.queries) ? r.details.queries : [];
-  const labelled = (label) => qs.filter((q) => q?.label === label);
-  if (r.selected_by?.kind === 'ids') {
-    const n = labelled(RECORDS_QUERY).length;
-    if (n !== 1) out.push(`Add details.queries: exactly one entry labelled "${RECORDS_QUERY}", the query that lists the Ids (it has ${n}).`);
-    if (labelled(SANDBOX_RECORDS_QUERY).length) out.push(`Leave out details.queries "${SANDBOX_RECORDS_QUERY}": only a filter has a sandbox query.`);
-  }
-  // s37 (O29): a file selects its rows itself, so it needs no "records" query, and a sandbox query is a filter's.
-  if (sk === 'file' && labelled(SANDBOX_RECORDS_QUERY).length) out.push(`Leave out details.queries "${SANDBOX_RECORDS_QUERY}": only a filter has a sandbox query.`);
-  // s30 (16.2): a filter's production query is "records"; its sandbox query is "sandbox records", there exactly when
-  // selected_by.sandbox_text is. Each one's WHERE clause is comparisons joined by AND.
-  if (r.selected_by?.kind === 'filter') {
-    const sel = r.selected_by;
-    const rec = labelled(RECORDS_QUERY);
-    if (rec.length !== 1) out.push(`Add details.queries: exactly one entry labelled "${RECORDS_QUERY}", the filter's query on production (it has ${rec.length}).`);
-    if (sel.sandbox_text !== undefined && !text(sel.sandbox_text)) out.push("Fix selected_by.sandbox_text: the sandbox's filter in words, or leave it out.");
-    const sb = labelled(SANDBOX_RECORDS_QUERY);
-    if (text(sel.sandbox_text) && sb.length !== 1) out.push(`Add details.queries: exactly one entry labelled "${SANDBOX_RECORDS_QUERY}", the filter's query on the sandbox, since selected_by.sandbox_text is set (it has ${sb.length}).`);
-    if (!text(sel.sandbox_text) && sb.length) out.push(`Leave out details.queries "${SANDBOX_RECORDS_QUERY}", or add selected_by.sandbox_text: a sandbox query goes with the sandbox's filter in words.`);
-    for (const q of [...rec, ...sb]) {
-      const p = filterQueryProblem(q.label, q.soql);
-      if (p) out.push(p);
-    }
-  }
   // s28 (O5): undo_of.request_id names the data operation an undo undoes; the queue checks it is the caller's own.
+  // 7b.1 s6 (contract 8): every undo names it.
   if (isPlain(r.undo_of) && Object.hasOwn(r.undo_of, 'request_id')) {
     if (r.page !== 'undo') out.push('Leave undo_of.request_id out: only an undo names the data operation it undoes.');
     else if (typeof r.undo_of.request_id !== 'string' || !LOWER_UUID.test(r.undo_of.request_id)) {
       out.push("Fix undo_of.request_id: the data operation request's id, a lower-case uuid.");
     }
+  } else if (r.page === 'undo') {
+    out.push('Add undo_of.request_id: the data operation request this undoes, a lower-case uuid; every undo names it.');
   }
   // s30 (O23): interrupted.request_id names the data operation the interrupted run was; the queue (s31) checks it.
   if (isPlain(r.interrupted) && Object.hasOwn(r.interrupted, 'request_id')) {
@@ -1616,27 +1910,22 @@ function logicProblems(r) {
     steps.forEach((s, i) => { if (LOGIC_ONLY_STEPS.includes(s?.code)) out.push(`Fix steps[${i}]: ${s.code} is for a logic run only.`); });
     const extra = ['code_review', 'predicted', 'temp_code'].filter((k) => r[k] !== undefined);
     if (extra.length) out.push(`Leave ${extra.join(', ')} out: only a logic run has ${extra.length === 1 ? 'it' : 'them'}.`);
+    if (r.operation?.writes !== undefined) out.push('Leave operation.writes out: only a logic run declares its writes.');
     return out;
   }
   // The removal page carries the logic run's operation; removePageProblems checks it.
   if (r.page === REMOVE_CLASS_PAGE) return out;
   const o = r.operation;
-  if (!(Array.isArray(o.fields) && o.fields.length && o.fields.every((f) => typeof f === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(f)))) {
-    out.push('Add operation.fields: the fields the class writes, one or more API names.');
-  } else if (new Set(o.fields).size !== o.fields.length) out.push('Fix operation.fields: a field is named twice.');
-  const stray = ['field', 'value', 'file', 'file_sha256', 'external_id', 'steps', 'match_field'].filter((k) => o[k] !== undefined);
-  if (stray.length) out.push(`Leave operation.${stray.join(', operation.')} out of a logic run: the class does the write, on operation.fields.`);
+  // 7b.1 s6 (contract 7): operation.writes declares what the class writes; operation.fields is gone.
+  out.push(...writesProblems(o));
+  // (field and value: valuesProblems says to leave them out, on any run.)
+  const stray = ['fields', 'file', 'file_sha256', 'external_id', 'steps', 'match_field'].filter((k) => o[k] !== undefined);
+  if (stray.length) out.push(`Leave operation.${stray.join(', operation.')} out of a logic run: the class does the write, on what operation.writes declares.`);
   out.push(...classProblems(o.class));
   const c = classOf(r);
   const e = r.counts?.expected;
-  // O38: Ids up to 50,000 records, else the class's own search.
-  if (['ids', 'search'].includes(c.input) && Number.isInteger(e)) {
-    const want = e <= LOGIC_IDS_MAX ? 'ids' : 'search';
-    if (c.input !== want) {
-      out.push(`Fix operation.class.input: ${want}, since the run has ${n(e)} records; the class is given Ids up to ${n(LOGIC_IDS_MAX)}, and finds its own records above that.`);
-    }
-  }
-  if (!Number.isInteger(e) || e < 1) out.push('Add counts.expected: the records the filter matches, a whole number of 1 or more.');
+  // 7b.1 s6: the 50,000-Id rule is gone; diagnosis chooses class.input (ids or search).
+  if (!Number.isInteger(e) || e < 1) out.push('Add counts.expected: the records the selection matches, a whole number of 1 or more.');
   // Cold review: the count you type, the Ids uploaded and the search count are one number.
   else if (r.counts?.total !== undefined && r.counts.total !== e) out.push('Fix counts.total: a logic run has one count, counts.expected; leave total out or make it the same.');
   if (r.page === 'undo') out.push(`Fix page: a logic run has no undo page. Its undo is backup only: the backup on your PC, put back as a new request. ${NO_LINK}`);
@@ -1677,8 +1966,10 @@ function logicProblems(r) {
     if (['count_listed', 'write_step', 'skip_edited'].includes(s?.code)) out.push(`Fix steps[${i}]: ${s.code} isn't a logic run's step.`);
   });
   const keep = (list) => list.map((x) => (x === 'delete_test' && keepsTestRecords(r) ? 'keep_test' : x));
-  if (r.page === 'precheck' && codes.join() !== keep(LOGIC_PRECHECK_STEPS).join()) {
-    out.push(`Fix steps: a logic run's pre-check is ${andList(keep(LOGIC_PRECHECK_STEPS))}, in that order.`);
+  // 7b.1 s8 (item d): by its input; an Id file's pre-check has no check_search_count.
+  const preSteps = keep(logicPrecheckSteps(c.input));
+  if (r.page === 'precheck' && codes.join() !== preSteps.join()) {
+    out.push(`Fix steps: a logic run's pre-check${c.input === 'ids' ? ' with ids input' : ''} is ${andList(preSteps)}, in that order.`);
   }
   if (r.page === 'dataop' && ['ids', 'search'].includes(c.input) && codes.join() !== logicDataopSteps(c.input).join()) {
     out.push(`Fix steps: a logic run's data operation with ${c.input} input is ${andList(logicDataopSteps(c.input))}, in that order.`);
@@ -1687,9 +1978,9 @@ function logicProblems(r) {
     const kind = r.changed?.edit_kind;
     // s40b: the class writes the fields, so changing them changes the class: a code correction.
     if (kind === 'field') out.push('Fix changed.edit_kind: a logic run has no field edit; changing the fields changes the class, so it is a code correction (edit_kind code), with a new code review.');
-    else if (LOGIC_EDIT_REFUSED.includes(kind)) out.push(`Fix changed.edit_kind: a logic run has no ${kind} edit; the class sets the fields, on what the filter matches.`);
+    else if (LOGIC_EDIT_REFUSED.includes(kind)) out.push(`Fix changed.edit_kind: a logic run has no ${kind} edit; the class sets the fields, on what its selection matches.`);
     // In the pre-check's order.
-    const order = keep(LOGIC_PRECHECK_STEPS);
+    const order = preSteps;
     const idx = codes.map((x) => order.indexOf(x));
     if (idx.some((x, i) => x >= 0 && i > 0 && idx[i - 1] >= 0 && x < idx[i - 1])) out.push("Fix steps: a logic run's correction lists its steps in the pre-check's order.");
   }
@@ -1748,21 +2039,27 @@ function removePageProblems(r) {
   return out;
 }
 
-/** Every problem with a code review, each one sentence. Empty when it can be shown. */
+const LINE_NO = (n) => Number.isInteger(n) && n >= 1;
+const hasFileText = (v) => Array.isArray(v) ? v.some(hasFileText)
+  : Boolean(v) && typeof v === 'object' && Object.entries(v).some(([k, x]) => k === 'old_text' || k === 'new_text' || hasFileText(x));
+
+/**
+ * Every problem with a code review, each one sentence. Empty when it can be shown. 7b.1 s9 (contract 11): the review
+ * names the full commit (commit_full) and points at lines as {path, line}; the files come from the desktop helper's
+ * diff at commit_full, so a review carries no files, old_text or new_text. Once the diff is there (cr.diff), it must
+ * be at commit_full and list changed files; notes off a changed line are shown apart (notesOffChange), not refused.
+ */
 export function codeReviewProblems(cr) {
   if (!cr || typeof cr !== 'object') return ['The code review is missing.'];
   const out = [];
-  if (!/^[0-9a-f]{7,40}$/.test(String(cr.commit ?? ''))) out.push('Add commit: the reviewed commit hash.');
-  const files = Array.isArray(cr.files) ? cr.files : [];
-  if (!files.length) out.push('Add files: each changed file.');
-  const byPath = new Map();
-  files.forEach((f, i) => {
-    if (!text(f?.path)) out.push(`Fix files[${i}]: it needs a path.`);
-    else byPath.set(f.path, f);
-    if (!['new', 'modified', 'deleted'].includes(f?.status)) out.push(`Fix files[${i}].status: new, modified or deleted.`);
-    if (f?.status !== 'deleted' && typeof f?.new_text !== 'string') out.push(`Add files[${i}].new_text: the whole file after the change.`);
-    if (f?.status !== 'new' && typeof f?.old_text !== 'string') out.push(`Add files[${i}].old_text: the whole file before the change.`);
-  });
+  const commit = String(cr.commit ?? '');
+  if (!/^[0-9a-f]{7,40}$/.test(commit)) out.push("Add commit: the request's class commit hash.");
+  if (!/^[0-9a-f]{40}$/.test(String(cr.commit_full ?? '')) || !String(cr.commit_full).startsWith(commit)) {
+    out.push('Add commit_full: the reviewed commit, all 40 characters, starting with commit.');
+  }
+  if (cr.files !== undefined || hasFileText({ findings: cr.findings, notes: cr.notes })) {
+    out.push("Leave out files, old_text and new_text: the desktop helper sends the diff at commit_full.");
+  }
   const ids = new Set();
   for (const part of ['fixed_by_cli', 'for_you']) {
     const list = cr.findings?.[part];
@@ -1771,27 +2068,54 @@ export function codeReviewProblems(cr) {
       if (!text(f?.id) || ids.has(f.id)) out.push(`Fix findings.${part}[${i}]: it needs an id no other finding has.`);
       else ids.add(f.id);
       if (!text(f?.text)) out.push(`Fix findings.${part}[${i}]: it needs its text.`);
+      if (part === 'for_you' && (f?.path !== undefined || f?.line !== undefined) && !(text(f?.path) && LINE_NO(f?.line))) {
+        out.push(`Fix findings.for_you[${i}]: a finding that points at code has path and line (1 or more).`);
+      }
     });
   }
+  const diff = cr.diff && typeof cr.diff === 'object' ? cr.diff : null;
+  if (diff && diff.commit !== cr.commit_full) {
+    out.push(`The desktop helper's diff is at ${diff.commit ?? 'no commit'}, not the reviewed commit ${cr.commit_full}; it can't be shown.`);
+  }
+  // s9 (cold review): a diff with no changed files has nothing to review.
+  if (diff && (!Array.isArray(diff.files) || diff.files.length === 0)) {
+    out.push(`The desktop helper's diff against ${diff.base_commit ?? 'no base'} has no changed files; there is nothing to review.`);
+  }
+  const byPath = new Map((diff && Array.isArray(diff.files) ? diff.files : []).map((f) => [f?.path, f]));
   (Array.isArray(cr.notes) ? cr.notes : []).forEach((note, i) => {
-    const f = byPath.get(note?.file);
-    if (!f) { out.push(`Fix notes[${i}]: its file isn't in files.`); return; }
-    const lines = typeof f.new_text === 'string' ? f.new_text.split('\n').length : 0;
-    if (!Number.isInteger(note.start_line) || !Number.isInteger(note.end_line) || note.start_line < 1 || note.end_line < note.start_line || note.end_line > lines) {
-      out.push(`Fix notes[${i}]: lines ${note.start_line}-${note.end_line} aren't in ${note.file}.`);
-    } else if (!noteOnChange(f, note)) {
-      // A6: a note sits on the change it explains.
-      out.push(`Fix notes[${i}]: lines ${note.start_line}-${note.end_line} of ${note.file} aren't changed lines; a note sits on the change it explains.`);
-    }
+    if (!text(note?.path) || !LINE_NO(note?.line)) { out.push(`Fix notes[${i}]: it needs path and line (1 or more).`); return; }
     if (!text(note.problem_label) || !text(note.text)) out.push(`Fix notes[${i}]: it needs a problem label and its text.`);
-    else if (f.status === 'new' && /\n/.test(note.text.trim())) out.push(`Fix notes[${i}]: a note on a new file is one line.`);
-    if (text(note.problem_label) && Array.isArray(f.problem_labels) && !f.problem_labels.includes(note.problem_label)) {
-      out.push(`Fix notes[${i}]: ${note.problem_label} isn't one of ${note.file}'s problem labels.`);
+    const f = diff && byPath.get(note.path);
+    // A note off a changed line is shown apart (notesOffChange), not refused: the diff arrives after the review.
+    if (f && noteOnChange(f, note) && f.status === 'added' && text(note.text) && /\n/.test(note.text.trim())) {
+      out.push(`Fix notes[${i}]: a note on an added file is one line.`);
     }
   });
   if (text(cr.superseded_by) && !/^[0-9a-f]{7,40}$/.test(cr.superseded_by)) out.push('Fix superseded_by: the newer commit hash.');
   return out;
 }
+
+/**
+ * s9 (cold review, A6): the notes that don't sit on a changed line of the helper's diff, each with why. The diff
+ * arrives after the review is recorded, so these can't be refused at record time; the page shows them apart, and
+ * Claude records the review again to move them. Empty without a diff.
+ */
+export function notesOffChange(cr) {
+  const diff = cr?.diff && typeof cr.diff === 'object' && Array.isArray(cr.diff.files) ? cr.diff : null;
+  if (!diff) return [];
+  const byPath = new Map(diff.files.map((f) => [f?.path, f]));
+  return (Array.isArray(cr.notes) ? cr.notes : []).flatMap((note) => {
+    if (!text(note?.path) || !LINE_NO(note?.line)) return [];
+    const f = byPath.get(note.path);
+    if (!f) return [{ note, why: `${note.path} isn't in the diff.` }];
+    if (!noteOnChange(f, note)) return [{ note, why: `Line ${note.line} of ${note.path} isn't a changed line.` }];
+    return [];
+  });
+}
+
+/** A file's problem labels, from the notes on it, in the order they first appear (7b.1 s9: no per-file list now). */
+export const fileProblemLabels = (cr, path) => [...new Set((Array.isArray(cr?.notes) ? cr.notes : [])
+  .filter((n) => n?.path === path && text(n?.problem_label)).map((n) => n.problem_label))];
 
 // ---------------------------------------------------------------------------
 // result lines, in today's shape: "<word> <id>[ <outcome>][: <text>]"
@@ -1818,6 +2142,11 @@ const withText = (lead, t) => (lineText(t) ? `${lead}: ${lineText(t)}` : lead);
 export const runLine = (id, simulated) => line('run', id, '', simulated);
 export const runCancelledLine = (id, reason, simulated) => line('run', id, withText(' cancelled', reason), simulated);
 export const runResentLine = (id, simulated) => line('run', id, ' resent', simulated);
+// 7b.1 s7: option B's resend at a retyped count, and a logic run's Check results (contract 6, 7).
+export const runRetriedLine = (id, count, simulated) => line('run', id, ` resent at count ${count}`, simulated);
+export const runCheckResultsLine = (id, simulated) => line('run', id, ' check results', simulated);
+// 7b.1 s8: the logic run's first request; run-pages' /deploy-count line.
+export const runDeployCountLine = (id, simulated) => line('run', id, ' deploy and count', simulated);
 // A correction page's Approve runs its reruns, not the write (s12b): its own word. A write approval stays runLine.
 export const runRerunsLine = (id, simulated) => line('run', id, ' reruns', simulated);
 // s30: `simulated` as runLine's, for a pretend check run (its link is a real one).
@@ -1860,15 +2189,21 @@ export function outcomeView(outcome) {
   const next = s && typeof s.next === 'string' && s.next.trim() && s.next.length <= 200 && !/\n/.test(s.next) ? s.next.trim() : null;
   const byStep = s && isPlain(s.by_step) && short(s.by_step.step) && short(s.by_step.object)
     ? { step: s.by_step.step, object: s.by_step.object } : null;
-  const stopped = s && (count(s.already_changed) !== null || saved.length || next || byStep)
-    ? { already_changed: count(s.already_changed), saved_on_pc: saved, next, by_step: byStep } : null;
+  // 7b.1 s7 (contract 6, option B): a stop before the write, with the fresh count and whether it is inside the tolerance.
+  const f = s && isPlain(s.fresh) ? s.fresh : null;
+  const fresh = f && count(f.count) !== null && typeof f.inside_tolerance === 'boolean' ? { count: f.count, inside_tolerance: f.inside_tolerance } : null;
+  const stopped = s && (count(s.already_changed) !== null || saved.length || next || byStep || fresh)
+    ? { already_changed: count(s.already_changed), saved_on_pc: saved, next, by_step: byStep, fresh } : null;
   const skipped = (Array.isArray(outcome.skipped) ? outcome.skipped : [])
     .filter((k) => isPlain(k) && short(k.kind) && count(k.count) !== null)
     .map((k) => ({ kind: k.kind, count: k.count }));
   // s40 (O36): a logic run's batch job, how its class got its records, and a class it kept after a stop or failure.
+  // 7b.1 s8 (contract 7): the Start request's job {id, started_at}, which Check results reads; the counts when given.
   const j = isPlain(outcome.job) ? outcome.job : null;
-  const job = j && ['batches_done', 'batches', 'errors'].every((k) => count(j[k]) !== null) && j.batches_done <= j.batches
+  const jobCounts = j && ['batches_done', 'batches', 'errors'].every((k) => count(j[k]) !== null) && j.batches_done <= j.batches
     ? { batches_done: j.batches_done, batches: j.batches, errors: j.errors } : null;
+  const jobId = j && typeof j.id === 'string' && /^[A-Za-z0-9]{15,18}$/.test(j.id) ? { id: j.id, started_at: typeof j.started_at === 'string' && !Number.isNaN(Date.parse(j.started_at)) ? j.started_at : null } : null;
+  const job = jobCounts || jobId ? { id: null, started_at: null, batches_done: null, batches: null, errors: null, ...jobId, ...jobCounts } : null;
   const input = ['ids', 'search'].includes(outcome.input) ? outcome.input : null;
   const classKept = classKeptProblem(outcome.class_kept) === null ? { name: outcome.class_kept.name, why: outcome.class_kept.why.trim() } : null;
   // s40b: the Id file's state on a logic write, and a removal page's remove {removed, test_count, id_file}.
@@ -1879,6 +2214,126 @@ export function outcomeView(outcome) {
     ? { removed: [...rm.removed], already_gone: [...(rm.already_gone ?? [])], test_count: rm.test_count, id_file: rm.id_file } : null;
   if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept && !idFile && !remove) return null;
   return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept, id_file: idFile, remove };
+}
+
+/**
+ * 7b.1 s7 (contract 6, option B): the fresh count a data operation's stop before the write reported, when this page
+ * may take a retyped count for it (switchboard_retry_run): {count, inside_tolerance}, else null. Only on a data
+ * operation whose run ended and changed nothing, and while its checks are in date.
+ */
+export function freshRetry(r, run, outcome, now = Date.now()) {
+  if (r?.page !== 'dataop' || !runEnd(run) || pageExpired(r, now)) return null;
+  const s = outcomeView(outcome)?.stopped;
+  if (!s?.fresh || (s.already_changed !== null && s.already_changed !== 0)) return null;
+  return s.fresh;
+}
+
+/**
+ * 7b.1 s7 (contract 7): the logic run's third request, "Check results": read the job by Id, read back what
+ * operation.writes declared, remove the class and its test, delete the Id file. Its run comes back in the preview as
+ * check_results {consumed_at, picked_up_at, finished_at, status, ok, pass, summary, failure_reason, not_started,
+ * found}, found being the result's check_results {job: {status, batches_done, batches, errors}, read_back: {checked,
+ * matched}, removed: [names], id_file}. 7b.2 supplies found; until it does the page shows how the run ended only.
+ */
+export function checkResultsFound(found) {
+  if (!isPlain(found)) return null;
+  const count = (v) => Number.isInteger(v) && v >= 0;
+  const j = isPlain(found.job) ? found.job : null;
+  const job = j && CHECK_JOBS.includes(j.status) && ['batches_done', 'batches', 'errors'].every((k) => count(j[k])) ? { ...j } : null;
+  const rb = isPlain(found.read_back) && count(found.read_back.checked) && count(found.read_back.matched)
+    ? { checked: found.read_back.checked, matched: found.read_back.matched } : null;
+  const removed = Array.isArray(found.removed) && found.removed.every((x) => text(x) && x.length <= 120) ? [...found.removed] : null;
+  const idFile = ID_FILE_STATES.includes(found.id_file) ? found.id_file : null;
+  return job || rb || removed || idFile ? { job, read_back: rb, removed, id_file: idFile } : null;
+}
+
+/**
+ * Whether a logic data operation's page offers "Check results": its run ended having started the batch (its outcome
+ * has a job), and no Check results run is waiting, running or has passed. 'offer', 'again' (the last one failed or
+ * never started), or null.
+ */
+export function checkResultsOffer(r, run, outcome, cr) {
+  // 7b.1 s8: Check results reads the job by its Id (outcome.job.id), as the database requires.
+  if (!isLogic(r) || r?.page !== 'dataop' || !runEnd(run) || !outcomeView(outcome)?.job?.id) return null;
+  if (!cr) return 'offer';
+  if (notStarted(cr)) return 'again';
+  const end = runEnd(cr);
+  if (!end) return null;
+  // Only a pass ends it, as consume refuses only after one; a run that finished with no pass may be asked again.
+  return end.state === 'pass' ? null : 'again';
+}
+
+/**
+ * 7b.1 s8 (contract 7): the code checks Deploy and count reports, PASS or FAIL each, before anything writes: the
+ * commit on GitHub (before the deploy), then the class and its -meta.xml read back against the files at the commit.
+ */
+export const CODE_CHECKS = {
+  on_github: { pass: 'The reviewed commit is on GitHub, not only on your PC', fail: 'The reviewed commit is not on GitHub' },
+  class: { pass: 'The class read back from production matches the class at the reviewed commit',
+    fail: "The class read back from production doesn't match the class at the reviewed commit" },
+  meta_xml: { pass: "The class's -meta.xml read back (API version, status) matches the one at the reviewed commit",
+    fail: "The class's -meta.xml read back (API version, status) doesn't match the one at the reviewed commit" },
+};
+/**
+ * What the Deploy and count run found, the preview's deploy_count.found (its result.deploy_count; 7b.2 supplies it):
+ * {count, checks: [{check: on_github | class | meta_xml, pass, detail?}]}, or null. Unknown checks are left out.
+ */
+export function deployCountFound(found) {
+  if (!isPlain(found)) return null;
+  const count = checkCount(found.count) ? found.count : null;
+  const checks = (Array.isArray(found.checks) ? found.checks : [])
+    .filter((c) => isPlain(c) && Object.hasOwn(CODE_CHECKS, c.check) && typeof c.pass === 'boolean')
+    // s8b: worded by its result, so a FAIL never reads "matches".
+    .map((c) => ({ check: c.check, words: CODE_CHECKS[c.check][c.pass ? 'pass' : 'fail'], pass: c.pass, detail: text(c.detail) && c.detail.length <= 300 ? c.detail.trim() : null }));
+  // s8b (hub m4): deployed, the class went to production (true only when the run says so).
+  return count !== null || checks.length ? { count, checks, deployed: found.deployed === true } : null;
+}
+/**
+ * 7b.1 s8b (hub m4): a Deploy and count that deployed the class while no outcome is recorded (no Start ended): the
+ * class and its test are in production until removed. switchboard_deploy_count_deployed is the database's same rule.
+ * Null once an outcome is recorded (classKeptLine applies) or on any other page. The page can't see a removal page's
+ * run, so it says "until removed"; what comes next follows logicPhase (Start offered, or not).
+ */
+export function deployCountClassLine(r, outcome, dc) {
+  if (!isLogic(r) || r?.page !== 'dataop' || outcomeView(outcome) || !deployCountFound(dc?.found)?.deployed) return null;
+  const lead = `temporary class ${className(r)} and its test class were deployed to production by Deploy and count, and stay there until removed`;
+  const step = logicPhase(r, dc);
+  return step?.phase === 'start' && !step.moved
+    ? `${lead}: Start runs the batch with them; if it doesn't, they need removing, by "Remove the temporary code", as its own run.`
+    : `${lead}: Start isn't offered, so they need removing, by "Remove the temporary code", as its own run (or Deploy and count again, if it is offered).`;
+}
+/**
+ * 7b.1 s8 (contract 7): where an unused logic data operation's link stands, from its Deploy and count run (the
+ * preview's deploy_count): {phase: 'deploy', again} offers Deploy and count (none yet, or the last didn't pass or never
+ * started); {phase: 'deploy_waiting'} while it waits or runs; {phase: 'start', count, moved} once it passed, when Start
+ * takes the typed count (moved: the count found isn't the page's, or none was found, so Start isn't offered). A pass
+ * counts only with every code check reported and passed, as consume requires. A plain simulation records no run, so
+ * it goes straight to Start, as the database lets it. Null on any other page.
+ */
+export function logicPhase(r, dc) {
+  if (!isLogic(r) || r?.page !== 'dataop') return null;
+  if (r.simulation === true && !isPretendRequest(r)) return { phase: 'start', count: shownTotal(r), moved: false };
+  if (!isPlain(dc) || notStarted(dc)) return { phase: 'deploy', again: isPlain(dc) };
+  const end = runEnd(dc);
+  if (!end) return { phase: 'deploy_waiting' };
+  const found = deployCountFound(dc.found);
+  const checksPass = Object.keys(CODE_CHECKS).every((k) => found?.checks.some((c) => c.check === k && c.pass))
+    && !found?.checks.some((c) => !c.pass);
+  if (end.state !== 'pass' || !checksPass) return { phase: 'deploy', again: true };
+  const count = found?.count ?? null;
+  return { phase: 'start', count, moved: count === null || count !== shownTotal(r) };
+}
+/**
+ * 7b.1 s8 (contract 6, option B): a data operation resent at a new count took a fresh backup in the same request; the
+ * page says so, from the link's run's count (the resend's payload): retaken once the run passed, until then that it
+ * retakes it (it may still stop before the backup). Null otherwise.
+ */
+export function backupRetakenLine(r, run) {
+  if (r?.page !== 'dataop' || !Number.isInteger(run?.count)) return null;
+  if (runEnd(run)?.state === 'pass') {
+    return `Sent again at count ${n(run.count)}, so the backup was retaken: the run backed up every record selected then, just before the write, and the undo restores from that latest backup.`;
+  }
+  return `Sent again at count ${n(run.count)}: this run retakes the backup of every record selected then, just before the write, and the undo restores from that latest backup.`;
 }
 
 /** s32 (item d): the longest short text an outcome name may be (a step, an object, a kind of skip). */

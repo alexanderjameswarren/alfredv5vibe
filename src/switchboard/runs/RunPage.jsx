@@ -11,7 +11,9 @@ import {
   DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
   manifestView, ownManifestProblems, rerunManifestProblems, targetWord, moduleRefusal, MODULE_REFUSAL_LINES,
   REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
-  isLogic,
+  isLogic, selectionView, valuesView, checkView, rehearsalView, writesView, batchScopeLine, freshRetry, checkResultsOffer,
+  checkResultsFound, runRetriedLine, runCheckResultsLine, runDeployCountLine, deployCountFound, logicPhase, backupRetakenLine, shownTotal,
+  checkResultsGone, deployCountClassLine,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -27,7 +29,6 @@ export { desktopLine };
 /** Part 7: the problem box. */
 function ProblemBox({ r, closed }) {
   const t = targetOrg(r);
-  const sel = r.selected_by ?? {};
   const knockOn = knockOnLines(r);
   // s52: a retired page undoes nothing, so it has no "Undoes" row.
   const undoScope = closed ? null : undoScopeLine(r);
@@ -41,12 +42,10 @@ function ProblemBox({ r, closed }) {
       <dt className="font-medium">What changes</dt><dd data-testid="run-what-changes" className="min-w-0 break-words">{whatChanges(r)}</dd>
       <dt className="font-medium">Selected by</dt>
       <dd data-testid="run-selected-by" className="min-w-0 break-words">
-        {/* s50 (spec 17.28.1 item 6): the target's filter is labelled by its org_type, never production on a sandbox. */}
-        {sel.sandbox_text
-          ? <>{targetWord(r) === 'production' ? 'Production' : 'Target sandbox'}: {sel.text}<span className="block">Sandbox: {sel.sandbox_text}</span></>
-          : selectedByText(r)}
-        {sel.not_rehearsed && <span data-testid="run-not-rehearsed" className="block font-bold">Not rehearsed: {sel.not_rehearsed}</span>}
+        {selectedByText(r)}
+        <Selection r={r} />
       </dd>
+      <ContractRows r={r} />
       <dt className="font-medium">Org</dt>
       <dd data-testid="run-org" className="min-w-0 font-mono break-all">
         {t?.alias}{rehearsalOrg(r) && <span className="block">{rehearsalOrg(r).alias} (sandbox rehearsal)</span>}
@@ -99,6 +98,127 @@ function ProblemBox({ r, closed }) {
   );
 }
 
+const PRE = 'm-0 mt-1 p-3 bg-white rounded border border-border font-mono text-xs whitespace-pre-wrap break-words';
+const num = (n) => n.toLocaleString('en-US');
+
+/** 7b.1 s7 (contract 1): the selection in full: the WHERE, the Ids listed, or the Id file. */
+function Selection({ r }) {
+  const s = selectionView(r);
+  if (!s) return null;
+  if (s.kind === 'soql') {
+    return (
+      <span data-testid="run-selection" data-kind="soql" className="block mt-1">
+        <span className="block">Records of <span className="font-mono">{s.object}</span> where:</span>
+        <pre data-testid="run-where" className={PRE}>{s.where}</pre>
+      </span>
+    );
+  }
+  if (s.kind === 'ids') {
+    return (
+      <span data-testid="run-selection" data-kind="ids" className="block mt-1">
+        <span className="block">{num(s.ids.length)} {s.ids.length === 1 ? 'Id' : 'Ids'} listed:</span>
+        <pre data-testid="run-ids" className={PRE}>{s.ids.join(', ')}</pre>
+      </span>
+    );
+  }
+  return (
+    <span data-testid="run-selection" data-kind="ids_file" className="block mt-1">
+      <span data-testid="run-ids-file" className="block">
+        {num(s.count)} {s.count === 1 ? 'Id' : 'Ids'} in the file <span className="font-mono break-all">{s.path}</span>, SHA-256 <span className="font-mono font-bold">{shortHash(s.sha256)}</span>
+      </span>
+      <span className="block font-mono text-xs break-all">{s.sha256}</span>
+    </span>
+  );
+}
+
+/** 7b.1 s7: the request's values (2), success check (4), rehearsal (5), a logic run's writes and scope (7, 3). */
+function ContractRows({ r }) {
+  const values = valuesView(r);
+  const check = checkView(r);
+  const reh = rehearsalView(r);
+  const writes = writesView(r);
+  const scope = batchScopeLine(r);
+  return (
+    <>
+      {values?.one && (
+        <>
+          <dt className="font-medium">Values</dt>
+          <dd data-testid="run-values" data-kind="one" className="min-w-0 break-words">
+            {values.one.map((v) => (
+              <span key={v.field} data-testid="run-value" data-blank={v.blank ? 'true' : 'false'} className="block">
+                <span className="font-mono">{v.field}</span>: <span className={v.blank ? 'italic' : 'font-medium'}>{v.value}</span>
+              </span>
+            ))}
+          </dd>
+        </>
+      )}
+      {values?.per_row && (
+        <>
+          <dt className="font-medium">Values</dt>
+          <dd data-testid="run-values" data-kind="per_row" className="min-w-0 break-words">
+            <span className="block">Row by row from <span className="font-mono break-all">{values.per_row.file}</span>, {num(values.per_row.rows)} {values.per_row.rows === 1 ? 'row' : 'rows'}</span>
+            <span data-testid="run-values-columns" className="block">Columns: <span className="font-mono">{values.per_row.columns.join(', ')}</span></span>
+            <span className="block">SHA-256 <span className="font-mono font-bold">{shortHash(values.per_row.sha256)}</span></span>
+            <span className="block font-mono text-xs break-all">{values.per_row.sha256}</span>
+          </dd>
+        </>
+      )}
+      {writes && (
+        <>
+          <dt className="font-medium">Writes</dt>
+          <dd data-testid="run-writes" className="min-w-0 break-words">
+            {writes.map((w) => <span key={w} data-testid="run-write" className="block font-mono">{w}</span>)}
+            <span className="block text-xs">The class writes nothing else; the code review checks it against this list.</span>
+          </dd>
+        </>
+      )}
+      {scope && (
+        <>
+          <dt className="font-medium">Scope</dt>
+          <dd data-testid="run-batch-scope" className="min-w-0 break-words">{scope}</dd>
+        </>
+      )}
+      {check && (
+        <>
+          <dt className="font-medium">Success check</dt>
+          <dd data-testid="run-check" data-mode={check.mode} className="min-w-0 break-words">
+            {check.mode === 'read_back'
+              ? `Every written record is read back at its value${check.default ? ' (the default)' : ''}. Feedback only.`
+              : <>
+                <span className="block">A separate query, run after the write. Feedback only.</span>
+                <span data-testid="run-check-reason" className="block">Why: {check.reason}</span>
+                <pre data-testid="run-check-query" className={PRE}>{check.query}</pre>
+              </>}
+          </dd>
+        </>
+      )}
+      {reh && (
+        <>
+          <dt className="font-medium">Rehearsal</dt>
+          <dd data-testid="run-rehearsal" className="min-w-0 break-words">
+            {reh.setup.length > 0 && (
+              <span data-testid="run-rehearsal-setup" className="block mb-1">
+                <span className="block">Set-up in the sandbox first:</span>
+                <ol className="list-decimal pl-6 m-0">
+                  {reh.setup.map((s, i) => (
+                    // eslint-disable-next-line react/no-array-index-key -- steps can repeat; the order is fixed
+                    <li key={i}>Insert <span className="font-mono">{s.object}</span> from <span className="font-mono break-all">{s.file}</span> (SHA-256 <span className="font-mono">{shortHash(s.sha256)}</span>)</li>
+                  ))}
+                </ol>
+              </span>
+            )}
+            <span className="block">The TEST records it made:</span>
+            <pre data-testid="run-rehearsal-test-records" className={PRE}>{reh.test_records}</pre>
+            <span data-testid="run-rehearsal-expect" className="block mt-1">
+              By <span className="font-mono">{reh.key_field}</span>, the selection must pick {reh.pick.length ? reh.pick.join(', ') : 'none'} and skip {reh.skip.length ? reh.skip.join(', ') : 'none'}.
+            </span>
+          </dd>
+        </>
+      )}
+    </>
+  );
+}
+
 const rowsWord = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`;
 
 /**
@@ -129,14 +249,17 @@ function AllowsRows({ allows }) {
 }
 
 /** Part 8: the status line. */
-function StatusLine({ r, run, closed, outcome }) {
+function StatusLine({ r, run, closed, outcome, checkRun, deployRun = null }) {
   const until = validUntil(r.evidence);
   // s34 (O18): what the pre-check's runs kept in the sandbox, every set summed.
   const kept = keptTestLine(r, run);
-  // s40 (O36): a stopped or failed logic run that kept its temporary class.
-  const classKept = run ? classKeptLine(r, outcome) : null;
+  // s40 (O36): a stopped or failed logic run that kept its temporary class. 7b.1 s8: unless a passed Check results
+  // removed it (and the Id file, each on its own).
+  const classKept = run ? classKeptLine(r, outcome, checkRun) : null;
+  // s8b (hub m4): a class Deploy and count deployed, before any Start outcome: in production until removed.
+  const classDeployed = classKept ? null : deployCountClassLine(r, run ? outcome : null, deployRun);
   // s40b: a file left behind never reads clean; both lines show when both apply.
-  const fileLeft = run ? idFileLeftLine(r, outcome) : null;
+  const fileLeft = run ? idFileLeftLine(r, outcome, checkRun) : null;
   const reads = readsView(r, run);
   // A used link (A7): the phase being run reads running or how it ended (runEnd), from the stored run, not "waiting".
   // s21b: a failed run reads failed, never finished.
@@ -164,6 +287,7 @@ function StatusLine({ r, run, closed, outcome }) {
       {/* s34 (O18): what the pre-check's runs kept, right after how the run ended. */}
       {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
       {classKept && <p data-testid="run-class-kept" className="m-0 font-bold">{classKept}</p>}
+      {classDeployed && <p data-testid="run-class-deployed" className="m-0 font-bold">{classDeployed}</p>}
       {fileLeft && <p data-testid="run-id-file-left" className="m-0 font-bold">{fileLeft}</p>}
       {/* s38 (O25): what a delete's pre-check read, in plain words. s51 (s48d): undo_until is for a restore by hand. */}
       {reads && (
@@ -183,7 +307,14 @@ function StatusLine({ r, run, closed, outcome }) {
         Request version {r.version ?? 1}{r.corrected_at ? `, corrected ${localTime(r.corrected_at)}` : ''}.
       </p>
       {r.kept?.sandbox_test_data && <p data-testid="run-kept-sandbox" className="m-0">Kept in the sandbox: {r.kept.sandbox_test_data}</p>}
-      {r.kept?.temp_code_in_production && <p data-testid="run-kept-code" className="m-0">Temporary code in production: {r.kept.temp_code_in_production}</p>}
+      {/* s8b: once a passed Check results removed the class and its test, they are no longer in production. */}
+      {r.kept?.temp_code_in_production && (
+        <p data-testid="run-kept-code" className="m-0">
+          {isLogic(r) && r.page === 'dataop' && checkResultsGone(r, checkRun).class
+            ? `Temporary code: ${r.operation?.class?.name} and its test class removed from production by Check results.`
+            : `Temporary code in production: ${r.kept.temp_code_in_production}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -214,7 +345,7 @@ const records = (v) => `${v.toLocaleString('en-US')} ${v === 1 ? 'record' : 'rec
  * s17: a data operation's or undo's outcome, below the status: only the parts outcomeView names, and only once this
  * link is used (the database returns it only on the link whose run recorded it).
  */
-function Outcome({ r, outcome, used }) {
+function Outcome({ r, outcome, used, checkRun = null }) {
   // s32 (item e): a check page's result, {check: {job, at_goal, at_backup, neither}}: the job state and three counts.
   const check = used && r.page === 'check' ? checkOutcomeView(outcome) : null;
   if (check) {
@@ -233,14 +364,18 @@ function Outcome({ r, outcome, used }) {
   const view = used && ['dataop', 'undo', DELETE_TEST_PAGE, REMOVE_CLASS_PAGE].includes(r.page) ? outcomeView(outcome) : null;
   if (!view) return null;
   const shown = (v) => (v === null ? '' : typeof v === 'number' ? v.toLocaleString('en-US') : v);
+  // s8b: what a passed Check results removed since the write recorded its outcome (the class, the Id file, each alone).
+  const gone = isLogic(r) && r.page === 'dataop' ? checkResultsGone(r, checkRun) : { class: false, id_file: false };
   return (
     <section data-testid="run-outcome" className={PANEL}>
       <h2 className="text-lg font-bold mb-2">What the run did</h2>
       {view.changed !== null && <p data-testid="run-outcome-changed" className="m-0 mb-2 font-medium">Changed: {records(view.changed)}</p>}
       {/* s40 (O36): a logic run's batch job and how its class got its records. */}
+      {/* 7b.1 s8 (contract 7): the job Start started, by Id, and its counts when the run gave them. */}
       {view.job && (
-        <p data-testid="run-outcome-job" className="m-0 mb-2">
-          Batch job: {view.job.batches_done.toLocaleString('en-US')} of {view.job.batches.toLocaleString('en-US')} {view.job.batches === 1 ? 'batch' : 'batches'} done, {view.job.errors.toLocaleString('en-US')} {view.job.errors === 1 ? 'error' : 'errors'}.
+        <p data-testid="run-outcome-job" className="m-0 mb-2 break-words">
+          Batch job{view.job.id ? ` ${view.job.id}` : ''}{view.job.started_at ? `, started ${localTime(view.job.started_at)}` : ''}{view.job.batches !== null
+            ? `: ${view.job.batches_done.toLocaleString('en-US')} of ${view.job.batches.toLocaleString('en-US')} ${view.job.batches === 1 ? 'batch' : 'batches'} done, ${view.job.errors.toLocaleString('en-US')} ${view.job.errors === 1 ? 'error' : 'errors'}` : ''}.
         </p>
       )}
       {/* s40b: what a removal removed, and the Id file, each on its own line. */}
@@ -253,7 +388,15 @@ function Outcome({ r, outcome, used }) {
           <li>Id file: {view.remove.id_file}</li>
         </ul>
       )}
-      {!view.remove && view.id_file && <p data-testid="run-outcome-id-file" className="m-0 mb-2">Id file: {view.id_file}</p>}
+      {!view.remove && view.id_file && (
+        <p data-testid="run-outcome-id-file" className="m-0 mb-2">Id file: {gone.id_file ? 'deleted, by Check results' : view.id_file}</p>
+      )}
+      {/* s8b: a logic write leaves its class for Check results; say where it stands, as the Id file line does. */}
+      {!view.remove && isLogic(r) && r.page === 'dataop' && view.job?.id && !view.class_kept && (
+        <p data-testid="run-outcome-class" className="m-0 mb-2 break-words">
+          Temporary class {r.operation?.class?.name ?? '?'}: {gone.class ? 'removed with its test class, by Check results' : 'still in production'}
+        </p>
+      )}
       {view.input && (
         <p data-testid="run-outcome-input" className="m-0 mb-2">
           {view.input === 'ids' ? "The class was given the pre-check's Ids." : 'The class found its own records.'}
@@ -288,6 +431,12 @@ function Outcome({ r, outcome, used }) {
           {view.stopped.already_changed !== null && <p className="m-0 mb-1 font-medium">Stopped. Already changed: {records(view.stopped.already_changed)}</p>}
           {view.stopped.by_step && <p data-testid="run-outcome-by-step" className="m-0 mb-1">Stopped at {view.stopped.by_step.step} on {view.stopped.by_step.object}</p>}
           {view.stopped.next && <p data-testid="run-outcome-next" className="m-0 mb-1">Next: {view.stopped.next}</p>}
+          {/* 7b.1 s7 (contract 6): the fresh count the checks before the write found, and against the tolerance. */}
+          {view.stopped.fresh && (
+            <p data-testid="run-outcome-fresh" data-inside={view.stopped.fresh.inside_tolerance ? 'true' : 'false'} className="m-0 mb-1 font-medium">
+              Fresh count: {records(view.stopped.fresh.count)}, {view.stopped.fresh.inside_tolerance ? 'inside' : 'outside'} the failure tolerance.
+            </p>
+          )}
           {view.stopped.saved_on_pc.length > 0 && (
             <>
               <p className="m-0">Saved on the PC:</p>
@@ -298,6 +447,56 @@ function Outcome({ r, outcome, used }) {
             </>
           )}
         </div>
+      )}
+    </section>
+  );
+}
+
+/** 7b.1 s8 (contract 7): the Deploy and count run, as the preview's deploy_count gives it: its code checks and count. */
+function DeployCountRun({ dc, r }) {
+  const end = runEnd(dc);
+  const found = deployCountFound(dc.found);
+  const state = notStarted(dc) ? 'not_started' : end ? end.state : dc.picked_up_at ? 'running' : 'waiting';
+  const word = { not_started: "Not started: the desktop helper didn't pick it up within 15 minutes.", running: `running, picked up ${localTime(dc.picked_up_at)}`,
+    waiting: `asked for ${localTime(dc.consumed_at)}, waiting for the desktop helper` }[state] ?? `${end.word}, ${localTime(dc.finished_at)}`;
+  return (
+    <section data-testid="run-deploy-count-run" data-state={state} className={PANEL}>
+      <h2 className="text-lg font-bold mb-2">Deploy and count: {word}</h2>
+      {end?.reason && <p data-testid="run-deploy-count-reason" className="m-0 mb-1 break-words">Reason: {end.reason}</p>}
+      {found?.checks.length > 0 && (
+        <ul data-testid="run-code-checks" className="list-none pl-0 m-0 mb-2 break-words">
+          {found.checks.map((c) => (
+            <li key={c.check} data-testid="run-code-check" data-check={c.check} data-pass={c.pass ? 'true' : 'false'} className="mb-1">
+              <span className="font-bold">{c.pass ? 'PASS' : 'FAIL'}</span>: {c.words}.{c.detail ? ` ${c.detail}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      {found?.count !== null && found?.count !== undefined && (
+        <p data-testid="run-deploy-count-found" className="m-0 font-medium">Count: {num(found.count)} {found.count === 1 ? 'record' : 'records'} (this page: {num(shownTotal(r))}).</p>
+      )}
+      {end && end.state !== 'pass' && <p className="m-0 mt-1 break-words">Nothing was written. Start isn't offered until Deploy and count passes.</p>}
+    </section>
+  );
+}
+
+function CheckResultsRun({ cr }) {
+  const end = runEnd(cr);
+  const found = checkResultsFound(cr.found);
+  const state = notStarted(cr) ? 'not_started' : end ? end.state : cr.picked_up_at ? 'running' : 'waiting';
+  const word = { not_started: "Not started: the desktop helper didn't pick it up within 15 minutes.", running: `running, picked up ${localTime(cr.picked_up_at)}`,
+    waiting: `asked for ${localTime(cr.consumed_at)}, waiting for the desktop helper` }[state] ?? `${end.word}, ${localTime(cr.finished_at)}`;
+  return (
+    <section data-testid="run-check-results-run" data-state={state} className={PANEL}>
+      <h2 className="text-lg font-bold mb-2">Check results: {word}</h2>
+      {end?.reason && <p data-testid="run-check-results-reason" className="m-0 mb-1 break-words">Reason: {end.reason}</p>}
+      {found && (
+        <ul data-testid="run-check-results-found" className="list-disc pl-6 m-0 break-words">
+          {found.job && <li>Batch job: {found.job.status}, {num(found.job.batches_done)} of {num(found.job.batches)} {found.job.batches === 1 ? 'batch' : 'batches'} done, {num(found.job.errors)} {found.job.errors === 1 ? 'error' : 'errors'}</li>}
+          {found.read_back && <li>Read back: {num(found.read_back.matched)} of {num(found.read_back.checked)} records as declared</li>}
+          {found.removed && <li>Removed: {found.removed.length ? found.removed.join(', ') : 'nothing'}</li>}
+          {found.id_file && <li>Id file: {found.id_file}</li>}
+        </ul>
       )}
     </section>
   );
@@ -541,11 +740,28 @@ export default function RunPage({ source }) {
   const manifestOff = r ? ownManifestProblems(r) : [];
   const rerunOff = offered === 'rerun' && r ? rerunManifestProblems(r) : [];
   const mode = countRefused || manifestOff.length || rerunOff.length ? null : offered;
+  // 7b.1 s8 (contract 7): a logic data operation's unused link offers Deploy and count first, then Start (this Approve,
+  // with the typed count) once that passed; nothing while it waits or runs, or when the count it found isn't the page's.
+  const deployRun = loaded?.deploy_count ?? null;
+  const logicStep = mode === 'approve' ? logicPhase(r, deployRun) : null;
+  const action = logicStep?.phase === 'deploy' ? 'deploy_count'
+    : logicStep && (logicStep.phase === 'deploy_waiting' || logicStep.moved) ? null : mode;
   const quiet = waiting || used || rerunWaiting;
+  // 7b.1 s7: on a used link, a data operation stopped before the write takes a retyped count (option B, contract 6),
+  // and a logic data operation's ended run offers "Check results" (contract 7). Each is its own request.
+  const checkRun = loaded?.check_results ?? null;
+  const retry = used && !closed && !expired ? freshRetry(r, run, loaded.outcome) : null;
+  const crOffer = used && !closed && !retry ? checkResultsOffer(r, run, loaded.outcome, checkRun) : null;
+  const extra = retry ? 'retry_count' : crOffer ? 'check_results' : null;
   // One value decides both the action button and the red bar.
-  const canApprove = Boolean(r) && Boolean(mode) && ready && !sent && !cancelled;
+  const canApprove = Boolean(r) && ((Boolean(action) && !quiet) || Boolean(extra)) && ready && !sent && !cancelled;
   // The "Desktop not ready" section with Check again: the desktop answered "not ready" and the page offers an action.
-  const notReady = Boolean(r) && Boolean(mode) && Boolean(desktop) && !ready && !sent && !cancelled;
+  const notReady = Boolean(r) && (Boolean(action) || Boolean(extra)) && Boolean(desktop) && !ready && !sent && !cancelled;
+  const [typed, setTyped] = useState('');
+  const typedOk = extra !== 'retry_count' || (/^\s*\d+\s*$/.test(typed) && Number(typed) === retry.count);
+  // 7b.1 s8: Start takes the count Alex types, the one Deploy and count found (and the page's).
+  const [startTyped, setStartTyped] = useState('');
+  const startOk = logicStep?.phase !== 'start' || (/^\s*\d+\s*$/.test(startTyped) && Number(startTyped) === shownTotal(r));
 
   // Focus after a click: to Check again when the section appears, to Approve when a check succeeds.
   const approveRef = useRef(null);
@@ -586,12 +802,32 @@ export default function RunPage({ source }) {
       if (mode === 'rerun') { setSent(await source.rerun()); return; }
       setRunning(true);
       let out;
-      try { out = mode === 'resend' ? await source.resend() : await source.approve(); } finally { setRunning(false); }
+      try {
+        out = action === 'deploy_count' ? await source.deployCount() : mode === 'resend' ? await source.resend() : await source.approve();
+      } finally { setRunning(false); }
       // A correction's Approve (as_rerun) returns the reruns' action, the pre-check, not the run: no action-id mark.
       if (typeof out?.action_id === 'string' && out.action_id && !out.as_rerun) setActionId(out.action_id);
       setSent(out);
     } catch (e) {
       setNote(refusalNote(e, 'Nothing was approved.'));
+    }
+  });
+
+  // 7b.1 s7: option B's retyped count, or Check results. The desktop is asked once more at the click (Q9).
+  const runExtra = once(async () => {
+    try {
+      if (extra === 'retry_count' && pageExpired(r)) { setExpiredAtClick(true); return; }
+      const d = await ask();
+      setDesktop(d);
+      setRechecked(true);
+      if (d?.answer !== 'running') { setFocusTo('check'); return; }
+      setRunning(true);
+      let out;
+      try { out = extra === 'retry_count' ? await source.retryCount(retry.count) : await source.checkResults(); } finally { setRunning(false); }
+      if (typeof out?.action_id === 'string' && out.action_id) setActionId(out.action_id);
+      setSent({ ...out, extra, count: extra === 'retry_count' ? retry.count : undefined });
+    } catch (e) {
+      setNote(refusalNote(e, 'Nothing was sent.'));
     }
   });
 
@@ -648,8 +884,8 @@ export default function RunPage({ source }) {
       <p data-testid="run-client-org" className="text-dark mb-4 break-words">{clientOrgLine(r)}</p>
       {sentence && <p data-testid="run-count-sentence" className="text-2xl font-bold text-dark mb-3 break-words">{sentence}</p>}
       <ProblemBox r={r} closed={closed} />
-      <StatusLine r={r} run={used ? run : null} closed={closed} outcome={loaded.outcome} />
-      <Outcome r={r} outcome={loaded.outcome} used={used} />
+      <StatusLine r={r} run={used ? run : null} closed={closed} outcome={loaded.outcome} checkRun={loaded.check_results ?? null} deployRun={deployRun} />
+      <Outcome r={r} outcome={loaded.outcome} used={used} checkRun={loaded.check_results ?? null} />
       <ChangedBlock changed={r.changed} />
       <SampleRecord r={r} sample={loaded.sample} closed={closed} />
       {undo && <p data-testid="run-undo" className="mb-4 text-dark font-medium break-words">{undo}</p>}
@@ -737,6 +973,79 @@ export default function RunPage({ source }) {
         </div>
       )}
 
+      {/* 7b.1 s8 (contract 6): a resend at a new count took a fresh backup. */}
+      {!closed && backupRetakenLine(r, run) && <p data-testid="run-backup-retaken" className="mb-4 text-dark font-medium break-words">{backupRetakenLine(r, run)}</p>}
+      {/* 7b.1 s8 (contract 7): the logic run's Deploy and count request: the code checks and the count, before Start. */}
+      {deployRun && isLogic(r) && r.page === 'dataop' && <DeployCountRun dc={deployRun} r={r} />}
+      {logicStep?.moved && !sent && !cancelled && (
+        <p data-testid="run-start-moved" role="alert" className={`${PANEL} break-words`}>
+          Deploy and count found {num(logicStep.count)} {logicStep.count === 1 ? 'record' : 'records'}, not this page's {num(shownTotal(r))}, so Start isn't offered. Nothing was written. Ask Claude about the count.
+        </p>
+      )}
+      {/* 7b.1 s7 (contract 7): the logic run's Check results request, once asked for: how it went, and what it found. */}
+      {checkRun && isLogic(r) && <CheckResultsRun cr={checkRun} />}
+      {extra && !cancelled && (
+        <section data-testid={extra === 'retry_count' ? 'run-retry' : 'run-check-results'} className={PANEL}>
+          {extra === 'retry_count' ? (
+            <>
+              <h2 className="text-lg font-bold mb-2">Stopped before the write: nothing changed</h2>
+              <p data-testid="run-retry-fresh" data-inside={retry.inside_tolerance ? 'true' : 'false'} className="m-0 mb-2 break-words font-medium">
+                The checks found {num(retry.count)} {retry.count === 1 ? 'record' : 'records'} now, {retry.inside_tolerance ? 'inside' : 'OUTSIDE'} the failure tolerance.
+              </p>
+              <p className="m-0 mb-2 break-words">
+                {retry.inside_tolerance ? '' : 'The count moved further than diagnosis allowed. '}To run the data operation again at that count, type it below. It goes as a new request (a new PIN on a vaulted org): the checks before the write run again first, and stop it again if anything differs.
+              </p>
+              {!sent && (
+                <label className="block mb-3">
+                  <span className="block text-sm font-medium mb-1">Type the count, {num(retry.count)}</span>
+                  <input
+                    data-testid="run-retry-count" inputMode="numeric" value={typed} disabled={busy}
+                    onChange={(e) => setTyped(e.target.value)} className="w-40 p-2 rounded border border-border font-mono"
+                  />
+                </label>
+              )}
+            </>
+          ) : (
+            <>
+              <h2 className="text-lg font-bold mb-2">Check results</h2>
+              <p className="m-0 mb-2 break-words">Send this once the batch job's email has arrived. It is the logic run's third request: it changes no record.</p>
+              <ul data-testid="run-check-results-will" className="list-disc pl-6 m-0 mb-3 break-words">
+                <li>Read the batch job by its Id: its status, batches and errors.</li>
+                <li>Read back what the Writes row declares, on the records the class was given or found.</li>
+                <li>Remove the temporary class {r.operation?.class?.name ?? '?'} and its test class {r.operation?.class?.test_class ?? '?'} from {targetOrg(r)?.alias ?? '?'}.</li>
+                {r.operation?.class?.input === 'ids' && <li>Delete the Id file the run uploaded.</li>}
+              </ul>
+              {crOffer === 'again' && <p className="m-0 mb-3 break-words">The last Check results didn't pass, so it is offered again. "Remove the temporary code" is still the fallback.</p>}
+            </>
+          )}
+          {sent ? (
+            <div data-testid="run-sent" data-mode={extra}>
+              <p className="font-medium m-0 mb-1">{pretend ? 'Pretend: ' : sim ? 'Simulated: ' : ''}{extra === 'retry_count' ? `Resent to the desktop helper at count ${num(sent.count)}` : 'Check results sent to the desktop helper'}</p>
+              <p data-testid="run-sent-text" className="m-0 mb-3 break-words">
+                {pretend ? 'Sent as a pretend run: its data is made up and no org is touched. It must pick the run up within 15 minutes.'
+                  : sim ? 'Nothing was sent: this is a simulation, and no org was touched.' : 'It must pick the run up within 15 minutes.'}
+              </p>
+              <ResultLine
+                line={lineOf(sent, extra === 'retry_count' ? runRetriedLine(linkId, sent.count, pretend) : runCheckResultsLine(linkId, pretend))}
+                sim={sim} pretend={pretend} linkId={linkId} wake
+              />
+            </div>
+          ) : notReady ? (
+            <section data-testid="run-desktop-not-ready" aria-labelledby="run-desktop-not-ready-heading" className={NOT_READY_BOX}>
+              <h2 id="run-desktop-not-ready-heading" className="text-lg font-bold mb-1">Desktop not ready</h2>
+              <p data-testid="run-desktop" role="status" data-answer={checking ? 'checking' : desktop.answer} className="m-0 mb-3 break-words">
+                {checking ? 'Checking the desktop…' : notReadyReason(desktop, rechecked)}
+              </p>
+              <button ref={checkAgainRef} data-testid="run-check-again" className={BUTTON} disabled={busy} onClick={checkAgain}>Check again</button>
+            </section>
+          ) : canApprove ? (
+            <button ref={approveRef} data-testid={`run-${extra === 'retry_count' ? 'retry' : 'check-results'}-button`} data-action className={BUTTON} disabled={busy || !typedOk} onClick={runExtra}>
+              {extra === 'retry_count' ? `Run the data operation again at ${num(retry.count)}` : 'Check results'}
+            </button>
+          ) : null}
+        </section>
+      )}
+
       {!closed && !quiet && (
         <section data-testid="run-after" className="mb-4 text-sm text-dark min-w-0">
           <h2 className="text-lg font-bold mb-2">After you approve</h2>
@@ -762,20 +1071,21 @@ export default function RunPage({ source }) {
           <p className="m-0 break-words">{closed}</p>
         </div>
       ) : quiet ? null : sent ? (
-        <div data-testid="run-sent" data-mode={mode} className={PANEL}>
+        <div data-testid="run-sent" data-mode={action ?? mode} className={PANEL}>
           <p className="font-medium m-0 mb-1">
-            {pretend ? 'Pretend: ' : sim ? 'Simulated: ' : ''}{sent.rerun ? 'The pre-check and rehearsal were sent to the desktop helper' : sent.as_rerun ? 'The checks to run again were sent to the desktop helper' : sent.resent ? 'Resent to the desktop helper' : 'Sent to the desktop helper'}
+            {pretend ? 'Pretend: ' : sim ? 'Simulated: ' : ''}{sent.deploy_count ? 'Deploy and count sent to the desktop helper' : sent.rerun ? 'The pre-check and rehearsal were sent to the desktop helper' : sent.as_rerun ? 'The checks to run again were sent to the desktop helper' : sent.resent ? 'Resent to the desktop helper' : 'Sent to the desktop helper'}
           </p>
           <p data-testid="run-sent-text" className="m-0 mb-3 break-words">
             {/* s28: a pretend run really goes to the helper, which makes its data up. */}
             {pretend ? 'Sent as a pretend run: its data is made up and no org is touched. It must pick the run up within 15 minutes. '
               : sim ? 'Nothing was sent: this is a simulation, and no org was touched. ' : 'It must pick the run up within 15 minutes. '}
             {sent.rerun || sent.as_rerun ? 'Once they pass, this same page offers the data operation.' : ''}
+            {sent.deploy_count ? 'Nothing is written yet: once the code checks pass and the count is back, this page offers Start.' : ''}
           </p>
           {/* as_rerun on an Approve: the database recorded a correction's Approve as its reruns (251), not the write.
               The expired-checks rerun (mode rerun) also replies as_rerun, and keeps the bare line. */}
           <ResultLine
-            line={lineOf(sent, sent.resent ? runResentLine(linkId, pretend) : mode === 'approve' && sent.as_rerun && !sent.rerun ? runRerunsLine(linkId, pretend) : runLine(linkId, pretend))}
+            line={lineOf(sent, sent.deploy_count ? runDeployCountLine(linkId, pretend) : sent.resent ? runResentLine(linkId, pretend) : mode === 'approve' && sent.as_rerun && !sent.rerun ? runRerunsLine(linkId, pretend) : runLine(linkId, pretend))}
             sim={sim} pretend={pretend} linkId={linkId} wake
           />
         </div>
@@ -798,11 +1108,23 @@ export default function RunPage({ source }) {
               A logic run's pre-check isn't run again from this page: queue a new pre-check, with its tests and code review, from the chat.
             </p>
           )}
+          {/* 7b.1 s8: Start's typed count, once Deploy and count passed. */}
+          {logicStep?.phase === 'start' && !logicStep.moved && canApprove && (
+            <label className="block mb-3">
+              <span className="block text-sm font-medium mb-1">Type the count, {num(shownTotal(r))}, to start the batch</span>
+              <input
+                data-testid="run-start-count" inputMode="numeric" value={startTyped} disabled={busy}
+                onChange={(e) => setStartTyped(e.target.value)} className="w-40 p-2 rounded border border-border font-mono"
+              />
+            </label>
+          )}
           <ReasonInput value={reason} onChange={setReason} disabled={busy} />
           <div className="flex flex-col sm:flex-row gap-3">
             {canApprove && (
-              <button ref={approveRef} data-testid={`run-${mode}`} data-action className={BUTTON} disabled={busy} onClick={approve}>
-                {mode === 'rerun' ? RERUN_LABEL : mode === 'resend' ? 'Try again: resend this run' : approveLabel(r)}
+              <button ref={approveRef} data-testid={`run-${action === 'deploy_count' ? 'deploy-count' : mode}`} data-action className={BUTTON} disabled={busy || !startOk} onClick={approve}>
+                {action === 'deploy_count' ? (logicStep.again ? 'Deploy and count again' : 'Deploy and count')
+                  : logicStep?.phase === 'start' ? `Start: run the batch on ${num(shownTotal(r))} ${shownTotal(r) === 1 ? 'record' : 'records'}`
+                    : mode === 'rerun' ? RERUN_LABEL : mode === 'resend' ? 'Try again: resend this run' : approveLabel(r)}
               </button>
             )}
             <button data-testid="run-dont" className={SECOND_BUTTON} disabled={busy} onClick={dontRun}>Don't run</button>

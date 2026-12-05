@@ -91,6 +91,32 @@ describe('the run source', () => {
     expect(f.calls[2].body).toEqual({ token: TOKEN, reason: 'wait for Monday' });
     expect(f.calls[0].body).toEqual({ token: TOKEN, fingerprint: 'fp-1', desktop: null });
   });
+
+  test('7b.1 s7: option B resends with the retyped count; Check results posts its own route; check_results reaches load', async () => {
+    const f = fakeFetch({ body: { ok: true, link_id: LINK, line: `run ${LINK} resent at count 38` } });
+    const cr = { action_id: 'a-9', status: 'done', found: null };
+    const s = liveRunSource(TOKEN, preview({ check_results: cr }), deps(f));
+    await s.checkDesktop();
+    expect(await s.retryCount(38)).toMatchObject({ sent: true, resent: true, line: `run ${LINK} resent at count 38` });
+    expect(await s.checkResults()).toMatchObject({ sent: true, check_results: true });
+    expect(f.calls.map((c) => c.url.split('/').pop())).toEqual(['resend', 'check-results']);
+    expect(f.calls[0].body).toEqual({ token: TOKEN, fingerprint: 'fp-1', desktop: READY, count: 38 });
+    expect(f.calls[1].body).toEqual({ token: TOKEN, fingerprint: 'fp-1', desktop: READY });
+    expect((await s.load()).check_results).toEqual(cr);
+    expect((await liveRunSource(TOKEN, preview(), deps(f)).load()).check_results).toBeNull();
+  });
+
+  test('7b.1 s8: Deploy and count posts its own route with no count; deploy_count reaches load', async () => {
+    const f = fakeFetch({ body: { ok: true, link_id: LINK, line: `run ${LINK} deploy and count` } });
+    const dc = { action_id: 'a-8', status: 'done', found: { count: 12, checks: [] } };
+    const s = liveRunSource(TOKEN, preview({ deploy_count: dc }), deps(f));
+    await s.checkDesktop();
+    expect(await s.deployCount()).toMatchObject({ sent: true, deploy_count: true, line: `run ${LINK} deploy and count` });
+    expect(f.calls.map((c) => c.url.split('/').pop())).toEqual(['deploy-count']);
+    expect(f.calls[0].body).toEqual({ token: TOKEN, fingerprint: 'fp-1', desktop: READY });
+    expect((await s.load()).deploy_count).toEqual(dc);
+    expect((await liveRunSource(TOKEN, preview(), deps(f)).load()).deploy_count).toBeNull();
+  });
 });
 
 test("a rerun is never the write: pending, the page waits; finished, the link offers what comes next", async () => {

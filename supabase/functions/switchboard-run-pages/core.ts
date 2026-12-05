@@ -8,7 +8,12 @@
 //   /preview  { token }                                      -> switchboard_run_preview
 //   /approve  { token, fingerprint, desktop, count }          -> switchboard_consume_run_link (approve)
 //   /rerun    { token, fingerprint, desktop }                 -> switchboard_consume_run_link (rerun)
-//   /resend   { token, fingerprint, desktop }                 -> switchboard_run_preview, then switchboard_retry_run
+//   /resend   { token, fingerprint, desktop, count? }         -> switchboard_run_preview, then switchboard_retry_run
+//             (7b.1 s7, option B: count is the count Alex retyped after a stop before the write)
+//   /deploy-count  { token, fingerprint, desktop }           -> switchboard_consume_run_link (deploy_count, 7b.1 s8:
+//             a logic data operation's first request; Approve is its second, Start)
+//   /check-results { token, fingerprint, desktop }           -> switchboard_consume_run_link (check_results, 7b.1 s7:
+//             a logic data operation's third request)
 //   /cancel   { token, reason? }                              -> switchboard_cancel_run_link (the note capped at 200)
 //   /review   { token, answer, text?, acks, desktop? }        -> the code review answer (reviewed, question,
 //             changes_required): the review is found through switchboard_run_preview with his JWT; the write is the
@@ -43,7 +48,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, content-type, apikey",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const USER_ROUTES = new Set(["preview", "approve", "rerun", "resend", "cancel", "review"]);
+const USER_ROUTES = new Set(["preview", "approve", "rerun", "resend", "deploy-count", "check-results", "cancel", "review"]);
 
 export function json(body: unknown, status = 200, browser = false): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...(browser ? CORS : {}) } });
@@ -129,25 +134,44 @@ async function handleUser(route: string, req: Request, deps: Deps): Promise<Resp
 
   if (route === "review") return handleReview(body, token, call, deps, reply);
 
-  // approve, rerun, resend: the page sends back what it showed and what the desktop answered.
+  // approve, rerun, resend, deploy-count, check-results: the page sends back what it showed and what the desktop answered.
   const fingerprint = body.fingerprint;
   if (typeof fingerprint !== "string" || !fingerprint) return reply({ ok: false, error: "fingerprint is missing." }, 400);
   const desktop = desktopOf(body.desktop);
   if (route === "resend") {
+    // 7b.1 s7 (option B): a retyped count, a whole number, which switchboard_retry_run checks against the fresh count.
+    if (body.count !== undefined && body.count !== null
+        && !(Number.isInteger(body.count) && (body.count as number) >= 0 && (body.count as number) <= 999_999_999)) {
+      return reply({ ok: false, error: "count must be a whole number from 0 to 999,999,999." }, 400);
+    }
+    const count = (body.count as number | undefined) ?? null;
     // s28: a resend is only ever of an approved action, so of a real or a pretend request (a plain simulation has
     // none); the preview says which, so a pretend resend's line starts SIMULATION. It was hard-coded false.
     const preview = await call("switchboard_run_preview", { p_token: token });
     if (preview.error) return refusal(preview.error);
-    const res = await call("switchboard_retry_run", { p_token: token, p_fingerprint: fingerprint, p_desktop: desktop });
+    const res = await call("switchboard_retry_run", { p_token: token, p_fingerprint: fingerprint, p_desktop: desktop, p_count: count });
     if (res.error) return refusal(res.error);
     const out = res.data as { link_id: string };
     const simulated = simulationOf(preview.data);
-    return reply({ ok: true, ...out, simulated, pretend: pretendOf(preview.data), line: resultLine("run", out.link_id, " resent", simulated) });
+    const rest = count === null ? " resent" : ` resent at count ${count}`;
+    return reply({ ok: true, ...out, simulated, pretend: pretendOf(preview.data), line: resultLine("run", out.link_id, rest, simulated) });
+  }
+  // 7b.1 s8 (contract 7): a logic data operation's first and third requests; neither takes a count.
+  if (route === "check-results" || route === "deploy-count") {
+    const mode = route === "check-results" ? "check_results" : "deploy_count";
+    const res = await call("switchboard_consume_run_link", {
+      p_token: token, p_fingerprint: fingerprint, p_desktop: desktop, p_count: null, p_mode: mode,
+    });
+    if (res.error) return refusal(res.error);
+    const out = res.data as { link_id: string; simulated: boolean };
+    const rest = mode === "check_results" ? " check results" : " deploy and count";
+    return reply({ ok: true, ...out, line: resultLine("run", out.link_id, rest, out.simulated === true) });
   }
   let count: number | null = null;
   if (route === "approve") {
-    if (body.count !== undefined && body.count !== null && !(Number.isInteger(body.count) && (body.count as number) >= 0)) {
-      return reply({ ok: false, error: "count must be a whole number." }, 400);
+    if (body.count !== undefined && body.count !== null
+        && !(Number.isInteger(body.count) && (body.count as number) >= 0 && (body.count as number) <= 999_999_999)) {
+      return reply({ ok: false, error: "count must be a whole number from 0 to 999,999,999." }, 400);
     }
     count = (body.count as number | undefined) ?? null;
   }

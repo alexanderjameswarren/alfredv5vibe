@@ -92,37 +92,38 @@ const DATAOP = () => ({
   page: "dataop", project_code: "demo-x1y", headline: "UPDATES 45 GIFTS", client: "demo",
   orgs: [{ alias: "demo-prod", org_type: "production", role: "target" }, { alias: "demo-sb", org_type: "sandbox", role: "rehearsal" }],
   problem: { label: "P1", sentence: "45 gifts point at the wrong campaign." }, side_effects: "None.",
-  operation: { kind: "update", object: "Gift__c", field: "Campaign__c", value: "Spring" },
-  selected_by: { kind: "ids", text: "45 listed ids" }, counts: { expected: 45, total: 45 },
-  // s28 (O17): an Id list's Ids are the query labelled "records".
-  details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE Id IN ('a0B000000000001AAA')" }] },
+  // 7b.1 s6 (contract 1, 2): values under operation.values; the Ids inline.
+  operation: { kind: "update", object: "Gift__c", values: { one: { fields: { Campaign__c: "Spring" } } } },
+  selected_by: { kind: "ids", text: "45 listed ids", ids: ["a0B000000000001AAA"] }, counts: { expected: 45, total: 45 },
+  // 7b.1 s6 (contract 5): the rehearsal's TEST records, which its pre-check and any rehearsal correction need.
+  rehearsal: { test_records: "SELECT Id FROM Gift__c WHERE Name LIKE 'TEST-%'", expect: { key_field: "Name", pick: ["TEST-1"], skip: ["TEST-2"] } },
   undo: { level: "standard", mechanics: "Sets each campaign back." },
   steps: [{ code: "still_match_backup" }, { code: "login_can_write" }, { code: "automation_unchanged" }, { code: "type_count" },
     { code: "write" }, { code: "read_back" }, { code: "save_results" }],
 });
 
+// 7b.1 s9 (contract 11): the full commit, {path, line}; the files come from the desktop helper's diff.
 const REVIEW = () => ({
-  repo: "demo", commit: "abc1234", base_commit: "0000000",
-  files: [{ path: "classes/A.cls", status: "modified", old_text: "a\nb\n", new_text: "a\nc\n", problem_labels: ["P1"] }],
-  findings: { fixed_by_cli: [], for_you: [{ id: "F1", text: "Check this." }] },
-  notes: [{ file: "classes/A.cls", start_line: 2, end_line: 2, problem_label: "P1", text: "Changed b to c." }],
+  repo: "demo", commit: "abc1234", commit_full: "abc1234" + "0".repeat(33),
+  findings: { fixed_by_cli: [], for_you: [{ id: "F1", text: "Check this.", path: "classes/A.cls", line: 2 }] },
+  notes: [{ path: "classes/A.cls", line: 2, problem_label: "P1", text: "Changed b to c." }],
 });
 
 // s40 (O31 to O40): a logic run's data operation, ids input, and the page that removes the class it kept.
 const LOGIC_CLASS = { name: "GiftStageFixBatch", test_class: "GiftStageFixBatchTest", files: ["force-app/main/default/classes/GiftStageFixBatch.cls"],
   commit: "4f9c2ab71d03e5c8", input: "ids" };
-const LOGIC_OP = { kind: "logic", object: "Gift__c", object_label: "Gift", fields: ["Stage__c"], class: LOGIC_CLASS };
+const LOGIC_OP = { kind: "logic", object: "Gift__c", object_label: "Gift", writes: [{ object: "Gift__c", operation: "update", fields: ["Stage__c"] }], class: LOGIC_CLASS };
 const TEMP_CODE = { delete_after: true, from: "client", removal_test: "GiftTriggerHandlerTest" };
 const LOGIC = () => ({
   // s50b: a data operation names its pre-check's rehearsal sandbox (DATAOP's two orgs).
   ...DATAOP(), operation: LOGIC_OP,
-  selected_by: { kind: "filter", text: "Pledged gifts paid before November." },
-  details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE Stage__c = 'Pledged'" }] },
+  selected_by: { kind: "soql", text: "Pledged gifts paid before November.", where: "Stage__c = 'Pledged'" },
+  batch_size: { size: 200, why: "The default scope." },
   code_review: { review_id: REVIEW_ID, commit: LOGIC_CLASS.commit }, temp_code: TEMP_CODE,
   predicted: { test_records: [{ label: "TEST 1", before: { Stage__c: "Pledged" }, after: { Stage__c: "Received" } }], counts: { before: 45, goal: 45, knock_on: 0 } },
   undo: { level: "backup_only", cannot_undo: ["Rollups recalculate twice."] },
-  steps: ["still_match_backup", "login_can_write", "automation_unchanged", "validate_class", "deploy_class", "confirm_reviewed_code", "type_count",
-    "upload_ids", "write", "read_back", "remove_class", "delete_id_file", "save_results"].map((code) => ({ code })),
+  // 7b.1 s9: the three requests' order (Deploy and count, Start, Check results), runContract's own list.
+  steps: contract.logicDataopSteps(LOGIC_CLASS.input).map((code) => ({ code })),
 });
 // s40b: data runs' shape for the removal page.
 const { input: _input, ...REMOVED_CLASS } = LOGIC_CLASS;
@@ -144,8 +145,14 @@ test("queue (s40): a logic data operation and a removal page reach the database 
 });
 
 test("queue (s40): runContract refuses a logic run by Ids, a code review of another commit, and a removal page for an update, before the database", async () => {
-  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), selected_by: { kind: "ids", text: "x" } } },
-    /a logic run selects by a filter only, never by ids/);
+  // 7b.1 s6 (contract 7): ids with class.input search, and a file, are refused; ids with input ids reach the database.
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), operation: { ...LOGIC_OP, class: { ...LOGIC_CLASS, input: "search" } },
+    selected_by: { kind: "ids", text: "x", ids: ["a0B000000000001"] } } }, /with operation\.class\.input search the class finds its records by its own query, so select by soql/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), selected_by: { kind: "file", text: "x" } } }, /a logic run selects by soql or ids, never a file/);
+  assert.equal(db.calls.length, 0);
+  assert.equal((await run(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), selected_by: { kind: "ids", text: "x", ids: ["a0B000000000001"] } } })).db.calls.length, 1);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), batch_size: { size: 500, why: "w" } } }, /Fix batch_size: \{size \(a whole number 1 to 200\)/);
   assert.equal(db.calls.length, 0);
   db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...LOGIC(), code_review: { review_id: REVIEW_ID, commit: "8b1e07d4c2a95f36" } } },
     /Fix code_review\.commit: it is 8b1e07d, but operation\.class\.commit is 4f9c2ab/);
@@ -219,7 +226,7 @@ test("s51c (data runs' s48h): correct refuses a field edit on a delete before th
   assert.match(err.message, /refused before the database \(1 problem\): A field edit doesn't apply to a delete: a delete changes no fields, so there is nothing to correct\. No link was issued\.$/);
   assert.equal(rpcs(db).length, 0);
   const own = DATAOP();
-  const r = { ...own, operation: { ...own.operation, field: "Appeal__c" }, steps: ["login_can_change", "save_backup", "create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
+  const r = { ...own, operation: { ...own.operation, values: { one: { fields: { Appeal__c: "Spring" } } } }, steps: ["login_can_change", "save_backup", "create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
   // As the other correction tests: a row with no stored request, so the made-up manifests fit the stored one.
   const ok = fakeDb();
   await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "field", request: r, changed }, { db: ok });
@@ -265,7 +272,7 @@ test("queue (s28): pretend and allows pass through to the database unchanged; un
   const { db } = await run(m.queueSwitchboardRunRequestTool, { request: r });
   assert.deepEqual(db.calls[0][1].p_request.pretend, { scenario: "count_ok" });
   assert.deepEqual(db.calls[0][1].p_request.allows, allows);
-  const undo = { ...DATAOP(), page: "undo", counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: "skip_edited" }, { code: "write" }],
+  const undo = { ...DATAOP(), page: "undo", rehearsal: undefined, counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: "skip_edited" }, { code: "write" }],
     undo_of: { run_tag: "demo-x1y-s1-ab12", request_id: PRE_ID.toUpperCase() } };
   const u = await run(m.queueSwitchboardRunRequestTool, { request: undo });
   assert.equal(u.db.calls[0][1].p_request.undo_of.request_id, PRE_ID);
@@ -275,17 +282,22 @@ test("queue (s28): runContract refuses a bad pretend, a bad allows, an Id list w
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), simulation: true, pretend: true } }, /Fix pretend: \{"scenario"/);
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), pretend: { scenario: "ok" } } }, /Fix pretend: it needs simulation true/);
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), allows: { mode: "still" } } }, /Fix allows.mode/);
-  await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), details: {} } }, /exactly one entry labelled "records"/);
+  await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), selected_by: { kind: "ids", text: "t" } } }, /Add selected_by\.ids or selected_by\.ids_file/);
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), undo_of: { run_tag: "x", request_id: PRE_ID } } }, /only an undo names/);
+  // 7b.1 s6 (contract 8): every undo names the request it undoes.
+  const undo = { ...DATAOP(), page: "undo", rehearsal: undefined, counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: "skip_edited" }, { code: "write" }] };
+  const db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...undo, undo_of: { run_tag: "x" } } },
+    /Add undo_of\.request_id: the data operation request this undoes, a lower-case uuid; every undo names it\./);
+  assert.equal(db.calls.length, 0);
+  assert.equal((await run(m.queueSwitchboardRunRequestTool, { request: { ...undo, undo_of: { run_tag: "x", request_id: PRE_ID } } })).db.calls.length, 1);
 });
 
 // s30: a check page, and a filter data operation (16.2).
-const CHECK = (interrupted = {}) => ({ ...DATAOP(), page: "check", orgs: [DATAOP().orgs[0]],
+const CHECK = (interrupted = {}) => ({ ...DATAOP(), page: "check", rehearsal: undefined, orgs: [DATAOP().orgs[0]],
   interrupted: { run_tag: "demo-x1y-s5-cd34", at: "2026-11-23T10:00:00Z", where: "Write, after about 20 of 45.", ...interrupted },
   steps: [{ code: "job_state" }, { code: "compare_records" }, { code: "find_temp_code" }] });
-const FILTER_SOQL = "SELECT Id FROM Gift__c WHERE CreatedDate < 2026-11-20T00:00:00Z AND Status__c = 'Open'";
-const FILTER_OP = (over = {}) => ({ ...DATAOP(), selected_by: { kind: "filter", text: "Open gifts created before 20 November 2026." },
-  details: { queries: [{ label: "records", soql: FILTER_SOQL }] }, ...over });
+// 7b.1 s6 (contract 1): selected by diagnosis's own WHERE clause.
+const SOQL_OP = (where = "Status__c = 'Open' OR Account.Type = 'Donor'") => ({ ...DATAOP(), selected_by: { kind: "soql", text: "Open gifts.", where } });
 
 test("queue (s30, O23): interrupted.request_id is lower-cased on a check page; runContract refuses it malformed or off a check", async () => {
   const { db } = await run(m.queueSwitchboardRunRequestTool, { request: CHECK({ request_id: ` ${PRE_ID.toUpperCase()} ` }) });
@@ -339,9 +351,14 @@ test("queue (s37, O29/O27): a file selection with its hash reaches the database 
 });
 
 test("queue (s37): a file on an update, and a hash in any other shape, are refused before the database, naming the fix", async () => {
+  // 7b.1 s6 (contract 2): an update selects by file only with values.per_row; a delete never.
   const onUpdate = { ...BY_FILE(), operation: DATAOP().operation };
-  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: onUpdate },
-    /Fix selected_by\.kind: a file of rows selects only for an insert, upsert or multi; an update picks records that exist, so use ids or filter\./);
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: onUpdate }, /Fix operation\.values: an update selected by a file uses per_row\./);
+  assert.equal(db.calls.length, 0);
+  const perRow = { ...BY_FILE(), operation: { kind: "update", object: "Gift__c", values: { per_row: { file: "rows.csv", columns: ["Id", "Campaign__c"], sha256: SHA } } } };
+  assert.equal((await run(m.queueSwitchboardRunRequestTool, { request: perRow })).db.calls.length, 1);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...BY_FILE(), operation: { kind: "delete", object: "Gift__c" }, undo: { level: "backup_only", cannot_undo: ["x."] } } },
+    /Fix selected_by\.kind: a file of rows selects only for an insert, upsert, update \(values\.per_row\) or multi; a delete picks records that exist, so use soql or ids\./);
   assert.equal(db.calls.length, 0);
   const bad = BY_FILE();
   bad.operation.file_sha256 = SHA.toUpperCase();
@@ -362,16 +379,16 @@ test("correct (s37): a file edit's new hash is checked by the page's rules befor
   assert.equal(rpcs(db).length, 0);
 });
 
-test("queue (s30, 16.2): a filter needs its records query (and sandbox records with sandbox_text), each WHERE clause ANDs only", async () => {
-  const ok = await run(m.queueSwitchboardRunRequestTool, { request: FILTER_OP() });
+test("queue (7b.1 s6, contract 1): any WHERE of diagnosis's own reaches the database; the old filter, and a WHERE with its own clauses, are refused first", async () => {
+  const ok = await run(m.queueSwitchboardRunRequestTool, { request: SOQL_OP() });
   assert.equal(ok.db.calls[0][0], "switchboard_queue_run_request");
-  const sb = FILTER_OP({ selected_by: { kind: "filter", text: "t", sandbox_text: "s" },
-    details: { queries: [{ label: "records", soql: FILTER_SOQL }, { label: "sandbox records", soql: FILTER_SOQL }] } });
-  assert.equal((await run(m.queueSwitchboardRunRequestTool, { request: sb })).db.calls.length, 1);
-  await refusal(m.queueSwitchboardRunRequestTool, { request: FILTER_OP({ details: {} }) }, /exactly one entry labelled "records", the filter's query on production/);
-  await refusal(m.queueSwitchboardRunRequestTool, { request: FILTER_OP({ selected_by: { kind: "filter", text: "t", sandbox_text: "s" } }) }, /labelled "sandbox records"/);
-  await refusal(m.queueSwitchboardRunRequestTool, { request: FILTER_OP({ details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE A__c = 1 OR B__c = 2" }] } }) }, /joined by AND .*; it has OR/);
-  await refusal(m.queueSwitchboardRunRequestTool, { request: FILTER_OP({ details: { queries: [{ label: "records", soql: "SELECT Id FROM Gift__c WHERE CreatedDate = LAST_N_DAYS:30" }] } }) }, /no relative date such as LAST_N_DAYS:30/);
+  assert.equal(ok.db.calls[0][1].p_request.selected_by.where, "Status__c = 'Open' OR Account.Type = 'Donor'");
+  let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), selected_by: { kind: "filter", text: "t" } } }, /the structured filter is gone/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("A__c = 1 LIMIT 10") }, /no SELECT, FROM, LIMIT or ORDER BY of its own \(it has LIMIT\)/);
+  assert.equal(db.calls.length, 0);
+  await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("x".repeat(90_001)) }, /at most 90,000 characters \(it has 90,001\)/);
+  await refusal(m.queueSwitchboardRunRequestTool, { request: { ...SOQL_OP(), check: { mode: "separate", query: "Id = 1", reason: "r" } } }, /Fix check: \{mode: read_back\}/);
 });
 
 test("correct (s30): an echoed undo_of or interrupted request_id in capitals is lower-cased before the database", async () => {
@@ -404,7 +421,7 @@ test("the database's refusal comes back word for word; an operational error is n
 
 test("correct: the page's correction rules run first (steps within what the edit reruns), then the database", async () => {
   const changed = { reason: "Wrong value.", items: [{ what: "Value", old: "Spring", new: "Summer" }] };
-  const r = { ...DATAOP(), operation: { ...DATAOP().operation, value: "Summer" },
+  const r = { ...DATAOP(), operation: { ...DATAOP().operation, values: { one: { fields: { Campaign__c: "Summer" } } } },
     steps: [{ code: "create_test" }, { code: "rehearse_operation" }, { code: "rehearse_undo" }, { code: "delete_test" }] };
   const { db } = await run(m.correctSwitchboardRunRequestTool, { request_id: REQ_ID, edit_kind: "value", request: r, changed });
   assert.deepEqual(rpcs(db)[0], ["switchboard_correct_run_request", { p_request_id: REQ_ID, p_edit_kind: "value", p_request: r, p_changed: changed }]);
@@ -426,7 +443,7 @@ test("correct: the base page's own rules apply: a wording edit while on the corr
   assert.equal(rpcs(onCorrection).length, 1);
   // An undo of an upsert: its counts are the undo's (up to N), never the upsert's update + create sum.
   const undo = { ...DATAOP(), page: "undo", operation: { kind: "upsert", object: "Gift__c", external_id: "Ext__c" },
-    undo_of: { run_tag: "demo-x1y-s5-ab12" }, counts: { expected: 45, undo_up_to: 45, update: 30, create: 15 },
+    undo_of: { run_tag: "demo-x1y-s5-ab12", request_id: PRE_ID }, rehearsal: undefined, counts: { expected: 45, undo_up_to: 45, update: 30, create: 15 },
     steps: [{ code: "create_test" }, { code: "rehearse_operation" }, { code: "rehearse_undo" }, { code: "delete_test" }] };
   const asUndo = fakeDb(undefined, { page: "undo", base_page: "undo" });
   await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: undo, changed }, { db: asUndo });
@@ -461,15 +478,19 @@ test("issue: the link comes back whole; a review link names its review", async (
   await refusal(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, review_id: "x" }, /review_id` must be a UUID/);
 });
 
-test("record review: codeReviewProblems first (a note off the changed lines), then the database; Alex's side refused", async () => {
+test("record review: codeReviewProblems first (the full commit, no file text, {path, line}), then the database; Alex's side and the helper's diff refused", async () => {
   const { db } = await run(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: REVIEW() });
   assert.equal(db.calls[0][0], "switchboard_record_code_review");
-  const off = REVIEW();
-  off.notes[0] = { ...off.notes[0], start_line: 1, end_line: 1 };
-  const none = await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: off }, /aren't changed lines/);
+  const old = { ...REVIEW(), files: [{ path: "classes/A.cls", status: "modified", old_text: "a\nb\n", new_text: "a\nc\n" }] };
+  const none = await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: old }, /Leave out files, old_text and new_text/);
   assert.equal(none.calls.length, 0);
+  await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), commit_full: "abc1234" } }, /Add commit_full/);
+  const lines = REVIEW();
+  lines.notes[0] = { file: "classes/A.cls", start_line: 2, end_line: 2, problem_label: "P1", text: "x" };
+  await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: lines }, /notes\[0\]: it needs path and line/);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), commit: "xyz" } }, /Add commit/);
   await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), status: "reviewed" } }, /only Alex's answer/);
+  await refusal(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: { ...REVIEW(), diff: {} } }, /the desktop helper sends it/);
 });
 
 test("s50 (6.pg2b): queue refuses a request with no manifest, or a data operation with no rerun_manifest, carrying the rerun to build it from", async () => {
@@ -491,7 +512,7 @@ test("s50 (6.pg2b): correct refuses without the manifests of the request as stor
   const changed = { reason: "Wrong value.", items: [{ what: "Value", old: "Spring", new: "Summer" }] };
   const own = DATAOP();
   const db = fakeDb(undefined, { page: "dataop", base_page: "dataop", request: own });
-  const r = { ...own, operation: { ...own.operation, value: "Summer" }, steps: ["create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
+  const r = { ...own, operation: { ...own.operation, values: { one: { fields: { Campaign__c: "Summer" } } } }, steps: ["create_test", "rehearse_operation", "rehearse_undo", "delete_test"].map((code) => ({ code })) };
   const err = await m.correctSwitchboardRunRequestTool.handler({ request_id: REQ_ID, edit_kind: "value", request: r, changed, noManifest: true }, { db }).catch((e) => e);
   assert.equal(rpcs(db).length, 0);
   assert.match(err.message, /Add manifest:.*Add base_manifest:.*Add rerun_manifest:/);

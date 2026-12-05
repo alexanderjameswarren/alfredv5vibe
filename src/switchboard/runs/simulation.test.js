@@ -1,5 +1,5 @@
 import { createElement as h } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { codeReviewProblems, requestProblems } from './runContract';
@@ -54,7 +54,9 @@ describe('every scenario renders through /run-sim/:scenario', () => {
     expect(screen.getByTestId('review-sim-list')).toBeInTheDocument();
   });
 
-  test.each(reviewScenarioNames().flatMap((name) => [[name, ''], [name, '?desktop=not_running']]))('code review %s%s', async (name, query) => {
+  // s9: the waiting and wrong-commit scenarios show no files; they have their own tests below.
+  const SHOWN = reviewScenarioNames().filter((n) => !['review-waiting-for-diff', 'review-wrong-commit'].includes(n));
+  test.each(SHOWN.flatMap((name) => [[name, ''], [name, '?desktop=not_running']]))('code review %s%s', async (name, query) => {
     at(`/run-sim/${name}${query}`);
     await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
     expect(screen.getByTestId('review-findings')).toBeInTheDocument();
@@ -63,13 +65,42 @@ describe('every scenario renders through /run-sim/:scenario', () => {
     expect(Boolean(screen.queryByTestId('run-approval-required'))).toBe(hasAction());
     expect(Boolean(query) && hasAction()).toBe(false);
   });
+
+  test("review-waiting-for-diff: says it waits for the helper's diff, shows no code, and Reviewed stays off", async () => {
+    at('/run-sim/review-waiting-for-diff');
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    expect(screen.getByTestId('review-waiting')).toHaveTextContent("Waiting for the desktop helper's diff");
+    expect(screen.queryByTestId('review-file')).toBeNull();
+    expect(screen.queryByTestId('review-reviewed')).toBeNull();
+    expect(hasAction()).toBe(false);
+    expect(screen.getByTestId('review-commit')).toHaveTextContent(/^4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c$/);
+  });
+
+  test('review-wrong-commit: refused, saying the diff is at another commit', async () => {
+    at('/run-sim/review-wrong-commit');
+    expect(await screen.findByTestId('review-problems')).toHaveTextContent("The desktop helper's diff is at 9d8c7b6a5f4e3d2c1b0a99887766554433221100, not the reviewed commit 4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c");
+    expect(screen.queryByTestId('review-file')).toBeNull();
+    expect(hasAction()).toBe(false);
+  });
+
+  test('review-diff-statuses: one file of each status, labelled, with the rename naming its old path', async () => {
+    at('/run-sim/review-diff-statuses');
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+    const files = screen.getAllByTestId('review-file');
+    expect(files.map((f) => f.getAttribute('data-status'))).toEqual(['added', 'modified', 'deleted', 'renamed']);
+    expect(files.map((f) => within(f).getByTestId('review-file-labels').textContent)).toEqual([
+      'Added file', 'Changed file · P3', 'Deleted file · P1a', 'Renamed from force-app/main/default/classes/GiftRerunTest.cls · P1a']);
+    // A deleted file's note is on its old line.
+    expect(within(files[2]).getByTestId('review-note')).toHaveTextContent("Claude's note, P1a, old line 3");
+  });
 });
 
 describe('code review scenarios', () => {
-  test.each(reviewScenarioNames())('%s passes codeReviewProblems, every note on changed lines', async (name) => {
+  test.each(reviewScenarioNames().filter((n) => n !== 'review-wrong-commit'))('%s passes codeReviewProblems, every note on changed lines', async (name) => {
     const { review } = await reviewSimSource(name).load();
     expect(codeReviewProblems(review)).toEqual([]);
     expect(review.simulation).toBe(true);
+    expect(review.commit_full).toMatch(/^[0-9a-f]{40}$/);
   });
 });
 
@@ -104,7 +135,7 @@ describe('simulation', () => {
       const { request } = await s.load();
       expect(request.operation.kind).toBe('logic');
       seen.add(request.pretend.scenario);
-      // The search one is over 50,000 records; the others are by Ids.
+      // 7b.1 s6: diagnosis chooses the input; the search one selects by its WHERE, the others by the Id file.
       expect(request.operation.class.input).toBe(name === 'pretend-dataop-logic-search' ? 'search' : 'ids');
     }
     expect(seen.size).toBe(5);
@@ -139,7 +170,7 @@ describe('simulation', () => {
     // The correction keeps its sandbox tests in use and voids what it reruns.
     const corr = (await simSource('pretend-logic-correction-records-filter').load()).request;
     expect(corr.evidence.find((e) => e.check === 'tests').voided).toBeUndefined();
-    expect(corr.evidence.filter((e) => e.voided).map((e) => e.check).sort()).toEqual(['backup', 'count', 'rehearsal', 'sample']);
+    expect(corr.evidence.filter((e) => e.voided).map((e) => e.check).sort()).toEqual(['automation', 'backup', 'count', 'login', 'rehearsal', 'sample']);
   });
 
   test("s57 (data runs' s52d): every removal page words delete_id_file and confirm_gone as the module does, start marker included", async () => {
@@ -192,22 +223,41 @@ describe('simulation', () => {
     expect(pre.run.summary).toMatch(/^refused by the runner: the rehearsal check must carry commit: operation\.class\.commit \(4f9c2ab71d03e5c8\)/);
   });
 
-  test('s30 (16.2): every filter scenario carries its labelled queries with a fixed cutoff, never a relative date', async () => {
+  test('s30 (16.2), 7b.1 s7: every soql scenario has a WHERE with a fixed date, never a relative one, and no sandbox filter', async () => {
     const now = Date.parse('2026-11-23T12:00:00Z');
-    const filters = [];
+    const soql = [];
     for (const name of scenarioNames()) {
       const { request } = await simSource(name, { now }).load();
-      if (request.selected_by?.kind === 'filter') filters.push([name, request]);
+      expect([name, request.selected_by?.kind]).not.toEqual([name, 'filter']);
+      expect(request.selected_by?.sandbox_text).toBeUndefined();
+      if (request.selected_by?.kind === 'soql') soql.push([name, request]);
     }
-    expect(filters.map(([n]) => n)).toEqual(expect.arrayContaining(['precheck-filter', 'precheck-filter-differs', 'correction-records-filter', 'correction-sandbox-filter']));
-    for (const [name, r] of filters) {
-      const labels = r.details.queries.map((q) => q.label);
-      expect([name, labels]).toEqual([name, r.selected_by.sandbox_text ? ['records', 'sandbox records'] : ['records']]);
-      for (const q of r.details.queries) expect(q.soql).not.toMatch(/LAST_N_DAYS|TODAY/);
-    }
-    const plain = filters.find(([n]) => n === 'precheck-filter')[1];
-    expect(plain.details.queries[0].soql).toMatch(/CreatedDate < 2026-11-20T00:00:00Z/);
+    expect(soql.map(([n]) => n)).toEqual(expect.arrayContaining(['precheck-soql', 'precheck-rehearsal-setup', 'correction-records-filter',
+      'correction-sandbox-filter', 'pretend-dataop-logic-search', 'pretend-logic-correction-records-filter']));
+    for (const [, r] of soql) expect(r.selected_by.where).not.toMatch(/LAST_N_DAYS|TODAY|THIS_|NEXT_/);
+    const plain = soql.find(([n]) => n === 'precheck-soql')[1];
+    expect(plain.selected_by.where).toMatch(/CreatedDate < 2026-11-20T00:00:00Z/);
     expect(plain.selected_by.text).toMatch(/created before 20 November 2026/);
+  });
+
+  test('7b.1 s7: the new scenarios carry the contract parts they show', async () => {
+    const load = async (name) => simSource(name).load();
+    expect((await load('precheck-ids-file')).request.selected_by.ids_file.count).toBe(12400);
+    expect((await load('precheck-ids')).request.selected_by.ids).toHaveLength(45);
+    expect((await load('dataop-per-row')).request.operation.values.per_row.columns[0]).toBe('Id');
+    expect((await load('dataop-check-separate')).request.check.mode).toBe('separate');
+    expect((await load('precheck-rehearsal-setup')).request.rehearsal.setup).toHaveLength(2);
+    const writes = (await load('pretend-precheck-logic-writes')).request;
+    expect(writes.operation.writes.map((w) => w.object)).toEqual(['Gift__c', 'Payment_Allocation__c', 'Pledge_Reminder__c']);
+    expect(writes.batch_size.size).toBe(1);
+    expect((await load('dataop-stopped-fresh')).outcome.stopped.fresh).toEqual({ count: 47, inside_tolerance: true });
+    expect((await load('dataop-stopped-fresh-outside')).outcome.stopped.fresh).toEqual({ count: 61, inside_tolerance: false });
+    expect((await load('pretend-logic-check-results')).check_results).toBeNull();
+    expect((await load('pretend-logic-check-results-done')).check_results.found.read_back).toEqual({ checked: 1240, matched: 1240 });
+    for (const name of ['undo', 'undo-stopped', 'pretend-undo-insert', 'pretend-undo-upsert']) {
+      const r = (await load(name)).request;
+      expect([name, r.undo_of.request_id, r.rehearsal, r.check]).toEqual([name, '9e5f1a4c-2b3d-4e5f-8a6b-7c8d9e0f1a2b', undefined, undefined]);
+    }
   });
 
   test('s34: the kept-records and delete page scenarios', async () => {

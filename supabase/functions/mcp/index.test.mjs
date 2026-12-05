@@ -282,14 +282,19 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /NEVER send evidence or a sample/);
   assert.match(q.cfg.description, /only Alex's Approve on that page approves anything/);
   // s28: the new request fields are named for the chat.
-  assert.match(q.cfg.description, /labelled "records"/);
   assert.match(q.cfg.description, /failure_tolerance: \{rows, reason\}/);
   assert.match(q.cfg.description, /pretend \{scenario: "<name>"\}/);
-  assert.match(q.cfg.description, /undo_of\.request_id/);
-  // s30: a filter's query labels and the AND rule, and O23's interrupted.request_id.
-  assert.match(q.cfg.description, /labelled "sandbox records" when selected_by\.sandbox_text is set/);
-  assert.match(q.cfg.description, /joined by AND: no OR, NOT, IN, LIKE, INCLUDES, EXCLUDES or brackets, and no relative date/);
   assert.match(q.cfg.description, /interrupted\.request_id, that request's id, on a check page only/);
+  // 7b.1 s6: contract sections 1 to 5, 7's request fields and 8's undo rule, in the validator's limits.
+  assert.match(q.cfg.description, /kind soql \{kind: soql, text, where\}.*at most 90,000 characters, with no SELECT, FROM, LIMIT or ORDER BY of its own/);
+  assert.match(q.cfg.description, /1 to 10,000 Salesforce Ids \(15 or 18 characters, none twice\) inline, or \{kind: ids, text, ids_file: \{path, sha256, count\}\}/);
+  assert.match(q.cfg.description, /The structured filter kind, selected_by\.sandbox_text and the "records" and "sandbox records" queries are gone/);
+  assert.match(q.cfg.description, /one \{fields: \{Field: value\}\} \(1 to 100 fields.*null blanks the field\) or per_row \{file, columns, sha256\} \(columns Id first, then 1 to 99 fields/);
+  assert.match(q.cfg.description, /\{mode: read_back\}.*\{mode: separate, query \(a SELECT of at most 20,000 characters\), reason \(1 to 300 characters\)\}/);
+  assert.match(q.cfg.description, /\{setup\?, test_records, expect\}: setup 1 to 10 sandbox steps.*expect \{key_field, pick: \[values\], skip: \[values\]\}/);
+  assert.match(q.cfg.description, /batch_size \{size, why\}: the batch scope, a whole number 1 to 200/);
+  assert.match(q.cfg.description, /EVERY UNDO NAMES THE DATA OPERATION IT UNDOES \(section 8\): undo_of\.request_id/);
+  assert.doesNotMatch(q.cfg.description, /50,000|joined by AND|labelled "sandbox records" when/);
   // s36b (O18, O24): keep_test_records, kept_test_records and the delete page; the quoted refusals are 259's, word
   // for word (read from the migration, so they can't drift apart).
   // (s40 added remove_temp_class to the list; asserted below.)
@@ -299,8 +304,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /test_data_of \{request_id, run_tag\}/);
   assert.match(q.cfg.description, /steps find_kept_test, type_count, delete_kept_test, confirm_gone/);
   // s37 (O29, O27): kind file, where it's allowed, no records query, and file_sha256 on the operation and each step.
-  assert.match(q.cfg.description, /selected_by\.kind file\) selects only on an insert, upsert or multi/);
-  assert.match(q.cfg.description, /needs no records query/);
+  assert.match(q.cfg.description, /selected_by\.kind file\) selects only on an insert, upsert, update \(values\.per_row\) or multi/);
   assert.match(q.cfg.description, /operation\.file_sha256 is that file's SHA-256, 64 lower-case hex characters/);
   assert.match(q.cfg.description, /Each multi step that has its own file carries its own file_sha256/);
   // s37b (O30): a multi's files are on its steps, with match_field and label_plural; inserts only, for now.
@@ -347,9 +351,9 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /never an empty list/);
   // s40 (O31 to O40): the logic run and the removal page, in the agreed names.
   assert.match(q.cfg.description, /page \(precheck, dataop, undo, check, delete_test_data or remove_temp_code\)/);
-  assert.match(q.cfg.description, /fields: \[the fields the class writes\], class: \{name, test_class, files: \[repo paths\], commit, input\}/);
-  assert.match(q.cfg.description, /It selects by a filter only \(ids or file is refused\)/);
-  assert.match(q.cfg.description, /class\.input is ids up to 50,000 records, else search/);
+  assert.match(q.cfg.description, /writes: \[\{object, operation, fields\}\], class: \{name, test_class, files: \[repo paths\], commit, input\}/);
+  assert.match(q.cfg.description, /1 to 20 entries, each object and operation once, fields 1 to 100 API names \(none on a delete\)/);
+  assert.match(q.cfg.description, /It selects by soql or ids, never a file\. Diagnosis chooses class\.input, at any count/);
   assert.match(q.cfg.description, /code_review \{review_id, commit\}, the review of class\.commit/);
   assert.match(q.cfg.description, /temp_code \{delete_after, from: client or request, reason \(needed when from is request\), removal_test\}/);
   assert.match(q.cfg.description, /level backup_only with at least one cannot_undo sentence, and it has no undo page/);
@@ -431,7 +435,7 @@ test("dataop_link-k7d: queue_switchboard_sf_dataquery takes sb's arguments, says
   assert.match(q.cfg.description, /Tier 2\.$/);
 });
 
-test("sb3_pages-h6v C2: the old data run link tools say RETIRED and where to go, take no arguments, and refuse every call", async () => {
+test("7b.1 C3: the old data run link tools are gone; issue_switchboard_link still refuses those kinds and says where to go", async () => {
   const RETIRED = "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with " +
     "queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an " +
     "sf_run) and give Alex its /run/ page with issue_switchboard_run_link.";
@@ -441,19 +445,10 @@ test("sb3_pages-h6v C2: the old data run link tools say RETIRED and where to go,
   const constant = tools.split("export const DATA_RUN_LINKS_RETIRED = ")[1].split(";\n")[0];
   assert.equal(constant.split(/"\s*\+\s*"/).join("").replace(/^"|"$/g, ""), RETIRED);
   for (const name of ["queue_switchboard_sf_dataop", "queue_switchboard_sf_datawrite"]) {
-    const t = registered.find((r) => r.name === name);
-    assert.ok(t, `${name} is still registered, for one release`);
-    assert.match(t.cfg.title, /\(retired\)$/);
-    assert.ok(t.cfg.description.startsWith(`RETIRED: DON'T CALL THIS TOOL. Every call is refused, whatever arguments are passed, and nothing is queued or linked: "${RETIRED}" `), `${name}: ${t.cfg.description}`);
-    assert.match(t.cfg.description, /get_switchboard_run and get_switchboard_sf_result\. Tier 2\.$/);
-    // Nothing of the old run's instructions is left for a session to follow.
-    assert.doesNotMatch(t.cfg.description, /ONLY ALEX'S CLICK|THE ARGUMENTS COME FROM SB|Give Alex the url|anonymous Apex|bulk path/);
-    // No declared arguments: every call reaches the handler's refusal, never a schema error.
-    assert.deepEqual(t.cfg.inputSchema, {});
+    assert.ok(!registered.some((r) => r.name === name), `${name} is no longer registered`);
   }
   const src = readFileSync(join(HERE, "index.ts"), "utf-8");
-  assert.match(src, /runToolForMcp\(queueSwitchboardSfDataopTool, args, token\)/);
-  assert.match(src, /runToolForMcp\(queueSwitchboardSfDatawriteTool, args, token\)/);
+  assert.doesNotMatch(src, /queueSwitchboardSfDataopTool|queueSwitchboardSfDatawriteTool/);
   // The pointer names tools that are registered.
   for (const name of ["queue_switchboard_run_request", "issue_switchboard_run_link", "get_switchboard_run", "get_switchboard_sf_result"]) {
     assert.ok(registered.some((r) => r.name === name), `${name} is registered`);
@@ -684,13 +679,10 @@ test("the tool count is 72 after the job-search tools", () => {
     "update_homer_genre", "create_homer_queue_items", "update_homer_queue_item"];
   // Job health s8, +1.
   const EXPECTED_ADDED_JOB_HEALTH_8 = ["get_job_health"];
-  // dataops_alfred-d4x A1, +1 (the production data run by link).
-  const EXPECTED_ADDED_DATAOPS_A1 = ["queue_switchboard_sf_dataop"];
   // dataop_link-k7d A1, +1 (production exports and counts by link).
   const EXPECTED_ADDED_DATAQUERY_A1 = ["queue_switchboard_sf_dataquery"];
-  // dataop_write-j5w A2, +1 (Data run v2's write link).
-  const EXPECTED_ADDED_DATAWRITE_A2 = ["queue_switchboard_sf_datawrite"];
-  for (const name of [...EXPECTED_ADDED_DATAWRITE_A2, ...EXPECTED_ADDED_DATAQUERY_A1,...EXPECTED_ADDED_DATAOPS_A1,...EXPECTED_ADDED_JOB_HEALTH_8,...EXPECTED_ADDED_2026_09_23, ...EXPECTED_ADDED_2026_09_30, ...EXPECTED_ADDED_2026_10_07,
+  // 7b.1 C3: queue_switchboard_sf_dataop (dataops_alfred-d4x A1) and queue_switchboard_sf_datawrite (dataop_write-j5w A2) removed.
+  for (const name of [...EXPECTED_ADDED_DATAQUERY_A1, ...EXPECTED_ADDED_JOB_HEALTH_8,...EXPECTED_ADDED_2026_09_23, ...EXPECTED_ADDED_2026_09_30, ...EXPECTED_ADDED_2026_10_07,
                       ...EXPECTED_ADDED_DRIVE_MIX, ...EXPECTED_ADDED_2026_10_09, ...EXPECTED_ADDED_WB_P2,
                       ...EXPECTED_ADDED_WB_SUBS, ...EXPECTED_ADDED_P3, ...EXPECTED_ADDED_WB_8A, ...EXPECTED_ADDED_WB_10,
                       ...EXPECTED_ADDED_WB_PHASE3, ...EXPECTED_ADDED_WB_8B, ...EXPECTED_ADDED_WB_9C, ...EXPECTED_ADDED_P5,
@@ -719,8 +711,9 @@ test("the tool count is 72 after the job-search tools", () => {
   // 2026-11-19, +1: queue_switchboard_sf_dataquery (dataop_link-k7d A1). +1: queue_switchboard_sf_datawrite (dataop_write-j5w A2).
   assert.ok(registered.some((r) => r.name === "record_wb_subscription_review"), "record_wb_subscription_review is not registered");
   // 2026-11-24, +4: the Switchboard 3 run page tools (sb3_pages-h6v B3).
-  assert.equal(registered.length, 234,
-    `expected 234 registered tools, found ${registered.length}: ` +
+  // 7b.1 C3, -2: queue_switchboard_sf_dataop and queue_switchboard_sf_datawrite.
+  assert.equal(registered.length, 232,
+    `expected 232 registered tools, found ${registered.length}: ` +
     registered.map((r) => r.name).join(", "));
 });
 
