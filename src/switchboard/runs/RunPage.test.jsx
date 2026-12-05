@@ -63,10 +63,16 @@ describe('the run page, on sample data', () => {
     expect(screen.getByTestId('run-approve')).toHaveTextContent('Approve this run on PRODUCTION and SANDBOX');
   });
 
-  test('a sandbox filter that must differ shows both and a Not rehearsed line', async () => {
-    await open('precheck-filter-differs');
-    expect(screen.getByTestId('run-selected-by')).toHaveTextContent(/Production: .*Sandbox: /);
-    expect(screen.getByTestId('run-not-rehearsed')).toHaveTextContent('Not rehearsed: The CreatedDate cutoff.');
+  test("7b.1 s7: a rehearsal's set-up, TEST records and expect; the WHERE in full; no sandbox filter or Not rehearsed line", async () => {
+    await open('precheck-rehearsal-setup');
+    expect(screen.getByTestId('run-selection')).toHaveAttribute('data-kind', 'soql');
+    expect(screen.getByTestId('run-where').textContent).toBe("Source__c = 'Spring import'\n  AND CreatedDate < 2026-11-20T00:00:00Z\n  AND Campaign__c = null");
+    expect(screen.queryByTestId('run-not-rehearsed')).toBeNull();
+    const setup = screen.getByTestId('run-rehearsal-setup');
+    expect(setup).toHaveTextContent('Insert Account from test-donors.csv');
+    expect(setup).toHaveTextContent('Insert Gift__c from test-gifts.csv');
+    expect(screen.getByTestId('run-rehearsal-test-records')).toHaveTextContent("WHERE Name LIKE 'TEST-%'");
+    expect(screen.getByTestId('run-rehearsal-expect')).toHaveTextContent(/Name.*TEST-1, TEST-2.*TEST-3 \(created after the cutoff\), TEST-4 \(has a campaign\)/);
     expect(screen.getAllByTestId('run-step')[0]).toHaveTextContent("Count what the filter matches now, against diagnosis's expected 45.");
   });
 
@@ -274,9 +280,9 @@ describe('s51 (6.pg2c): the restores are gone', () => {
 describe("s39 (data runs' w24, O6, O7): the undo page worded by what it undoes, and a run across objects with links and a pause", () => {
   const what = () => screen.getByTestId('run-what-changes').textContent;
   test.each([
-    ['undo', 'Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.'],
+    ['undo', 'Puts back up to 45 records of Gift (Gift__c) from the latest backup of run demo_gift_campaign-x1y-s5-cd34.'],
     ['pretend-undo-insert', 'Deletes up to 12 records of Gift (Gift__c) that run demo_gift_campaign-x1y-s5-cd34 created, by the Ids it saved.'],
-    ['pretend-undo-upsert', 'Puts back up to 30 updated Gift (Gift__c) records from the backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
+    ['pretend-undo-upsert', 'Puts back up to 30 updated Gift (Gift__c) records from the latest backup of run demo_gift_campaign-x1y-s5-cd34, and deletes up to 15 it created.'],
   ])('%s: "What changes"', async (name, text) => {
     await open(name, { desktop: ['running'] });
     expect(what()).toContain(text);
@@ -303,8 +309,9 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
   const codes = () => screen.getAllByTestId('run-step').map((e) => e.getAttribute('data-code'));
   test('the pre-check: its steps in order, the class input, the temporary class and the prediction', async () => {
     await open('pretend-precheck-logic', { desktop: ['running'] });
+    // 7b.1 s8 (item d): its input is an Id file, so no check_search_count.
     expect(codes()).toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'confirm_sandbox_code', 'run_sandbox_tests',
-      'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test']);
+      'create_test', 'rehearse_operation', 'check_predicted', 'rehearse_remove', 'delete_test']);
     expect(screen.getByTestId('run-temp-code')).toHaveTextContent('Temporary class GiftStageFixBatch: removed after the run.');
     expect(screen.getAllByTestId('run-predicted-record')).toHaveLength(2);
     // s40b (O34): beside the rehearsal's check_predicted step, inside it.
@@ -319,7 +326,11 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     const c = codes();
     expect(c.indexOf('upload_ids')).toBe(c.indexOf('type_count') + 1);
     expect(c).not.toContain('count_search');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('On up to 1,240 records of Gift (Gift__c), the reviewed class GiftStageFixBatch sets Stage__c and Closed_Reason__c on them.');
+    // 7b.1 s8 (contract 7): its steps under the three requests, and Deploy and count is the one action offered first.
+    expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(expect.arrayContaining(['Deploy and count', 'Start', 'Check results']));
+    expect([...document.querySelectorAll('[data-action]')].map((b) => b.dataset.testid)).toEqual(['run-deploy-count']);
+    expect(screen.getByTestId('run-deploy-count')).toHaveTextContent(/^Deploy and count$/);
     expect(screen.getByTestId('run-class-input')).toHaveTextContent("The class is given the pre-check's 1,240 Ids.");
     expect(screen.getByTestId('run-predicted-counts')).toHaveTextContent('Predicted counts: 1,240 before the run, 1,240 at the goal after it, 310 knock-on changes.');
     expect(screen.getByTestId('run-undo')).toHaveTextContent('Undo: backup only.');
@@ -338,17 +349,19 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     expect(screen.getByTestId('run-class-kept')).toHaveTextContent(
       'temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, by its own run (validated with GiftTriggerHandlerTest, then quick-deployed).');
     expect(screen.getByTestId('run-id-file-left')).toHaveTextContent(
-      'the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
-    expect(screen.getByTestId('run-outcome-job')).toHaveTextContent('Batch job: 2 of 7 batches done, 1 error.');
+      'the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production; Check results deletes it (or "Remove the temporary code", as its own run).');
+    expect(screen.getByTestId('run-outcome-job')).toHaveTextContent(/^Batch job 7075g00000XyZ12AAB, started .+: 2 of 7 batches done, 1 error\.$/);
     expect(screen.getByTestId('run-outcome-input')).toHaveTextContent("The class was given the pre-check's Ids.");
-    expect(document.querySelector('[data-action]')).toBeNull();
+    // 7b.1 s7 (contract 7): its batch job ran, so Check results is the one action; the removal page stays the fallback.
+    expect([...document.querySelectorAll('[data-action]')].map((b) => b.dataset.testid)).toEqual(['run-check-results-button']);
     // eslint-disable-next-line no-console
     console.log(`STATUS LINE pretend-logic-stopped:\n${screen.getByTestId('run-status').textContent}`);
   });
   test('s40b: a logic run that passed but left its Id file never reads clean', async () => {
     await settle('pretend-logic-id-file-left');
-    expect(screen.getByTestId('run-id-file-left')).toHaveTextContent('was left in production; it still needs deleting, by its own run.');
-    expect(screen.queryByTestId('run-class-kept')).toBeNull();
+    expect(screen.getByTestId('run-id-file-left')).toHaveTextContent('is still in production; Check results deletes it (or "Remove the temporary code", as its own run).');
+    // 7b.1 s8 (contract 7): Start leaves the class for its job, so until Check results removes it, it reads as left too.
+    expect(screen.getByTestId('run-class-kept')).toHaveTextContent('temporary class GiftStageFixBatch and its test class are still in production; Check results removes them');
     expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Data operation: finished: PASS, Id file left');
     expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: left');
     // eslint-disable-next-line no-console
@@ -376,6 +389,17 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     expect(codes()).toEqual(['find_kept_class', 'validate_removal', 'type_count', 'remove_class', 'confirm_gone', 'save_results']);
     expect(document.body.textContent).not.toMatch(/dataop-ids:/);
   });
+  test('s9 (slips b, c): the removal page says it reads and removes the class, its test class and the Id file, and how its count is found', async () => {
+    await settle('pretend-remove-temp-code');
+    const rw = screen.getByTestId('run-reads-writes');
+    expect(rw).toHaveTextContent('Reads in example-prod: whether the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 are still there');
+    expect(rw).toHaveTextContent('Writes in example-prod: removes the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12; it changes no record');
+    expect(rw).not.toHaveTextContent(/Gift__c records/);
+    const count = screen.getAllByTestId('run-step').find((s) => s.dataset.code === 'type_count');
+    expect(count).toHaveTextContent('You type the count of what it will remove, at most 3 (the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file');
+    expect(count).not.toHaveTextContent('?');
+  });
+
   test('s41d: a removal whose delete_id_file failed reads "finished: PASS, Id file left", with the left-file line', async () => {
     await settle('pretend-remove-temp-code-id-file-left');
     expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Remove the temporary code: finished: PASS, Id file left');
@@ -433,7 +457,7 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     await open('pretend-dataop-logic-ids', { desktop: ['running'] });
     // eslint-disable-next-line no-console
     console.log(`WHAT CHANGES pretend-dataop-logic-ids: ${screen.getByTestId('run-what-changes').textContent}`);
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('records of Gift (Gift__c), the reviewed class GiftStageFixBatch sets');
     cleanup();
     await open('pretend-precheck', { desktop: ['running'] });
     // eslint-disable-next-line no-console
@@ -442,7 +466,9 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
   });
   test('s41d: a logic records_filter correction runs no sandbox tests, and the tests stay in use', async () => {
     await open('pretend-logic-correction-records-filter', { desktop: ['running'] });
-    expect(codes()).toEqual(['count_filter', 'save_backup', 'create_test', 'rehearse_operation', 'check_predicted', 'check_search_count', 'rehearse_remove', 'delete_test']);
+    // 7b.1 s6: a WHERE change reruns the pre-check in full, the login and automation checks included.
+    expect(codes()).toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'check_predicted',
+      'rehearse_remove', 'delete_test']);
     expect(codes()).not.toContain('run_sandbox_tests');
   });
   test('a removal page naming a sandbox is not drawn', async () => {
@@ -474,7 +500,13 @@ describe('the red bar and the Approve button always appear together', () => {
     // s50: no manifest, or a rerun_manifest of other steps: nothing is offered (their own tests are below).
     'dataop-no-manifest', 'dataop-update-expired-bad-rerun-manifest',
     // sb3_runpages-w4p (D10): an expired logic run is offered no rerun (its own tests are below).
-    'dataop-logic-expired'].includes(n));
+    'dataop-logic-expired',
+    // 7b.1 s7: a used link offering only option B's retyped count or Check results (their own tests are below).
+    'dataop-stopped-fresh', 'dataop-stopped-fresh-outside', 'pretend-logic-check-results', 'pretend-logic-check-results-done',
+    // 7b.1 s8: a resend waiting, Deploy and count waiting, a moved count, a used link after Check results, and Start,
+    // which waits for the typed count; s8b: Start ended, offering only Check results (their own tests are below).
+    'dataop-resent-new-count', 'pretend-logic-deploy-waiting', 'pretend-logic-started', 'pretend-logic-count-moved',
+    'pretend-logic-check-results-partial', 'pretend-logic-deploy-passed'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -872,7 +904,8 @@ describe('screen c: the undo page', () => {
 
   test('after a stopped run, only what that run changed', async () => {
     await open('undo-stopped');
-    expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('stopped before it finished, so this undo covers only the 20 records it changed.');
+    expect(screen.getByTestId('run-undo-scope')).toHaveTextContent(
+      'Run demo_gift_campaign-x1y-s5-cd34 (request 9e5f1a4c-2b3d-4e5f-8a6b-7c8d9e0f1a2b, stopped before it finished), so this undo covers only the 20 records it changed.');
     expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This changes up to 20 live records');
   });
 
@@ -887,7 +920,7 @@ describe('screen c: the undo page', () => {
 
   test("the undo page's What changes describes the undo, not the original run", async () => {
     await open('undo');
-    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Puts back up to 45 records of Gift (Gift__c) from the backup of run demo_gift_campaign-x1y-s5-cd34.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Puts back up to 45 records of Gift (Gift__c) from the latest backup of run demo_gift_campaign-x1y-s5-cd34.');
   });
 
 });
@@ -1261,14 +1294,306 @@ describe('A7 fixes', () => {
   test.each([
     ['correction-value', ['create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'], ['Count', 'Login check', 'Triggers and flows', 'Backup', 'Sample record'], 'Approve this run on SANDBOX'],
     ['correction-records', ['count_listed', 'save_backup'], ['Login check', 'Triggers and flows', 'Sandbox rehearsal'], 'Approve this run on PRODUCTION'],
-    ['correction-records-filter', ['count_filter', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'], ['Login check', 'Triggers and flows'], 'Approve this run on PRODUCTION and SANDBOX'],
+    // 7b.1 s6: a WHERE change reruns the whole pre-check, so nothing is still valid.
+    ['correction-records-filter', ['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'], [], 'Approve this run on PRODUCTION and SANDBOX'],
     ['correction-sandbox-filter', ['create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'], ['Count', 'Login check', 'Triggers and flows', 'Backup', 'Sample record'], 'Approve this run on SANDBOX'],
     ['correction-code', ['create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test'], ['Count', 'Login check', 'Triggers and flows', 'Backup', 'Sample record'], 'Approve this run on SANDBOX'],
   ])('%s: only what the edit reruns, the rest still valid, and the button names the orgs it touches', async (name, steps, still, label) => {
     await open(name);
     expect(screen.getByTestId('run-changed')).toBeInTheDocument();
     expect(screen.getAllByTestId('run-step').map((s) => s.dataset.code)).toEqual(steps);
-    expect(screen.getAllByTestId('run-still-valid-check').map((e) => e.textContent.split(',')[0])).toEqual(still);
+    expect(screen.queryAllByTestId('run-still-valid-check').map((e) => e.textContent.split(',')[0])).toEqual(still);
     expect(screen.getByTestId('run-approve')).toHaveTextContent(new RegExp(`^${label}$`));
+  });
+});
+
+describe('7b.1 s7: the run page shows contract sections 1 to 8', () => {
+  test('selection: a WHERE in full, Ids inline, or the Id file by path, count and checksum', async () => {
+    await open('precheck-soql');
+    expect(screen.getByTestId('run-selection')).toHaveAttribute('data-kind', 'soql');
+    expect(screen.getByTestId('run-selection')).toHaveTextContent('Records of Gift__c where:');
+    expect(screen.getByTestId('run-where')).toHaveTextContent("Source__c = 'Spring import' AND CreatedDate < 2026-11-20T00:00:00Z AND Campaign__c = null");
+    cleanup();
+    await open('precheck-ids');
+    expect(screen.getByTestId('run-selection')).toHaveTextContent('45 Ids listed:');
+    expect(screen.getByTestId('run-ids').textContent.split(', ')).toHaveLength(45);
+    cleanup();
+    await open('precheck-ids-file');
+    expect(screen.getByTestId('run-ids-file')).toHaveTextContent('12,400 Ids in the file data-ops/demo_gift_campaign-x1y/2026-11-23/ids.csv, SHA-256');
+    expect(screen.queryByTestId('run-ids')).toBeNull();
+  });
+  test('values: values.one with null shown as blank; values.per_row by file, columns, rows and checksum', async () => {
+    await open('dataop-check-separate');
+    const vals = screen.getAllByTestId('run-value');
+    expect(vals.map((v) => v.textContent)).toEqual(['Campaign__c: "Spring 2026 Appeal"', 'Gift_Aid_Claimed__c: blank']);
+    expect(vals.map((v) => v.dataset.blank)).toEqual(['false', 'true']);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Gift_Aid_Claimed__c to blank');
+    cleanup();
+    await open('dataop-per-row');
+    expect(screen.getByTestId('run-values')).toHaveAttribute('data-kind', 'per_row');
+    expect(screen.getByTestId('run-values')).toHaveTextContent('Row by row from gift-campaigns.csv, 45 rows');
+    expect(screen.getByTestId('run-values-columns')).toHaveTextContent('Columns: Id, Campaign__c, Appeal__c');
+  });
+  test('the success check: read-back by default, or the separate query and its reason in full', async () => {
+    await open('dataop-update');
+    expect(screen.getByTestId('run-check')).toHaveAttribute('data-mode', 'read_back');
+    expect(screen.getByTestId('run-check')).toHaveTextContent('(the default)');
+    cleanup();
+    await open('dataop-check-separate');
+    expect(screen.getByTestId('run-check')).toHaveAttribute('data-mode', 'separate');
+    expect(screen.getByTestId('run-check-reason')).toHaveTextContent('Why: The campaign rollup trigger rewrites Campaign__c on save');
+    expect(screen.getByTestId('run-check-query')).toHaveTextContent("SELECT COUNT() FROM Gift__c WHERE Source__c = 'Spring import'");
+  });
+  test("a logic run: its writes, the scope line from batch_size, and class.input", async () => {
+    await open('pretend-precheck-logic-writes', { desktop: ['running'] });
+    expect(screen.getAllByTestId('run-write').map((w) => w.textContent)).toEqual([
+      'Gift__c: update Stage__c and Closed_Reason__c', 'Payment_Allocation__c: insert Gift__c and Amount__c', 'Pledge_Reminder__c: delete']);
+    expect(screen.getByTestId('run-batch-scope')).toHaveTextContent('1 record per batch. Each gift closes its pledge reminders in a flow that is not bulk-safe, so one gift per batch.');
+    expect(screen.getByTestId('run-selection')).toHaveAttribute('data-kind', 'ids_file');
+    expect(screen.getByTestId('run-class-input')).toBeInTheDocument();
+  });
+  test('undo pages name the request they undo, and show no rehearsal or check', async () => {
+    for (const name of ['undo', 'pretend-undo-insert', 'pretend-undo-upsert']) {
+      await open(name);
+      expect(screen.getByTestId('run-undo-scope')).toHaveTextContent('request 9e5f1a4c-2b3d-4e5f-8a6b-7c8d9e0f1a2b');
+      expect(screen.queryByTestId('run-rehearsal')).toBeNull();
+      expect(screen.queryByTestId('run-check')).toBeNull();
+      expect(screen.queryByTestId('run-selection')).toBeNull();
+      cleanup();
+    }
+  });
+});
+
+describe('7b.1 s7: option B (contract 6) and Check results (contract 7)', () => {
+  const openExtra = async (name, testid, desktop = ['running']) => {
+    const source = simSource(name, { desktop });
+    render(<RunPage source={source} />);
+    await screen.findByTestId(testid);
+    return source;
+  };
+  test('a stop before the write shows the fresh count; the button waits for that count typed, then resends at it', async () => {
+    await openExtra('dataop-stopped-fresh', 'run-retry-button');
+    expect(screen.getByTestId('run-retry-fresh')).toHaveTextContent('The checks found 47 records now, inside the failure tolerance.');
+    expect(screen.getByTestId('run-retry-fresh')).toHaveAttribute('data-inside', 'true');
+    expect(screen.getByTestId('run-outcome-fresh')).toBeInTheDocument();
+    const button = screen.getByTestId('run-retry-button');
+    expect(button).toHaveTextContent('Run the data operation again at 47');
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '45' } });
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '47' } });
+    expect(button).toBeEnabled();
+    together();
+    fireEvent.click(button);
+    const sent = await screen.findByTestId('run-sent');
+    expect(sent).toHaveAttribute('data-mode', 'retry_count');
+    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-dataop-stopped-fresh resent at count 47');
+    expect(document.querySelector('[data-action]')).toBeNull();
+  });
+  test('outside the tolerance the page warns, and still takes the count', async () => {
+    await openExtra('dataop-stopped-fresh-outside', 'run-retry-button');
+    expect(screen.getByTestId('run-retry-fresh')).toHaveTextContent('61 records now, OUTSIDE the failure tolerance.');
+    expect(screen.getByTestId('run-retry')).toHaveTextContent('The count moved further than diagnosis allowed.');
+    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '61' } });
+    expect(screen.getByTestId('run-retry-button')).toBeEnabled();
+  });
+  test('desktop not ready: Check again in place of the button', async () => {
+    await openExtra('dataop-stopped-fresh', 'run-desktop-not-ready', ['not_running']);
+    expect(screen.queryByTestId('run-retry-button')).toBeNull();
+    expect(screen.getByTestId('run-check-again')).toBeInTheDocument();
+  });
+  test('a finished logic run offers Check results; the click sends it, with its own line', async () => {
+    await openExtra('pretend-logic-check-results', 'run-check-results-button');
+    const will = screen.getByTestId('run-check-results-will');
+    expect(will).toHaveTextContent('Read the batch job by its Id');
+    expect(will).toHaveTextContent('Remove the temporary class GiftStageFixBatch and its test class GiftStageFixBatchTest from example-prod.');
+    expect(will).toHaveTextContent('Delete the Id file the run uploaded.');
+    together();
+    fireEvent.click(screen.getByTestId('run-check-results-button'));
+    await screen.findByTestId('run-sent');
+    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-pretend-logic-check-results check results');
+  });
+  test('after Check results: what it found, and nothing more offered', async () => {
+    render(<RunPage source={simSource('pretend-logic-check-results-done', { desktop: ['running'] })} />);
+    const cr = await screen.findByTestId('run-check-results-run');
+    expect(cr).toHaveAttribute('data-state', 'pass');
+    const found = screen.getByTestId('run-check-results-found');
+    expect(found).toHaveTextContent('Batch job: Completed, 7 of 7 batches done, 0 errors');
+    expect(found).toHaveTextContent('Read back: 1,240 of 1,240 records as declared');
+    expect(found).toHaveTextContent('Removed: GiftStageFixBatch, GiftStageFixBatchTest');
+    expect(found).toHaveTextContent('Id file: deleted');
+    expect(screen.queryByTestId('run-check-results-button')).toBeNull();
+    expect(document.querySelector('[data-action]')).toBeNull();
+    // 7b.1 s8 (contract 7): a passed Check results marked the class and the Id file gone.
+    expect(screen.queryByTestId('run-class-kept')).toBeNull();
+    expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+  });
+});
+
+describe('7b.1 s8b: Alex\'s test of s8, and the class Deploy and count left (hub m4)', () => {
+  const settled = async (name, desktop = ['running']) => {
+    render(<RunPage source={simSource(name, { desktop })} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+  };
+  test('item 1: after Start, the batch job by Id and start time, and Check results offered', async () => {
+    await settled('pretend-logic-started');
+    expect(screen.getByTestId('run-outcome-job')).toHaveTextContent('Batch job 7075g00000XyZ12AAB, started');
+    expect(screen.getByTestId('run-check-results-button')).toBeInTheDocument();
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: left');
+    expect(screen.getByTestId('run-outcome-class')).toHaveTextContent('Temporary class GiftStageFixBatch: still in production');
+  });
+  test('item 2: a passed Check results shows the Id file deleted and the class removed in "What the run did"', async () => {
+    await settled('pretend-logic-check-results-done');
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: deleted, by Check results');
+    expect(screen.getByTestId('run-outcome-class')).toHaveTextContent('Temporary class GiftStageFixBatch: removed with its test class, by Check results');
+    expect(screen.queryByTestId('run-class-kept')).toBeNull();
+    cleanup();
+    await settled('pretend-logic-check-results-partial');
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: deleted, by Check results');
+    expect(screen.getByTestId('run-outcome-class')).toHaveTextContent('Temporary class GiftStageFixBatch: still in production');
+    cleanup();
+    // Before Check results, the Id file is still left.
+    await settled('pretend-logic-check-results');
+    expect(screen.getByTestId('run-outcome-id-file')).toHaveTextContent('Id file: left');
+  });
+  test('item 3: "After you approve" names the three requests, and the count typed at Start', async () => {
+    await settled('pretend-dataop-logic-ids');
+    const after = screen.getByTestId('run-after');
+    expect(after).toHaveTextContent('Three requests, each by its own button. Deploy and count first');
+    expect(after).toHaveTextContent('Then Start: you type the count, 1,240');
+    expect(after).toHaveTextContent('Then Check results');
+    expect(after).not.toHaveTextContent('deploys the reviewed class, then asks you to type the count');
+  });
+  test('item 4: a failed code check says it doesn\'t match', async () => {
+    await settled('pretend-logic-code-check-failed');
+    const cls = screen.getAllByTestId('run-code-check').find((c) => c.dataset.check === 'class');
+    expect(cls).toHaveTextContent("FAIL: The class read back from production doesn't match the class at the reviewed commit.");
+    expect(cls).not.toHaveTextContent('FAIL: The class read back from production matches');
+  });
+  test('hub m4: a class Deploy and count deployed, with no Start, reads as in production', async () => {
+    await settled('pretend-logic-count-moved');
+    expect(screen.getByTestId('run-class-deployed')).toHaveTextContent('temporary class GiftStageFixBatch and its test class were deployed to production by Deploy and count, and stay there until removed: Start isn\'t offered');
+    cleanup();
+    await settled('pretend-logic-deploy-passed');
+    expect(screen.getByTestId('run-class-deployed')).toHaveTextContent('stay there until removed: Start runs the batch with them');
+    cleanup();
+    await settled('pretend-logic-code-check-failed');
+    expect(screen.getByTestId('run-class-deployed')).toHaveTextContent('Start isn\'t offered, so they need removing');
+    cleanup();
+    await settled('pretend-logic-deploy-waiting');
+    expect(screen.queryByTestId('run-class-deployed')).toBeNull();
+    cleanup();
+    // Once Start recorded an outcome, the outcome's own line applies instead.
+    await settled('pretend-logic-started');
+    expect(screen.queryByTestId('run-class-deployed')).toBeNull();
+    expect(screen.getByTestId('run-class-kept')).toBeInTheDocument();
+  });
+  test('hub m4: the removal page for a class Deploy and count left removes the class and its test, no Id file', async () => {
+    await settled('pretend-remove-temp-code-after-deploy');
+    expect(screen.getByTestId('run-headline')).toHaveTextContent('REMOVES GiftStageFixBatch FROM example-prod');
+    expect(screen.getByTestId('run-approve')).toBeInTheDocument();
+  });
+});
+
+describe('7b.1 s8: the logic run in three phases (contract 7), the backup retaken (contract 6), and items a to e', () => {
+  const settled = async (name, desktop = ['running']) => {
+    render(<RunPage source={simSource(name, { desktop })} />);
+    await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
+  };
+  const actions = () => [...document.querySelectorAll('[data-action]')].map((b) => b.dataset.testid);
+  test('Deploy and count is offered first; the click sends it with its own line, and nothing is written', async () => {
+    await settled('pretend-dataop-logic-ids');
+    expect(actions()).toEqual(['run-deploy-count']);
+    expect(screen.queryByTestId('run-deploy-count-run')).toBeNull();
+    together();
+    fireEvent.click(screen.getByTestId('run-deploy-count'));
+    const sent = await screen.findByTestId('run-sent');
+    expect(sent).toHaveAttribute('data-mode', 'deploy_count');
+    expect(sent).toHaveTextContent('Deploy and count sent to the desktop helper');
+    expect(sent).toHaveTextContent('Nothing is written yet');
+    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-pretend-dataop-logic-ids deploy and count');
+  });
+  test('while Deploy and count waits, no action is offered', async () => {
+    await settled('pretend-logic-deploy-waiting');
+    expect(screen.getByTestId('run-deploy-count-run')).toHaveAttribute('data-state', 'waiting');
+    expect(actions()).toEqual([]);
+    expect(screen.getByTestId('run-dont')).toBeInTheDocument();
+  });
+  test('Deploy and count passed: three code checks PASS and the count; Start waits for the count typed', async () => {
+    await settled('pretend-logic-deploy-passed');
+    const run = screen.getByTestId('run-deploy-count-run');
+    expect(run).toHaveAttribute('data-state', 'pass');
+    expect(screen.getAllByTestId('run-code-check').map((c) => [c.dataset.check, c.dataset.pass])).toEqual([['on_github', 'true'], ['class', 'true'], ['meta_xml', 'true']]);
+    expect(screen.getAllByTestId('run-code-check')[1]).toHaveTextContent('PASS: The class read back from production matches the class at the reviewed commit.');
+    expect(screen.getByTestId('run-deploy-count-found')).toHaveTextContent('Count: 1,240 records (this page: 1,240).');
+    const start = screen.getByTestId('run-approve');
+    expect(start).toHaveTextContent('Start: run the batch on 1,240 records');
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('run-start-count'), { target: { value: '1204' } });
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('run-start-count'), { target: { value: '1240' } });
+    expect(start).toBeEnabled();
+    together();
+    fireEvent.click(start);
+    const sent = await screen.findByTestId('run-sent');
+    expect(sent).toHaveAttribute('data-mode', 'approve');
+    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-pretend-logic-deploy-passed');
+  });
+  test('a code check failed: FAIL with its detail, nothing written, Start not offered; Deploy and count again is', async () => {
+    await settled('pretend-logic-code-check-failed');
+    const run = screen.getByTestId('run-deploy-count-run');
+    expect(run).toHaveAttribute('data-state', 'fail');
+    const cls = screen.getAllByTestId('run-code-check').find((c) => c.dataset.check === 'class');
+    expect(cls).toHaveAttribute('data-pass', 'false');
+    expect(cls).toHaveTextContent("FAIL: The class read back from production doesn't match the class at the reviewed commit. Line 41 differs");
+    expect(run).toHaveTextContent("Nothing was written. Start isn't offered until Deploy and count passes.");
+    expect(actions()).toEqual(['run-deploy-count']);
+    expect(screen.getByTestId('run-deploy-count')).toHaveTextContent('Deploy and count again');
+    expect(screen.queryByTestId('run-start-count')).toBeNull();
+  });
+  test('a count that moved since the page offers no Start', async () => {
+    await settled('pretend-logic-count-moved');
+    expect(screen.getByTestId('run-start-moved')).toHaveTextContent("Deploy and count found 1,251 records, not this page's 1,240, so Start isn't offered.");
+    expect(actions()).toEqual([]);
+  });
+  test('Start sent and running: no action; then a partial Check results leaves only the class as left', async () => {
+    await settled('pretend-logic-started');
+    // s8b (Alex's test): Start ended with the job recorded, so its Id and start time show, and Check results is offered.
+    expect(screen.getByTestId('run-outcome-job')).toHaveTextContent(/^Batch job 7075g00000XyZ12AAB, started .+\.$/);
+    expect(actions()).toEqual(['run-check-results-button']);
+    cleanup();
+    await settled('pretend-logic-check-results-partial');
+    expect(screen.getByTestId('run-check-results-found')).toHaveTextContent('Removed: nothing');
+    // Review (s8): Check results passed and isn't offered again, so the line points at the removal run.
+    expect(screen.getByTestId('run-class-kept')).toHaveTextContent("temporary class GiftStageFixBatch or its test class is still in production: Check results couldn't remove it");
+    expect(screen.queryByTestId('run-id-file-left')).toBeNull();
+    expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Data operation: finished: PASS');
+    expect(screen.getAllByTestId('run-phase')[1]).not.toHaveTextContent('Id file left');
+  });
+  test('a resend at a new count says the backup was retaken', async () => {
+    await settled('dataop-resent-new-count');
+    // Review (s8): the resent run is still waiting, so the page says it retakes the backup, not that it did.
+    expect(screen.getByTestId('run-backup-retaken')).toHaveTextContent('Sent again at count 47: this run retakes the backup');
+  });
+  test('items b and c: Reads in / Writes in name every object; the set-up rehearsal lists its inserts and its clean-up', async () => {
+    await settled('pretend-precheck-logic-writes');
+    const rw = screen.getByTestId('run-reads-writes');
+    expect(rw).toHaveTextContent('Reads in example-prod: Gift__c, Payment_Allocation__c and Pledge_Reminder__c records');
+    expect(rw).toHaveTextContent('Reads in example-dev1: TEST Gift__c, Payment_Allocation__c, Pledge_Reminder__c and Account records');
+    expect(rw).toHaveTextContent('Writes in example-dev1: creates and changes TEST Gift__c, Payment_Allocation__c, Pledge_Reminder__c and Account records');
+    const step = (code) => document.querySelector(`[data-code="${code}"]`);
+    expect(step('create_test')).toHaveTextContent("Insert the set-up's TEST records, in order: Account from test-donors.csv and Gift__c from test-gifts.csv");
+    expect(step('delete_test')).toHaveTextContent('Delete everything the TEST-records query finds, children before parents');
+    expect(step('check_search_count')).toBeNull();
+    cleanup();
+    await settled('pretend-logic-deploy-passed');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-prod: updates Gift__c records');
+  });
+  test('item e: no page shows an sf command', async () => {
+    for (const name of ['pretend-dataop-logic-ids', 'pretend-logic-deploy-passed', 'pretend-precheck-logic-writes', 'pretend-logic-check-results-done']) {
+      await settled(name);
+      expect(document.body.textContent).not.toMatch(/\bsf (project|apex|data|org)\b/);
+      cleanup();
+    }
   });
 });

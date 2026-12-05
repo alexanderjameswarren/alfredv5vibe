@@ -2,20 +2,23 @@ import { createElement as h } from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
-  afterApproveLines, approveLabel, bannerLines, clientOrgLine, checkLine, checksExpired, codeReviewProblems, countSentence, EDIT_RERUNS, GROUPS, groupedSteps,
+  afterApproveLines, approveLabel, bannerLines, clientOrgLine, checkLine, checksExpired, codeReviewProblems, fileProblemLabels, notesOffChange, countSentence, EDIT_RERUNS, GROUPS, groupedSteps,
   LINE_TEXT_MAX, lineText, requestProblems, reviewChangesLine, reviewQuestionLine, reviewReviewedLine, runCancelledLine, runLine,
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, notOfferedReason, undoLine, validUntil, whatChanges,
   NO_UNDELETE, NO_DELETE_UNDO, NO_LONGER_OFFERED, retiredKind, NO_DELETE_FIELD_EDIT,
-  WRITE_CHECKS, outcomeView, filterQueryProblem, CHECK_JOBS, checkOutcomeView, checkResultProblem,
+  WRITE_CHECKS, outcomeView, whereTopLevel, whereOwnClause, CHECK_JOBS, checkOutcomeView, checkResultProblem,
   DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
   DELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
   manifestProblems, manifestShapeProblems, manifestView, orgWord, targetWord, PRECHECK_ORDER, DELETE_RESTORE, knockOnLines,
   precheckCodes, moduleRefusal, isRerunRow, rerunRunRow, ownManifestProblems,
+  selectionView, valuesView, checkView, rehearsalView, writesView, batchScopeLine, freshRetry, checkResultsOffer, checkResultsFound,
+  runRetriedLine, runCheckResultsLine, runDeployCountLine, undoScopeLine,
 } from './runContract';
 import { simManifest, withManifests } from './simulation';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
 import {
-  LOGIC_PRECHECK_STEPS, LOGIC_IDS_MAX, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, classInputLine, classKeptLine, idFileLeftLine, logicDataopSteps, predictedView, removePageOrgProblem,
+  LOGIC_PRECHECK_STEPS, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, classInputLine, classKeptLine, idFileLeftLine, logicDataopSteps, predictedView, removePageOrgProblem,
+  logicPrecheckSteps, logicDataopPhases, logicPhaseGroup, logicPhase, deployCountFound, backupRetakenLine, checkResultsGone, deployCountClassLine,
   tempCodeLine, writeChecks,
 } from './runContract';
 import { SCENARIOS } from './simulation';
@@ -40,19 +43,19 @@ describe('outcomeView (s17): only the named parts, a missing or malformed part l
       changed: 3,
       rows: [{ label: 'A', before: 3, goal: 0, after: 0, knock_on: false }, { label: 'B', before: null, goal: 'none', after: null, knock_on: false },
         { label: 'K', before: 0, goal: 1, after: 1, knock_on: true }],
-      stopped: { already_changed: 2, saved_on_pc: ['backup.csv'], next: null, by_step: null },
+      stopped: { already_changed: 2, saved_on_pc: ['backup.csv'], next: null, by_step: null, fresh: null },
       skipped: [],
       job: null, input: null, class_kept: null, id_file: null, remove: null,
     });
   });
   test('a stop with only saved files, or only a count', () => {
-    expect(outcomeView({ stopped: { saved_on_pc: ['a.csv', 7, ''] } }).stopped).toEqual({ already_changed: null, saved_on_pc: ['a.csv'], next: null, by_step: null });
-    expect(outcomeView({ stopped: { already_changed: 0 } }).stopped).toEqual({ already_changed: 0, saved_on_pc: [], next: null, by_step: null });
+    expect(outcomeView({ stopped: { saved_on_pc: ['a.csv', 7, ''] } }).stopped).toEqual({ already_changed: null, saved_on_pc: ['a.csv'], next: null, by_step: null, fresh: null });
+    expect(outcomeView({ stopped: { already_changed: 0 } }).stopped).toEqual({ already_changed: 0, saved_on_pc: [], next: null, by_step: null, fresh: null });
   });
   test('s32 (item d): stopped.next, stopped.by_step and skipped; a malformed part is left out, never guessed', () => {
     const v = outcomeView({ stopped: { next: ' Open the check page. ', by_step: { step: 'Write', object: 'Gift__c', extra: 'x' } },
       skipped: [{ kind: 'locked', count: 2 }, { kind: 'edited', count: -1 }, { kind: '', count: 1 }, { kind: 'x'.repeat(81), count: 1 }, 'locked', { count: 3 }] });
-    expect(v.stopped).toEqual({ already_changed: null, saved_on_pc: [], next: 'Open the check page.', by_step: { step: 'Write', object: 'Gift__c' } });
+    expect(v.stopped).toEqual({ already_changed: null, saved_on_pc: [], next: 'Open the check page.', by_step: { step: 'Write', object: 'Gift__c' }, fresh: null });
     expect(v.skipped).toEqual([{ kind: 'locked', count: 2 }]);
     // A stop with only next (it used to need already_changed or saved_on_pc), and skipped alone.
     expect(outcomeView({ stopped: { next: 'Run the undo.' } }).stopped.next).toBe('Run the undo.');
@@ -95,10 +98,10 @@ const precheck = (over = {}) => ({
   orgs: [{ alias: 'example-prod', org_type: 'production', role: 'target' }, { alias: 'example-dev1', org_type: 'sandbox', role: 'rehearsal' }],
   problem: { label: 'P1a', sentence: 'Gifts imported on 3 November carry the wrong campaign.' },
   side_effects: 'The gift rollups on each donor recalculate on save.',
-  operation: { kind: 'update', object: 'Gift', field: 'Campaign__c', value: 'Spring 2026' },
-  selected_by: { kind: 'ids', text: '45 Ids listed by diagnosis' },
-  // s28 (O17): an Id list's Ids are the query labelled "records".
-  details: { queries: [{ label: 'records', soql: "SELECT Id FROM Gift WHERE Id IN ('a0B000000000001AAA')" }] },
+  // 7b.1 s6 (contract 1, 2, 5): values under operation.values, the Ids inline, and the rehearsal's TEST records.
+  operation: { kind: 'update', object: 'Gift', values: { one: { fields: { Campaign__c: 'Spring 2026' } } } },
+  selected_by: { kind: 'ids', text: '45 Ids listed by diagnosis', ids: ['a0B000000000001AAA', 'a0B000000000002'] },
+  rehearsal: { test_records: "SELECT Id FROM Gift WHERE Name LIKE 'TEST-%'", expect: { key_field: 'Name', pick: ['TEST-1'], skip: ['TEST-2'] } },
   counts: { expected: 45, total: 45 },
   steps: ['count_listed', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']
     .map((code) => ({ code })),
@@ -182,64 +185,139 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
     expect(rp(precheck({ pretend: { scenario: 'ok' } }))).toEqual([expect.stringMatching(/^Fix pretend: it needs simulation true/)]);
     expect(rp(precheck({ simulation: false, pretend: { scenario: 'ok' } }))).toEqual([expect.stringMatching(/needs simulation true/)]);
   });
-  test('O17: an Id list needs exactly one details.queries entry labelled records, and no sandbox records', () => {
-    const msg = (n) => [`Add details.queries: exactly one entry labelled "records", the query that lists the Ids (it has ${n}).`];
-    expect(rp(precheck({ details: undefined }))).toEqual(msg(0));
-    expect(rp(precheck({ details: { queries: [{ label: 'The listed records', soql: 's' }] } }))).toEqual(msg(0));
-    expect(rp(precheck({ details: { queries: [{ label: 'records', soql: 'a' }, { label: 'records', soql: 'b' }] } }))).toEqual(msg(2));
-    expect(rp(precheck({ details: { queries: [{ label: 'records', soql: 'a' }, { label: 'sandbox records', soql: 'b' }] } })))
-      .toEqual(['Leave out details.queries "sandbox records": only a filter has a sandbox query.']);
+  describe('7b.1 s6 (contract 1): the selection, soql, ids or file', () => {
+    const soql = (where, over = {}) => precheck({ selected_by: { kind: 'soql', text: 'f', where, ...over }, steps: [{ code: 'count_filter' }] });
+    const ids = (sel) => precheck({ selected_by: { kind: 'ids', text: 't', ...sel } });
+    const SHA = 'a'.repeat(64);
+    test('any WHERE clause of diagnosis\'s own: OR, NOT, IN, LIKE, relationship fields, subqueries, relative dates', () => {
+      for (const where of [
+        "EndDate != null AND GiftCommitment.Source__c = 'ActBlue'",
+        "Id NOT IN (SELECT Gift__c FROM Allocation__c WHERE Amount__c > 0 LIMIT 5) OR Name LIKE 'A%'",
+        "Note__c = 'select from limit order by' AND CreatedDate = LAST_N_DAYS:30",
+        "Note__c = 'it\\'s FROM here' AND Selected__c = true AND Fromage__c = 1",
+      ]) expect(rp(soql(where))).toEqual([]);
+    });
+    test('the WHERE is there, at most 90,000 characters, with no SELECT, FROM, LIMIT or ORDER BY of its own', () => {
+      expect(rp(soql(undefined))).toEqual(["Add selected_by.where: diagnosis's WHERE clause, as text."]);
+      expect(rp(soql('  '))).toEqual(["Add selected_by.where: diagnosis's WHERE clause, as text."]);
+      expect(rp(soql(`Name = '${'a'.repeat(89_990)}'`))).toEqual([]);
+      expect(rp(soql('a'.repeat(90_001)))).toEqual(['Fix selected_by.where: at most 90,000 characters (it has 90,001).']);
+      const own = (x) => [`Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has ${x}); the code adds them.`];
+      expect(rp(soql('SELECT Id FROM Gift WHERE A__c = 1'))).toEqual(own('SELECT'));
+      expect(rp(soql('A__c = 1 LIMIT 5'))).toEqual(own('LIMIT'));
+      expect(rp(soql('A__c = 1 order  by Id'))).toEqual(own('ORDER BY'));
+      expect(rp(soql('A__c = 1) FROM (x'))).toEqual(own('FROM'));
+      expect(rp(soql('A__c = 1', { text: ' ' }))).toEqual(["Add selected_by.text: why these records, in diagnosis's words."]);
+    });
+    test('whereTopLevel leaves out quoted strings and bracketed parts; whereOwnClause names the first clause', () => {
+      expect(whereTopLevel("A = 'x (FROM) y' AND B IN (SELECT Id FROM C) OR D = 1").replace(/\s+/g, ' ')).toBe('A = AND B IN OR D = 1');
+      expect(whereOwnClause("A = 'it\\'s LIMIT'")).toBeNull();
+      expect(whereOwnClause('A = 1 ORDER\nBY Id')).toBe('ORDER BY');
+    });
+    test('the structured filter is gone, and each kind carries only its own parts', () => {
+      expect(rp(precheck({ selected_by: { kind: 'filter', text: 'f' } })))
+        .toEqual(['Fix selected_by.kind: the structured filter is gone; select by soql (selected_by.where), ids or file.']);
+      expect(rp(ids({ ids: ['a0B000000000001'], where: 'A = 1' }))).toEqual(['Leave selected_by.where out: only kind soql has a WHERE clause.']);
+      expect(rp(soql('A = 1', { ids: ['a0B000000000001'] }))).toEqual(['Leave selected_by.ids and ids_file out: only kind ids lists Ids.']);
+      expect(rp(soql('A = 1', { sandbox_text: 's' })))
+        .toEqual(['Leave selected_by.sandbox_text out: the rehearsal finds its TEST records by rehearsal.test_records.']);
+      expect(rp(precheck({ selected_by: undefined }))).toEqual(['Add selected_by: kind soql, ids or file, and its text.']);
+    });
+    test('ids: inline, 1 to 10,000 Salesforce Ids, none twice; or ids_file {path, sha256, count}; never both', () => {
+      const many = Array.from({ length: 10_000 }, (_, i) => `a0B${String(i).padStart(12, '0')}`);
+      expect(rp(ids({ ids: many }))).toEqual([]);
+      expect(rp(ids({ ids_file: { path: 'C:/runs/ids.csv', sha256: SHA, count: 128_000 } }))).toEqual([]);
+      const either = ['Add selected_by.ids or selected_by.ids_file: the Ids, inline (up to 10,000) or in a file, not both.'];
+      expect(rp(ids({}))).toEqual(either);
+      expect(rp(ids({ ids: ['a0B000000000001'], ids_file: { path: 'p', sha256: SHA, count: 1 } }))).toEqual(either);
+      const list = ['Fix selected_by.ids: a list of 1 to 10,000 Salesforce Ids; more go in ids_file.'];
+      expect(rp(ids({ ids: [] }))).toEqual(list);
+      expect(rp(ids({ ids: [...many, 'a0B999999999999'] }))).toEqual(list);
+      expect(rp(ids({ ids: 'a0B000000000001' }))).toEqual(list);
+      expect(rp(ids({ ids: ['a0B000000000001', 'a0B00000000000'] }))).toEqual(['Fix selected_by.ids[1]: a 15 or 18 character Salesforce Id.']);
+      expect(rp(ids({ ids: ['a0B000000000001', "a0B00000000000'"] }))).toEqual(['Fix selected_by.ids[1]: a 15 or 18 character Salesforce Id.']);
+      expect(rp(ids({ ids: ['a0B000000000001', 'a0B000000000001'] }))).toEqual(['Fix selected_by.ids: an Id is listed twice.']);
+      const file = ['Fix selected_by.ids_file: {path, sha256, count}: the file on the PC, its SHA-256 (64 lower-case hex) and its Id count, a whole number of 1 or more.'];
+      for (const f of [{ path: 'p', sha256: SHA }, { path: '', sha256: SHA, count: 1 }, { path: 'p', sha256: SHA.toUpperCase(), count: 1 },
+        { path: 'p', sha256: SHA, count: 0 }, { path: 'p', sha256: SHA, count: 1.5 }, { path: 'p', sha256: SHA, count: 1, extra: 1 }, 'p']) {
+        expect(rp(ids({ ids_file: f }))).toEqual(file);
+      }
+    });
   });
-  describe('s30 (16.2): a filter request', () => {
-    const PLAIN = "SELECT Id FROM Gift__c WHERE CreatedDate < 2026-11-20T00:00:00Z AND Status__c = 'Open'";
-    const filter = (sel, queries) => precheck({ selected_by: { kind: 'filter', text: 'f', ...sel }, details: { queries }, steps: [{ code: 'count_filter' }] });
-    const rec = (soql) => ({ label: 'records', soql });
-    test('needs one records query, and one sandbox records query exactly when sandbox_text is set', () => {
-      expect(rp(filter({}, [rec(PLAIN)]))).toEqual([]);
-      expect(rp(filter({ sandbox_text: 's' }, [rec(PLAIN), { label: 'sandbox records', soql: PLAIN }]))).toEqual([]);
-      expect(rp(filter({}, []))).toEqual(['Add details.queries: exactly one entry labelled "records", the filter\'s query on production (it has 0).']);
-      expect(rp(filter({}, [rec(PLAIN), rec(PLAIN)]))).toEqual(['Add details.queries: exactly one entry labelled "records", the filter\'s query on production (it has 2).']);
-      expect(rp(filter({ sandbox_text: 's' }, [rec(PLAIN)])))
-        .toEqual(['Add details.queries: exactly one entry labelled "sandbox records", the filter\'s query on the sandbox, since selected_by.sandbox_text is set (it has 0).']);
-      expect(rp(filter({}, [rec(PLAIN), { label: 'sandbox records', soql: PLAIN }])))
-        .toEqual(['Leave out details.queries "sandbox records", or add selected_by.sandbox_text: a sandbox query goes with the sandbox\'s filter in words.']);
-      expect(rp(filter({ sandbox_text: ' ' }, [rec(PLAIN)]))).toEqual(["Fix selected_by.sandbox_text: the sandbox's filter in words, or leave it out."]);
+  describe('7b.1 s6 (contract 2): an update\'s values, one for every record or per row', () => {
+    const SHA = 'b'.repeat(64);
+    const upd = (values, sel) => precheck({ operation: { kind: 'update', object: 'Gift', values }, ...(sel ? { selected_by: sel } : {}) });
+    const fileSel = { kind: 'file', text: '40 rows' };
+    test('one {fields}, null blanking a field; per_row {file, columns, sha256} selected by its file', () => {
+      expect(rp(upd({ one: { fields: { EndDate: null, Amount__c: 5, Flag__c: true, Note__c: 'x' } } }))).toEqual([]);
+      expect(rp(upd({ per_row: { file: 'rows.csv', columns: ['Id', 'actblue__opportunityid__c'], sha256: SHA } }, fileSel))).toEqual([]);
     });
-    test('the AND rule checks the SOQL WHERE clause, never selected_by.text', () => {
-      expect(rp(filter({ text: 'created in the last 30 days, or today' }, [rec(PLAIN)]))).toEqual([]);
-      for (const soql of [
-        PLAIN,
-        "SELECT Id, Campaign__c FROM Gift__c\nWHERE Source__c = 'Spring import'\n  AND CreatedDate < 2026-11-20T00:00:00Z\n  AND Campaign__c = null",
-        "SELECT Id FROM Gift__c WHERE Note__c = 'this OR that AND (more)' and Amount__c >= -10.5 ORDER BY Id LIMIT 200",
-        'SELECT Id FROM Contact WHERE Account.Name != null AND Last_Name__c <> \'x\' AND Closed__c = TRUE AND Day__c <= 2026-11-01',
-        "select id from Gift__c where CreatedDate > 2026-11-01T00:00:00.000+00:00",
-      ]) expect(filterQueryProblem('records', soql)).toBeNull();
+    test('operation.field and value are gone; an update needs values; only an update has them; an undo names none', () => {
+      expect(rp(precheck({ operation: { kind: 'update', object: 'Gift', field: 'A__c', value: 1, values: { one: { fields: { A__c: 1 } } } } })))
+        .toEqual(["Leave operation.field and operation.value out: an update's values are operation.values."]);
+      expect(rp(upd(undefined))).toEqual(['Add operation.values: one {fields} or per_row {file, columns, sha256}.']);
+      expect(rp(dataop({ operation: { kind: 'insert', object: 'Gift', file: 'g.csv', match_field: 'Ref__c', values: { one: { fields: { A__c: 1 } } } } })))
+        .toEqual(['Leave operation.values out: only an update has values.']);
+      const undo = dataop({ page: 'undo', operation: { kind: 'update', object: 'Gift' }, counts: { expected: 45, undo_up_to: 45 },
+        steps: [{ code: 'skip_edited' }, { code: 'write' }], undo_of: { run_tag: 'x-s1-ab12', request_id: ID }, rehearsal: undefined });
+      expect(rp(undo)).toEqual([]);
     });
-    test('it refuses OR, NOT, IN, LIKE, INCLUDES, EXCLUDES, brackets and relative dates, naming the label and the fix', () => {
-      const RULE = 'only comparisons <field> <op> <value> joined by AND (op = != < <= > >=; value a quoted string, a number, true, false, null, or an ISO date or datetime)';
-      const w = (clause) => `SELECT Id FROM Gift__c WHERE ${clause}`;
-      expect(filterQueryProblem('records', w("A__c = 1 OR B__c = 2"))).toBe(`Fix details.queries "records": ${RULE}; it has OR.`);
-      expect(filterQueryProblem('records', w("NOT A__c = 1"))).toBe(`Fix details.queries "records": ${RULE}; it has NOT.`);
-      expect(filterQueryProblem('records', w("Id in ('a', 'b')"))).toBe(`Fix details.queries "records": ${RULE}; it has IN.`);
-      expect(filterQueryProblem('sandbox records', w("Name LIKE 'A%'"))).toBe(`Fix details.queries "sandbox records": ${RULE}; it has LIKE.`);
-      expect(filterQueryProblem('records', w("Tags__c includes ('x')"))).toMatch(/it has INCLUDES\.$/);
-      expect(filterQueryProblem('records', w("Tags__c EXCLUDES ('x')"))).toMatch(/it has EXCLUDES\.$/);
-      expect(filterQueryProblem('records', w("(A__c = 1 AND B__c = 2)"))).toBe(`Fix details.queries "records": ${RULE}; it has brackets.`);
-      for (const rel of ['LAST_N_DAYS:30', 'TODAY', 'YESTERDAY', 'THIS_MONTH', 'LAST_WEEK', 'NEXT_N_DAYS:5', 'LAST_90_DAYS', 'N_DAYS_AGO:3', 'THIS_FISCAL_YEAR']) {
-        expect(filterQueryProblem('records', w(`CreatedDate = ${rel} AND A__c = 1`)))
-          .toBe(`Fix details.queries "records": no relative date such as ${rel}: a moving filter changes the count between the pre-check and the write; use a fixed date or datetime.`);
+    test('each malformed shape is refused, with the fix', () => {
+      const exactly = ['Fix operation.values: exactly one of one {fields} or per_row {file, columns, sha256}.'];
+      expect(rp(upd({}))).toEqual(exactly);
+      expect(rp(upd({ one: { fields: { A__c: 1 } }, per_row: {} }))).toEqual(exactly);
+      const one = ['Fix operation.values.one: {fields: {Field: value}}, 1 to 100 fields, each an API name with text, a number, true, false or null (null blanks it).'];
+      const hundred = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`F${i}__c`, i]));
+      expect(rp(upd({ one: { fields: hundred } }))).toEqual([]);
+      for (const f of [{}, { ...hundred, X__c: 1 }, { 'bad name': 1 }, { A__c: [1] }, { A__c: { v: 1 } }]) expect(rp(upd({ one: { fields: f } }))).toEqual(one);
+      expect(rp(upd({ one: { fields: { A__c: 1 }, extra: 1 } }))).toEqual(one);
+      const perRow = ['Fix operation.values.per_row: {file, columns, sha256}: the file on the PC, columns Id first then 1 to 99 fields (API names, none twice), and its SHA-256 (64 lower-case hex).'];
+      for (const p of [{ file: 'r.csv', columns: ['A__c', 'Id'], sha256: SHA }, { file: 'r.csv', columns: ['Id'], sha256: SHA },
+        { file: 'r.csv', columns: ['Id', 'A__c', 'A__c'], sha256: SHA }, { file: 'r.csv', columns: ['Id', 'A__c'], sha256: 'x' },
+        { file: '', columns: ['Id', 'A__c'], sha256: SHA }, { file: 'r.csv', columns: ['Id', ...Array.from({ length: 100 }, (_, i) => `F${i}__c`)], sha256: SHA }]) {
+        expect(rp(upd({ per_row: p }, fileSel))).toEqual(perRow);
       }
-      for (const soql of [w('A__c'), w('A__c = '), w('A__c = 1 AND'), w('A__c == 1'), w('A__c = 1 B__c = 2'), w('A__c = Foo'), w('A__c = 1; DELETE'),
-        w('A__c = 1, B__c = 2'), 'SELECT Id FROM Gift__c']) {
-        expect(filterQueryProblem('records', soql)).toMatch(/^Fix details\.queries "records": (a WHERE clause of )?only comparisons .*\)\.$/);
+      expect(rp(upd({ per_row: { file: 'r.csv', columns: ['Id', 'A__c'], sha256: SHA } })))
+        .toEqual(["Fix selected_by.kind: values.per_row selects by its file's Ids, so use kind file."]);
+      expect(rp(upd({ one: { fields: { A__c: 1 } } }, fileSel))).toEqual(['Fix operation.values: an update selected by a file uses per_row.']);
+    });
+  });
+  describe('7b.1 s6 (contracts 4 and 5): check and rehearsal', () => {
+    test('check: read_back, or separate with its query and reason; only where the page writes', () => {
+      expect(rp(dataop({ check: { mode: 'read_back' } }))).toEqual([]);
+      expect(rp(dataop({ check: { mode: 'separate', query: 'SELECT Id, Status__c FROM actblue__Data__c WHERE Id IN (...)', reason: 'The trigger sets the status.' } }))).toEqual([]);
+      const fix = ['Fix check: {mode: read_back}, or {mode: separate, query (a SELECT of at most 20,000 characters), reason (1 to 300 characters)}.'];
+      for (const c of [{}, { mode: 'read_back', query: 'SELECT Id FROM A' }, { mode: 'separate', query: 'SELECT Id FROM A' }, { mode: 'separate', query: 'Id = 1', reason: 'r' },
+        { mode: 'separate', query: `SELECT Id FROM A WHERE ${'x'.repeat(20_000)}`, reason: 'r' }, { mode: 'separate', query: 'SELECT Id FROM A', reason: 'r'.repeat(301) }, 'read_back']) {
+        expect(rp(dataop({ check: c }))).toEqual(fix);
       }
-      expect(filterQueryProblem('records', w("A__c = 'open"))).toBe(`Fix details.queries "records": ${RULE}; it has an unclosed quote.`);
-      // s30 cold review: what follows the clause's end is checked too.
-      expect(filterQueryProblem('records', w('A__c = 1 LIMIT 5 OR B__c = 2'))).toBe(`Fix details.queries "records": ${RULE}; it has OR.`);
-      expect(filterQueryProblem('records', w('A__c = 1 WITH DATA CATEGORY Geo__c AT usa__c'))).toBe(`Fix details.queries "records": ${RULE}; it has WITH DATA.`);
-      expect(filterQueryProblem('records', w('A__c = 1 WITH SECURITY_ENFORCED ORDER BY Id LIMIT 10'))).toBeNull();
-      expect(filterQueryProblem('records', undefined)).toBe('Fix details.queries "records": its soql, the query, as text.');
-      expect(rp(filter({}, [rec(w("A__c = 1 OR B__c = 2"))]))).toEqual([`Fix details.queries "records": ${RULE}; it has OR.`]);
+      expect(rp(dataop({ page: 'undo', counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: 'skip_edited' }, { code: 'write' }],
+        undo_of: { run_tag: 'x-s1-ab12', request_id: ID }, rehearsal: undefined, check: { mode: 'read_back' } })))
+        .toEqual(['Leave check out: only a pre-check, a data operation or a correction says how success is checked.']);
+    });
+    test('rehearsal: needed where the rehearsal runs; setup, test_records and expect each checked', () => {
+      expect(rp(precheck({ rehearsal: undefined })))
+        .toEqual(['Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.']);
+      const h = precheck().rehearsal;
+      const setup = [{ insert: { object: 'actblue__Data__c', file: 'fake.csv', sha256: 'c'.repeat(64) } }];
+      expect(rp(precheck({ rehearsal: { ...h, setup } }))).toEqual([]);
+      expect(rp(precheck({ rehearsal: { ...h, expect: { key_field: 'AB_Number__c', pick: ['TEST-Q8D-REH-1'], skip: [] } } }))).toEqual([]);
+      expect(rp(precheck({ rehearsal: { ...h, extra: 1 } }))).toEqual(['Fix rehearsal: {setup?, test_records, expect}, nothing else.']);
+      expect(rp(precheck({ rehearsal: { ...h, test_records: 'Name = 1' } })))
+        .toEqual(['Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.']);
+      const ex = ['Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.'];
+      for (const e of [{ key_field: 'Name', pick: [], skip: [] }, { key_field: 'bad name', pick: ['a'], skip: [] }, { key_field: 'Name', pick: [''], skip: [] },
+        { key_field: 'Name', pick: ['a'] }, { key_field: 'Name', pick: ['a'], skip: [], extra: 1 }]) {
+        expect(rp(precheck({ rehearsal: { ...h, expect: e } }))).toEqual(ex);
+      }
+      const st = ['Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).'];
+      for (const s of [[], Array(11).fill(setup[0]), [{ update: setup[0].insert }], [{ insert: { object: 'A', file: 'f' } }], [{ insert: { ...setup[0].insert, x: 1 } }]]) {
+        expect(rp(precheck({ rehearsal: { ...h, setup: s } }))).toEqual(st);
+      }
+      expect(rp(precheck({ rehearsal: { ...h, setup: Array(10).fill(setup[0]) } }))).toEqual([]);
+    });
+    test('batch_size is a logic run\'s only', () => {
+      expect(rp(dataop({ batch_size: { size: 1, why: 'w' } }))).toEqual(['Leave batch_size out: only a logic run has a batch size.']);
     });
   });
   test('s30 (O23): interrupted.request_id, a lower-case uuid, on a check page only', () => {
@@ -259,10 +337,13 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
     expect(rp(dataop({ allows, diagnosis_allows: ['A sentence.'] }))).toEqual([]);
     expect(rp(dataop({ allows: { ...allows, mode: 'x' } }))).toEqual(['Fix allows.mode: frozen or moving.']);
   });
-  test('O5: undo_of.request_id, a lower-case uuid, on an undo only; undo_of without it as before', () => {
-    const undo = (undoOf) => dataop({ page: 'undo', counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: 'skip_edited' }, { code: 'write' }], undo_of: undoOf });
-    expect(rp(undo({ run_tag: 'x-s1-ab12' }))).toEqual([]);
+  test('O5, 7b.1 s6 (contract 8): undo_of.request_id, a lower-case uuid, on every undo and on an undo only', () => {
+    const undo = (undoOf) => dataop({ page: 'undo', counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: 'skip_edited' }, { code: 'write' }], undo_of: undoOf, rehearsal: undefined });
+    expect(rp(undo({ run_tag: 'x-s1-ab12' })))
+      .toEqual(['Add undo_of.request_id: the data operation request this undoes, a lower-case uuid; every undo names it.']);
     expect(rp(undo({ run_tag: 'x-s1-ab12', request_id: ID }))).toEqual([]);
+    expect(rp(undo(undefined)))
+      .toContain('Add undo_of.request_id: the data operation request this undoes, a lower-case uuid; every undo names it.');
     for (const bad of [ID.toUpperCase(), 'nope', 42, null]) {
       expect(rp(undo({ run_tag: 'x-s1-ab12', request_id: bad }))).toEqual(["Fix undo_of.request_id: the data operation request's id, a lower-case uuid."]);
     }
@@ -393,7 +474,7 @@ describe('s50 (6.pg2b): request.manifest, the module\'s step texts and what the 
     const del = dataop({ operation: { kind: 'delete', object: 'Gift' } });
     expect(precheckCodes(del)).toEqual(['count_listed', 'login_can_delete', 'list_automation', 'save_backup', 'count_children',
       'check_blanked_links', 'check_blocking_links', 'create_test', 'rehearse_operation', 'delete_test']);
-    expect(precheckCodes(dataop({ selected_by: { kind: 'filter', text: 'x' } })))
+    expect(precheckCodes(dataop({ selected_by: { kind: 'soql', text: 'x', where: 'A__c = 1' } })))
       .toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']);
     expect(PRECHECK_ORDER.delete).not.toContain('rehearse_undo');
     const d = whole(dataop());
@@ -481,8 +562,9 @@ describe('s50 (6.pg2b): request.manifest, the module\'s step texts and what the 
     expect(rp(delPre(['count_listed', 'count_children', 'check_blanked_links', 'check_blocking_links', 'login_can_delete', 'list_automation', 'save_backup',
       'create_test', 'rehearse_operation', 'delete_test'])))
       .toEqual([expect.stringMatching(/^Fix steps: the module runs a delete's pre-check in this order: count, login_can_delete,/)]);
-    // A delete's correction reruns no rehearse_undo; s51b: and its three knock-on counts after save_backup.
-    expect(rerunSteps('records_filter', { operation: { kind: 'delete' } })).toEqual(['count_listed', 'count_filter', 'save_backup',
+    // A delete's correction reruns no rehearse_undo; s51b: and its three knock-on counts after save_backup. 7b.1 s6 (contract 1):
+    // a WHERE change reruns the pre-check in full.
+    expect(rerunSteps('records_filter', { operation: { kind: 'delete' } })).toEqual(['count_listed', 'count_filter', 'login_can_delete', 'list_automation', 'save_backup',
       'count_children', 'check_blanked_links', 'check_blocking_links', 'create_test', 'rehearse_operation', 'delete_test']);
   });
   test('"production" only from org_type: Approve, After you approve, and a correction\'s banner on a sandbox target', () => {
@@ -513,15 +595,19 @@ describe('built text', () => {
   test('s42b (the hub\'s rule): What changes names the object as its label with the API name once in brackets, on every kind', () => {
     const lab = { object: 'Pledge__c', object_label: 'Pledge' };
     const op = (o, counts = { expected: 4, total: 4 }) => dataop({ operation: { ...lab, ...o }, counts });
-    expect(whatChanges(op({ kind: 'update', field: 'Stage__c', value: 'Paid' }))).toBe('Sets Stage__c to "Paid" on 4 records of Pledge (Pledge__c).');
+    expect(whatChanges(op({ kind: 'update', values: { one: { fields: { Stage__c: 'Paid' } } } }))).toBe('Sets Stage__c to "Paid" on 4 records of Pledge (Pledge__c).');
+    expect(whatChanges(op({ kind: 'update', values: { one: { fields: { Stage__c: 'Paid', EndDate: null } } } })))
+      .toBe('Sets Stage__c to "Paid" and EndDate to blank on 4 records of Pledge (Pledge__c).');
+    expect(whatChanges(op({ kind: 'update', values: { per_row: { file: 'rows.csv', columns: ['Id', 'Stage__c'], sha256: 'a'.repeat(64) } } })))
+      .toBe('Sets Stage__c from rows.csv, row by row, on 4 records of Pledge (Pledge__c).');
     expect(whatChanges(op({ kind: 'insert', file: 'p.csv' }))).toBe('Creates 4 records of Pledge (Pledge__c) from p.csv.');
     expect(whatChanges(op({ kind: 'upsert', external_id: 'Ref__c' }, { update: 3, create: 1, total: 4 }))).toBe('Updates 3 and creates 1 record of Pledge (Pledge__c), matched by Ref__c.');
     expect(whatChanges(op({ kind: 'delete' }))).toBe('Deletes 4 records of Pledge (Pledge__c) to the recycle bin.');
     // s51: an undelete is no longer offered.
     expect(whatChanges(op({ kind: 'undelete' }))).toBe('No longer offered: the module refuses this kind of run. Nothing runs.');
-    expect(whatChanges(op({ kind: 'logic', fields: ['Stage__c'], class: { name: 'PledgeFix' } }))).toBe('Sets Stage__c on up to 4 records of Pledge (Pledge__c) by the reviewed class PledgeFix.');
-    expect(whatChanges({ ...op({ kind: 'update', field: 'Stage__c', value: 'Paid' }), page: 'undo', undo_of: { run_tag: 'x-s1-ab12' }, counts: { expected: 4, undo_up_to: 4 } }))
-      .toBe('Puts back up to 4 records of Pledge (Pledge__c) from the backup of run x-s1-ab12.');
+    expect(whatChanges(op({ kind: 'logic', writes: [{ object: 'Pledge__c', operation: 'update', fields: ['Stage__c'] }], class: { name: 'PledgeFix' } }))).toBe('On up to 4 records of Pledge (Pledge__c), the reviewed class PledgeFix sets Stage__c on them.');
+    expect(whatChanges({ ...op({ kind: 'update' }), page: 'undo', undo_of: { run_tag: 'x-s1-ab12' }, counts: { expected: 4, undo_up_to: 4 } }))
+      .toBe('Puts back up to 4 records of Pledge (Pledge__c) from the latest backup of run x-s1-ab12.');
     // A multi run names each step's object by its plural label the same way (cold review).
     expect(whatChanges(dataop({ operation: { kind: 'multi', steps: [{ object: 'Gift__c', label_plural: 'Gifts' }, { object: 'Allocation__c' }] }, counts: { total: 90 } })))
       .toBe('Runs 2 steps across Gifts (Gift__c) and Allocation__c: 90 records in all.');
@@ -588,22 +674,56 @@ describe('valid until', () => {
   });
 });
 
+// 7b.1 s9 (contract 11): the review names the full commit and points at {path, line}; the files come from the
+// desktop helper's diff.
+const FULL = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const ADDED_PATCH = 'diff --git a/force-app/classes/GiftFix.cls b/force-app/classes/GiftFix.cls\n--- /dev/null\n+++ b/force-app/classes/GiftFix.cls\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n';
+const diffOf = (files, commit = FULL) => ({ repo: 'r', commit, base_commit: '0'.repeat(40), git_version: 'git version 2.47.0', files });
+
 describe('code review problems', () => {
   const cr = (over = {}) => ({
     commit: 'a1b2c3d4e5f6',
-    files: [{ path: 'force-app/classes/GiftFix.cls', status: 'new', new_text: 'a\nb\nc', problem_labels: ['P1a'] }],
-    findings: { fixed_by_cli: [{ id: 'f1', text: 'Removed a debug line.' }], for_you: [{ id: 'y1', text: 'Check the batch size.' }] },
-    notes: [{ file: 'force-app/classes/GiftFix.cls', start_line: 1, end_line: 3, problem_label: 'P1a', text: 'New class for P1a.' }],
+    commit_full: FULL,
+    findings: { fixed_by_cli: [{ id: 'f1', text: 'Removed a debug line.' }], for_you: [{ id: 'y1', text: 'Check the batch size.', path: 'force-app/classes/GiftFix.cls', line: 2 }] },
+    notes: [{ path: 'force-app/classes/GiftFix.cls', line: 1, problem_label: 'P1a', text: 'New class for P1a.' }],
     ...over,
   });
-  test('a whole review has none', () => expect(codeReviewProblems(cr())).toEqual([]));
-  test('a note outside its file, duplicate finding ids, and a modified file without old text are refused', () => {
-    expect(codeReviewProblems(cr({ notes: [{ file: 'force-app/classes/GiftFix.cls', start_line: 2, end_line: 9, problem_label: 'P1a', text: 'x' }] })))
-      .toEqual([expect.stringMatching(/lines 2-9 aren't in/)]);
+  test('a whole review has none, before and after its diff', () => {
+    expect(codeReviewProblems(cr())).toEqual([]);
+    expect(codeReviewProblems(cr({ diff: diffOf([{ path: 'force-app/classes/GiftFix.cls', status: 'added', patch: ADDED_PATCH }]) }))).toEqual([]);
+  });
+  test('the full commit is required, starting with commit', () => {
+    expect(codeReviewProblems(cr({ commit_full: undefined }))).toEqual([expect.stringMatching(/^Add commit_full/)]);
+    expect(codeReviewProblems(cr({ commit_full: 'f'.repeat(40) }))).toEqual([expect.stringMatching(/^Add commit_full/)]);
+    expect(codeReviewProblems(cr({ commit: 'a1b2c' })).join(' ')).toMatch(/^Add commit:/);
+  });
+  test('files, old_text and new_text are refused: the text comes from the diff', () => {
+    expect(codeReviewProblems(cr({ files: [] }))).toEqual([expect.stringMatching(/^Leave out files, old_text and new_text/)]);
+    expect(codeReviewProblems(cr({ notes: [{ path: 'x.cls', line: 1, problem_label: 'P1', text: 'x', new_text: 'a' }] })))
+      .toEqual([expect.stringMatching(/^Leave out files, old_text and new_text/)]);
+  });
+  test('notes and for_you findings point at {path, line}; duplicate finding ids are refused', () => {
+    expect(codeReviewProblems(cr({ notes: [{ file: 'x.cls', start_line: 1, end_line: 1, problem_label: 'P1', text: 'x' }] })))
+      .toEqual([expect.stringMatching(/notes\[0\]: it needs path and line/)]);
+    expect(codeReviewProblems(cr({ findings: { fixed_by_cli: [], for_you: [{ id: 'y1', text: 'b', path: 'x.cls', line: 0 }] } })))
+      .toEqual([expect.stringMatching(/for_you\[0\]: a finding that points at code has path and line/)]);
     expect(codeReviewProblems(cr({ findings: { fixed_by_cli: [{ id: 'f1', text: 'a' }], for_you: [{ id: 'f1', text: 'b' }] } })))
       .toEqual([expect.stringMatching(/an id no other finding has/)]);
-    expect(codeReviewProblems(cr({ files: [{ path: 'x.cls', status: 'modified', new_text: 'a' }], notes: [] })))
-      .toEqual([expect.stringMatching(/old_text/)]);
+  });
+  test("a diff at another commit or with no files is refused; a note whose file isn't in the diff is shown apart", () => {
+    const other = 'b'.repeat(40);
+    expect(codeReviewProblems(cr({ diff: diffOf([{ path: 'force-app/classes/GiftFix.cls', status: 'added', patch: ADDED_PATCH }], other) })))
+      .toEqual([`The desktop helper's diff is at ${other}, not the reviewed commit ${FULL}; it can't be shown.`]);
+    expect(codeReviewProblems(cr({ diff: diffOf([]) }))).toEqual([expect.stringMatching(/has no changed files/)]);
+    expect(codeReviewProblems(cr({ diff: { ...diffOf([]), files: 'x' } }))).toEqual([expect.stringMatching(/has no changed files/)]);
+    const missing = cr({ diff: diffOf([{ path: 'other.cls', status: 'added', patch: ADDED_PATCH }]) });
+    expect(codeReviewProblems(missing)).toEqual([]);
+    expect(notesOffChange(missing).map((o) => o.why)).toEqual(["force-app/classes/GiftFix.cls isn't in the diff."]);
+    expect(notesOffChange(cr({}))).toEqual([]);
+  });
+  test("fileProblemLabels: a file's labels come from its notes", () => {
+    expect(fileProblemLabels(cr({ notes: [{ path: 'a', line: 1, problem_label: 'P2' }, { path: 'a', line: 3, problem_label: 'P1' }, { path: 'a', line: 4, problem_label: 'P2' }, { path: 'b', line: 1, problem_label: 'P9' }] }), 'a'))
+      .toEqual(['P2', 'P1']);
   });
 });
 
@@ -669,19 +789,24 @@ describe('RunShell (look.js)', () => {
 });
 
 describe('A6: a note sits on the change it explains', () => {
+  const MOD = 'diff --git a/A.cls b/A.cls\n--- a/A.cls\n+++ b/A.cls\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n';
   const review = (note) => ({
-    commit: 'abc1234', files: [{ path: 'A.cls', status: 'modified', old_text: 'a\nb\nc\n', new_text: 'a\nB\nc\n', problem_labels: ['P1'] }],
-    findings: { fixed_by_cli: [], for_you: [] }, notes: [{ file: 'A.cls', problem_label: 'P1', text: 'Why b changed.', ...note }],
+    commit: 'abc1234', commit_full: `abc1234${'0'.repeat(33)}`,
+    findings: { fixed_by_cli: [], for_you: [] }, notes: [{ path: 'A.cls', problem_label: 'P1', text: 'Why b changed.', ...note }],
+    diff: diffOf([{ path: 'A.cls', status: 'modified', patch: MOD }], `abc1234${'0'.repeat(33)}`),
   });
-  test('on changed lines it passes; on unchanged lines it is refused', () => {
-    expect(codeReviewProblems(review({ start_line: 2, end_line: 2 }))).toEqual([]);
-    expect(codeReviewProblems(review({ start_line: 1, end_line: 2 })).join(' ')).toMatch(/aren't changed lines/);
+  test('on a changed line it is placed; on an unchanged line it is shown apart, not refused (the diff comes later)', () => {
+    expect(codeReviewProblems(review({ line: 2 }))).toEqual([]);
+    expect(notesOffChange(review({ line: 2 }))).toEqual([]);
+    expect(codeReviewProblems(review({ line: 1 }))).toEqual([]);
+    expect(notesOffChange(review({ line: 1 })).map((o) => o.why)).toEqual(["Line 1 of A.cls isn't a changed line."]);
   });
-  test("a note's label must be one of its file's labels; a new file's note is one line", () => {
-    expect(codeReviewProblems(review({ start_line: 2, end_line: 2, problem_label: 'P9' })).join(' ')).toMatch(/isn't one of A.cls's problem labels/);
-    const fresh = { commit: 'abc1234', files: [{ path: 'N.cls', status: 'new', new_text: 'x\n', problem_labels: ['P1'] }], findings: { fixed_by_cli: [], for_you: [] },
-      notes: [{ file: 'N.cls', start_line: 1, end_line: 1, problem_label: 'P1', text: 'one\ntwo' }] };
-    expect(codeReviewProblems(fresh).join(' ')).toMatch(/a note on a new file is one line/);
+  test("an added file's note is one line", () => {
+    const full = `abc1234${'0'.repeat(33)}`;
+    const fresh = { commit: 'abc1234', commit_full: full, findings: { fixed_by_cli: [], for_you: [] },
+      notes: [{ path: 'force-app/classes/GiftFix.cls', line: 1, problem_label: 'P1', text: 'one\ntwo' }],
+      diff: diffOf([{ path: 'force-app/classes/GiftFix.cls', status: 'added', patch: ADDED_PATCH }], full) };
+    expect(codeReviewProblems(fresh).join(' ')).toMatch(/a note on an added file is one line/);
   });
 });
 
@@ -892,17 +1017,18 @@ describe('s37 (O29, O27): a file of rows selects, with its SHA-256', () => {
     expect(rp(multi([{ object: 'Account', kind: 'insert', count: 12, file: 'accounts.csv', file_sha256: SHA }]))).toEqual([]);
     expect(rp(dataop({ operation: insert().operation, selected_by: byFile, details: {}, counts: { expected: 12, total: 12 } }))).toEqual([]);
   });
-  test('on an update, delete or undelete a file is refused, with the reason', () => {
-    expect(rp(precheck({ selected_by: byFile }))).toContain('Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; an update picks records that exist, so use ids or filter.');
-    expect(rp(precheck({ selected_by: byFile, operation: { kind: 'delete', object: 'Gift' } }))).toContain('Fix selected_by.kind: a file of rows selects only for an insert, upsert or multi; a delete picks records that exist, so use ids or filter.');
+  test('on a delete or undelete a file is refused, with the reason; an update by file uses values.per_row (7b.1 s6)', () => {
+    expect(rp(precheck({ selected_by: byFile }))).toEqual(['Fix operation.values: an update selected by a file uses per_row.']);
+    expect(rp(precheck({ selected_by: byFile, operation: { kind: 'delete', object: 'Gift' } }))).toContain('Fix selected_by.kind: a file of rows selects only for an insert, upsert, update (values.per_row) or multi; a delete picks records that exist, so use soql or ids.');
     // s51: an undelete is refused for what it is.
     expect(rp(precheck({ selected_by: byFile, operation: { kind: 'undelete', object: 'Gift' } }))).toContain(NO_UNDELETE);
   });
   test('"Add selected_by" names file only where a file is allowed', () => {
-    expect(rp(insert({}, { selected_by: undefined }))).toContain('Add selected_by: kind ids, filter or file, and its text.');
-    expect(rp(precheck({ selected_by: undefined }))).toContain('Add selected_by: kind ids or filter, and its text.');
+    expect(rp(insert({}, { selected_by: undefined }))).toContain('Add selected_by: kind soql, ids or file, and its text.');
+    expect(rp(precheck({ selected_by: undefined, operation: { kind: 'delete', object: 'Gift' }, undo: { cannot_undo: ['x.'] } })))
+      .toContain('Add selected_by: kind soql or ids, and its text.');
   });
-  test('a file selection needs its text, the file and the hash; a sandbox filter is a filter\'s', () => {
+  test('a file selection needs its text, the file and the hash; sandbox_text is gone', () => {
     expect(rp(insert({}, { selected_by: { kind: 'file' } }))).toContain('Add selected_by.text: the rows the file holds, in words.');
     expect(rp(insert({ file: undefined, file_sha256: undefined }))).toEqual(['Add operation.file: the file of rows on the PC.', `Add operation.file_sha256: ${SHA_FIX}.`]);
     expect(rp(insert({ kind: 'upsert', external_id: 'R__c', file: undefined }, { counts: { expected: 12, total: 12, update: 2, create: 10 } })))
@@ -910,16 +1036,15 @@ describe('s37 (O29, O27): a file of rows selects, with its SHA-256', () => {
     // A file selection with no operation kind is told only to add the kind.
     expect(rp(insert({ kind: undefined })).filter((p) => /selected_by|operation\.kind/.test(p))).toEqual([expect.stringMatching(/^Add operation\.kind/)]);
     expect(rp(insert({ file_sha256: undefined }))).toEqual([`Add operation.file_sha256: ${SHA_FIX}.`]);
-    expect(rp(insert({}, { selected_by: { ...byFile, sandbox_text: 'x' } }))).toContain("Leave selected_by.sandbox_text out: only a filter has the sandbox's filter in words.");
-    expect(rp(insert({}, { details: { queries: [{ label: 'sandbox records', soql: 'SELECT Id FROM Gift__c' }] } })))
-      .toContain('Leave out details.queries "sandbox records": only a filter has a sandbox query.');
+    expect(rp(insert({}, { selected_by: { ...byFile, sandbox_text: 'x' } })))
+      .toEqual(['Leave selected_by.sandbox_text out: the rehearsal finds its TEST records by rehearsal.test_records.']);
   });
   test('file_sha256 in any other shape is refused, with the fix named', () => {
     for (const bad of [SHA.toUpperCase(), SHA.slice(1), `${SHA}0`, `${SHA.slice(1)}g`, ` ${SHA.slice(1)}`, 42, null]) {
       expect(rp(insert({ file_sha256: bad }))).toEqual([`Fix operation.file_sha256: ${SHA_FIX}.`]);
     }
     // An Id-list insert may send the hash; its shape is checked all the same, and a hash with no file is refused.
-    expect(rp(insert({ file_sha256: 'abc' }, { selected_by: { kind: 'ids', text: '12 rows' }, details: precheck().details }))).toEqual([`Fix operation.file_sha256: ${SHA_FIX}.`]);
+    expect(rp(insert({ file_sha256: 'abc' }, { selected_by: precheck().selected_by }))).toEqual([`Fix operation.file_sha256: ${SHA_FIX}.`]);
     expect(rp(precheck({ operation: { ...precheck().operation, file_sha256: SHA } }))).toEqual(['Leave operation.file_sha256 out, or add operation.file: the hash is the file\'s.']);
   });
   test('each multi step with a file carries its own hash', () => {
@@ -1063,19 +1188,22 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
     expect(rp({ ...corr, steps: ['count_listed', 'count_children', 'save_backup'].map((code) => ({ code })) })[0]).toMatch(/^Fix steps: the module runs a delete's pre-check in this order/);
   });
   test('s51b (data runs\' correction.mjs and s48f2): a delete\'s correction lists, as the module runs them', () => {
-    const d = (sk, keep = false) => ({ operation: { kind: 'delete', object: 'Gift' }, selected_by: { kind: sk, text: 'x' }, ...(keep ? { keep_test_records: true } : {}) });
+    const d = (sk, keep = false) => ({ operation: { kind: 'delete', object: 'Gift' },
+      selected_by: { kind: sk, text: 'x', ...(sk === 'ids' ? { ids: ['a0B000000000001'] } : { where: 'A__c = 1' }) }, ...(keep ? { keep_test_records: true } : {}) });
     const KNOCK = ['count_children', 'check_blanked_links', 'check_blocking_links'];
     expect(rerunSteps('records', d('ids'))).toEqual(['count_listed', 'save_backup', ...KNOCK]);
-    expect(rerunSteps('records_filter', d('filter'))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'delete_test']);
-    expect(rerunSteps('records_filter', d('filter', true))).toEqual(['count_filter', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation', 'keep_test']);
+    // 7b.1 s6 (contract 1): a WHERE change reruns the pre-check in full.
+    const FULL = ['count_filter', 'login_can_delete', 'list_automation', 'save_backup', ...KNOCK, 'create_test', 'rehearse_operation'];
+    expect(rerunSteps('records_filter', d('soql'))).toEqual([...FULL, 'delete_test']);
+    expect(rerunSteps('records_filter', d('soql', true))).toEqual([...FULL, 'keep_test']);
+    expect(rerunSteps('records_filter', d('soql'))).toEqual(precheckCodes(d('soql')));
     expect(rerunSteps('wording', d('ids'))).toEqual([]);
     // An update's lists are unchanged.
     expect(rerunSteps('records', { operation: { kind: 'update' }, selected_by: { kind: 'ids' } })).toEqual(['count_listed', 'count_filter', 'save_backup']);
     // Each list is a whole correction pages accepts.
     const changed = (edit_kind) => ({ edit_kind, reason: 'r', items: [{ what: 'w', old: 'a', new: 'b' }] });
-    for (const [kind, sk, keep] of [['records', 'ids', false], ['records_filter', 'filter', false], ['records_filter', 'filter', true]]) {
-      const base = del({ selected_by: { kind: sk, text: 'x' }, ...(sk === 'filter' ? { details: { queries: [{ label: 'records', soql: 'SELECT Id FROM Gift WHERE Amount > 0' }] } } : {}),
-        ...(keep ? { keep_test_records: true } : {}) });
+    for (const [kind, sk, keep] of [['records', 'ids', false], ['records_filter', 'soql', false], ['records_filter', 'soql', true]]) {
+      const base = del({ selected_by: d(sk).selected_by, ...(keep ? { keep_test_records: true } : {}) });
       expect(rp({ ...base, page: 'correction', changed: changed(kind), steps: rerunSteps(kind, base).map((code) => ({ code })) })).toEqual([]);
     }
   });
@@ -1157,11 +1285,11 @@ describe("s38 (O25, O26): a delete's and an undelete's pre-check, result.reads a
 
 describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of run it undoes", () => {
   const undo = (op, counts = { expected: 12, undo_up_to: 12 }) => dataop({
-    page: 'undo', operation: op, counts, undo: undefined, undo_of: { run_tag: 'demo_gifts-x1y-s5-cd34' },
+    page: 'undo', operation: op, counts, undo: undefined, undo_of: { run_tag: 'demo_gifts-x1y-s5-cd34', request_id: ID }, rehearsal: undefined,
     steps: ['skip_edited', 'login_can_write', 'automation_unchanged', 'type_count', 'write', 'read_back', 'save_results'].map((code) => ({ code })),
   });
   test('an update: puts back from the backup, as before', () => {
-    expect(whatChanges(undo(dataop().operation))).toBe('Puts back up to 12 records of Gift from the backup of run demo_gifts-x1y-s5-cd34.');
+    expect(whatChanges(undo(dataop().operation))).toBe('Puts back up to 12 records of Gift from the latest backup of run demo_gifts-x1y-s5-cd34.');
   });
   test('an insert: deletes what the run created, by the Ids it saved', () => {
     const r = undo({ kind: 'insert', object: 'Gift', file: 'g.csv', match_field: 'Ref__c' });
@@ -1172,7 +1300,7 @@ describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of
     const op = { kind: 'upsert', object: 'Gift', file: 'g.csv', external_id: 'Ref__c' };
     const r = undo(op, { expected: 45, undo_up_to: 45, update: 30, create: 15 });
     expect(rp(r)).toEqual([]);
-    expect(whatChanges(r)).toBe('Puts back up to 30 updated Gift records from the backup of run demo_gifts-x1y-s5-cd34, and deletes up to 15 it created.');
+    expect(whatChanges(r)).toBe('Puts back up to 30 updated Gift records from the latest backup of run demo_gifts-x1y-s5-cd34, and deletes up to 15 it created.');
     const need = "Add counts.update and counts.create on an upsert's undo: the records the run updated, which the undo puts back from the backup, and those it created, which it deletes. Without both the page can't say what it undoes.";
     expect(rp(undo(op, { expected: 45, undo_up_to: 45, update: 30 }))).toEqual([need]);
     expect(rp(undo(op, { expected: 45, undo_up_to: 45, create: 15 }))).toEqual([need]);
@@ -1195,7 +1323,25 @@ describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of
 
 describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
   const NOW = Date.parse('2026-11-28T12:00:00Z');
-  const built = (name) => SCENARIOS[name].build(NOW);
+  // 7b.1 s6: simulation.js's scenarios still use the old shapes, which s7 moves; until then these tests convert them.
+  const REH = { test_records: "SELECT Id FROM Gift__c WHERE Name LIKE 'TEST-%'", expect: { key_field: 'Name', pick: ['TEST-1'], skip: [] } };
+  const to7b = (req) => {
+    const x = JSON.parse(JSON.stringify(req));
+    const o = x.operation ?? {};
+    if (x.selected_by?.kind === 'filter') x.selected_by = { ...x.selected_by, kind: 'soql', where: "Stage__c = 'Open'" };
+    if (x.selected_by?.kind === 'ids' && !x.selected_by.ids && !x.selected_by.ids_file) x.selected_by.ids = ['a0B000000000001'];
+    if (x.selected_by) delete x.selected_by.sandbox_text;
+    if ('field' in o || 'value' in o) {
+      o.values = { one: { fields: { [o.field ?? 'X__c']: o.value ?? null } } };
+      delete o.field; delete o.value;
+    }
+    if (Array.isArray(o.fields)) { o.writes = [{ object: o.object, operation: 'update', fields: o.fields }]; delete o.fields; }
+    if (o.kind === 'logic' && ['precheck', 'dataop', 'correction'].includes(x.page)) x.batch_size = { size: 200, why: 'The default scope.' };
+    if (['precheck', 'correction'].includes(x.page) && (x.steps ?? []).some((s) => s.code === 'rehearse_operation') && !x.rehearsal) x.rehearsal = REH;
+    if (x.page === 'undo' && x.undo_of && !x.undo_of.request_id) x.undo_of.request_id = ID;
+    return x;
+  };
+  const built = (name) => { const s = SCENARIOS[name].build(NOW); return { ...s, request: to7b(s.request) }; };
   const pre = () => built('pretend-precheck-logic').request;
   const op = (input = 'ids') => built(input === 'ids' ? 'pretend-dataop-logic-ids' : 'pretend-dataop-logic-search').request;
   const rem = () => built('pretend-remove-temp-code').request;
@@ -1205,19 +1351,46 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
   test('the scenarios are whole requests', () => {
     for (const r of [pre(), op('ids'), op('search'), rem()]) expect(rp(r)).toEqual([]);
   });
-  test('O31: what changes, in the agreed words', () => {
-    expect(whatChanges(op())).toBe('Sets Stage__c and Closed_Reason__c on up to 1,240 records of Gift (Gift__c) by the reviewed class GiftStageFixBatch.');
+  test('O31: what changes, in the agreed words; 7b.1 s8 (item a): each write by its own object and operation', () => {
+    expect(whatChanges(op())).toBe('On up to 1,240 records of Gift (Gift__c), the reviewed class GiftStageFixBatch sets Stage__c and Closed_Reason__c on them.');
+    const several = built('pretend-precheck-logic-writes').request;
+    expect(whatChanges({ ...op(), operation: several.operation })).toBe('On up to 1,240 records of Gift (Gift__c), the reviewed class GiftStageFixBatch sets Stage__c and Closed_Reason__c on them, '
+      + 'creates Payment_Allocation__c records (setting Gift__c and Amount__c) and deletes Pledge_Reminder__c records.');
   });
-  test('O31: a filter only; ids or file refused', () => {
-    expect(rp({ ...pre(), selected_by: { kind: 'ids', text: 'x' } }))
-      .toContain('Fix selected_by.kind: a logic run selects by a filter only, never by ids; the class runs on what the filter matches.');
+  test('7b.1 s6 (contract 7): soql or ids, never a file; ids only with class.input ids', () => {
+    expect(rp({ ...pre(), selected_by: { kind: 'ids', text: 'x', ids: ['a0B000000000001'] } })).toEqual([]);
+    expect(rp({ ...op('search'), selected_by: { kind: 'ids', text: 'x', ids: ['a0B000000000001'] } }))
+      .toContain('Fix selected_by.kind: with operation.class.input search the class finds its records by its own query, so select by soql.');
     expect(rp({ ...pre(), selected_by: { kind: 'file', text: 'x' } }))
-      .toContain('Fix selected_by.kind: a logic run selects by a filter only, never by file; the class runs on what the filter matches.');
+      .toContain('Fix selected_by.kind: a logic run selects by soql or ids, never a file.');
   });
-  test('O31: fields and class are checked, and an update\'s field is left out', () => {
+  test('7b.1 s6 (contracts 3, 7): operation.writes and batch_size are checked; the old fields are left out', () => {
     const r = pre();
-    expect(rp({ ...r, operation: { ...r.operation, fields: [] } })).toContain('Add operation.fields: the fields the class writes, one or more API names.');
-    expect(rp({ ...r, operation: { ...r.operation, field: 'Stage__c' } })).toContain('Leave operation.field out of a logic run: the class does the write, on operation.fields.');
+    // W0 names the fields the scenario's prediction names.
+    const W0 = r.operation.writes[0];
+    const w = (writes) => rp({ ...r, operation: { ...r.operation, writes } });
+    expect(w([W0, { object: 'Task', operation: 'insert', fields: ['Subject'] }, { object: 'Allocation__c', operation: 'delete' }])).toEqual([]);
+    expect(w([W0, ...Array.from({ length: 19 }, (_, i) => ({ object: `O${i}__c`, operation: 'update', fields: ['A__c'] }))])).toEqual([]);
+    const add = 'Add operation.writes: [{object, operation, fields}], 1 to 20 entries, every object, operation and field the class writes.';
+    for (const bad of [undefined, [], [W0, ...Array.from({ length: 20 }, (_, i) => ({ object: `O${i}__c`, operation: 'update', fields: ['A__c'] }))]]) {
+      expect(w(bad)).toContain(add);
+    }
+    const fix = (i) => `Fix operation.writes[${i}]: {object (an API name), operation insert, update or delete, fields (1 to 100 API names, none twice; none for a delete)}, nothing else.`;
+    for (const bad of [{ object: 'Gift__c', operation: 'upsert', fields: ['A__c'] }, { object: 'Gift__c', operation: 'update', fields: [] },
+      { object: 'Gift__c', operation: 'update' }, { object: 'Gift__c', operation: 'delete', fields: ['A__c'] }, { object: 'bad name', operation: 'update', fields: ['A__c'] },
+      { object: 'Gift__c', operation: 'update', fields: ['A__c', 'A__c'] }, { object: 'Gift__c', operation: 'update', fields: Array.from({ length: 101 }, (_, i) => `F${i}__c`) },
+      { object: 'Gift__c', operation: 'update', fields: ['A__c'], extra: 1 }]) {
+      expect(w([W0, { ...bad, object: bad.object === 'Gift__c' ? 'Other__c' : bad.object }])).toEqual([fix(1)]);
+    }
+    expect(w([W0, { ...W0, fields: ['B__c'] }])).toEqual([`Fix operation.writes: ${W0.object} update is named twice.`]);
+    expect(rp({ ...r, operation: { ...r.operation, fields: ['Stage__c'] } }))
+      .toContain('Leave operation.fields out of a logic run: the class does the write, on what operation.writes declares.');
+    expect(rp({ ...r, operation: { ...r.operation, field: 'Stage__c' } })).toContain("Leave operation.field and operation.value out: an update's values are operation.values.");
+    expect(rp({ ...r, batch_size: undefined })).toEqual(["Add batch_size: {size, why}, the batch scope 1 to 200 and diagnosis's reason."]);
+    expect(rp({ ...r, batch_size: { size: 1, why: 'One at a time: the trigger reprocesses each.' } })).toEqual([]);
+    for (const b of [{ size: 0, why: 'w' }, { size: 201, why: 'w' }, { size: 1.5, why: 'w' }, { size: 1 }, { size: 1, why: 'w'.repeat(301) }, { size: 1, why: 'w', x: 1 }, 50]) {
+      expect(rp({ ...r, batch_size: b })).toEqual(['Fix batch_size: {size (a whole number 1 to 200), why (1 to 300 characters)}, nothing else.']);
+    }
     expect(rp({ ...r, operation: { ...r.operation, class: { ...r.operation.class, commit: 'XYZ' } } }))
       .toContain('Fix operation.class.commit: the reviewed commit hash, 7 to 40 lower-case hex characters.');
     expect(rp({ ...r, operation: { ...r.operation, class: { ...r.operation.class, files: ['/abs/x.cls'] } } }).join(' ')).toMatch(/operation\.class\.files/);
@@ -1233,24 +1406,37 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(pre().code_review).toBeUndefined();
     expect(rp({ ...op(), page: 'precheck', code_review: { review_id: 'x', commit: 'abc1234' } }).join(' ')).toMatch(/Add code_review/);
     // Never on any other run.
-    expect(rp({ ...SCENARIOS['dataop-update'].build(NOW).request, code_review: r.code_review })).toContain('Leave code_review out: only a logic run has it.');
+    expect(rp({ ...built('dataop-update').request, code_review: r.code_review })).toContain('Leave code_review out: only a logic run has it.');
   });
-  test('O33: the pre-check codes, in order; no rehearse_undo', () => {
-    expect(pre().steps.map((s) => s.code)).toEqual(LOGIC_PRECHECK_STEPS);
-    const swapped = [...LOGIC_PRECHECK_STEPS]; [swapped[4], swapped[5]] = [swapped[5], swapped[4]];
-    expect(rp({ ...pre(), steps: swapped.map((code) => ({ code })) }).join(' ')).toMatch(/a logic run's pre-check is count_filter/);
-    const withUndo = [...LOGIC_PRECHECK_STEPS.slice(0, -1), 'rehearse_undo', 'delete_test'];
-    expect(rp({ ...pre(), steps: withUndo.map((code) => ({ code })) })).toContain('Fix steps[11]: a logic run has no rehearse_undo; its rehearsal ends with rehearse_remove.');
+  test('O33: the pre-check codes, in order; no rehearse_undo; 7b.1 s8 (item d): no check_search_count on ids input', () => {
+    const IDS_PRE = logicPrecheckSteps('ids');
+    expect(IDS_PRE).toEqual(LOGIC_PRECHECK_STEPS.filter((c) => c !== 'check_search_count'));
+    expect(logicPrecheckSteps('search')).toEqual(LOGIC_PRECHECK_STEPS);
+    expect(pre().steps.map((s) => s.code)).toEqual(IDS_PRE);
+    expect(rp({ ...pre(), steps: LOGIC_PRECHECK_STEPS.map((code) => ({ code })) }).join(' ')).toMatch(/a logic run's pre-check with ids input is count_filter/);
+    const swapped = [...IDS_PRE]; [swapped[4], swapped[5]] = [swapped[5], swapped[4]];
+    expect(rp({ ...pre(), steps: swapped.map((code) => ({ code })) }).join(' ')).toMatch(/a logic run's pre-check with ids input is count_filter/);
+    const withUndo = [...IDS_PRE.slice(0, -1), 'rehearse_undo', 'delete_test'];
+    expect(rp({ ...pre(), steps: withUndo.map((code) => ({ code })) })).toContain('Fix steps[10]: a logic run has no rehearse_undo; its rehearsal ends with rehearse_remove.');
     // Logic codes on any other run are refused.
-    const upd = SCENARIOS['precheck-ids'].build(NOW).request;
+    const upd = built('precheck-ids').request;
     expect(rp({ ...upd, steps: [...upd.steps, { code: 'rehearse_remove' }] })).toContain('Fix steps[8]: rehearse_remove is for a logic run only.');
   });
-  test('O33, O38: the data operation codes; upload_ids straight after type_count, count_search only on search', () => {
-    expect(logicDataopSteps('ids')).toEqual(['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code',
-      'type_count', 'upload_ids', 'write', 'read_back', 'remove_class', 'delete_id_file', 'save_results']);
+  test('O33, O38, 7b.1 s8: the data operation codes in three phases; count_ids or count_search in Deploy and count', () => {
+    expect(logicDataopPhases('ids')).toEqual({
+      deploy_count: ['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code', 'count_ids'],
+      start: ['type_count', 'upload_ids', 'write'],
+      check_results: ['read_back', 'remove_class', 'delete_id_file', 'save_results'] });
     expect(logicDataopSteps('search')).toEqual(['still_match_backup', 'login_can_write', 'automation_unchanged', 'validate_class', 'deploy_class', 'confirm_reviewed_code',
-      'type_count', 'count_search', 'write', 'read_back', 'remove_class', 'save_results']);
+      'count_search', 'type_count', 'write', 'read_back', 'remove_class', 'save_results']);
     expect(rp({ ...op('ids'), steps: logicDataopSteps('search').map((code) => ({ code })) }).join(' ')).toMatch(/with ids input is .*upload_ids/);
+    expect(logicPhaseGroup('count_ids', 'ids')).toBe('Deploy and count');
+    expect(logicPhaseGroup('upload_ids', 'ids')).toBe('Start');
+    expect(logicPhaseGroup('delete_id_file', 'ids')).toBe('Check results');
+    expect(logicPhaseGroup('delete_id_file', 'search')).toBeNull();
+    // count_ids is a logic run's only.
+    const upd = built('dataop-update').request;
+    expect(rp({ ...upd, steps: [...upd.steps, { code: 'count_ids' }] }).join(' ')).toMatch(/count_ids is for a logic run only/);
   });
   test('O33: every step on a logic page is in its group, with a pill (s50: the words are the module\'s)', () => {
     // s40b: the Id file has its own step, on ids input only.
@@ -1258,7 +1444,8 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(texts(op('search')).delete_id_file).toBeUndefined();
     // Every step on a logic page is in its group, with a pill.
     expect(groupedSteps(pre()).map((g) => g.group)).toEqual(['Production pre-check', 'Sandbox rehearsal']);
-    expect(groupedSteps(op()).map((g) => g.steps.length)).toEqual([6, 3, 4]);
+    // 7b.1 s8 (contract 7): grouped by the three requests.
+    expect(groupedSteps(op()).map((g) => [g.group, g.steps.length])).toEqual([['Deploy and count', 7], ['Start', 3], ['Check results', 4]]);
   });
   test('O34: the prediction, at the rehearsal and at the read-back; a malformed one refused', () => {
     expect(predictedView(pre()).records[0]).toEqual({ label: 'TEST gift 1, paid in full', fields: [
@@ -1266,7 +1453,7 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(predictedView(op()).counts).toBe('Predicted counts: 1,240 before the run, 1,240 at the goal after it, 310 knock-on changes.');
     expect(predictedView({ ...op(), steps: op().steps.filter((s) => s.code !== 'read_back') })).toBeNull();
     const r = pre();
-    expect(rp({ ...r, predicted: { ...r.predicted, test_records: [{ label: 'x', before: { Name: 'a' }, after: { Name: 'b' } }] } }).join(' ')).toMatch(/naming only operation\.fields/);
+    expect(rp({ ...r, predicted: { ...r.predicted, test_records: [{ label: 'x', before: { Name: 'a' }, after: { Name: 'b' } }] } }).join(' ')).toMatch(/naming only fields operation\.writes names/);
     expect(rp({ ...r, predicted: { ...r.predicted, counts: { before: 1, goal: -1, knock_on: 0 } } })).toContain('Fix predicted.counts: {before, goal, knock_on}, each a whole number, 0 or more.');
     const { predicted: _p, ...none } = r;
     expect(rp(none)).toContain('Add predicted: {test_records, counts}, what the rehearsal and the read-back compare with.');
@@ -1288,18 +1475,28 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     const s = built('pretend-logic-stopped');
     expect(classKeptLine(s.request, s.outcome)).toBe('temporary class GiftStageFixBatch kept: the batch job stopped at batch 3 of 7 on a row error; it still needs removing, by its own run (validated with GiftTriggerHandlerTest, then quick-deployed).');
     // s40b: the stop came before delete_id_file, so the left-file line shows too.
-    expect(idFileLeftLine(s.request, s.outcome)).toBe('the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
+    // 7b.1 s9 (slip a): a started logic run's Id file is deleted by Check results, the removal page the fallback.
+    expect(idFileLeftLine(s.request, s.outcome)).toBe('the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 is still in production; Check results deletes it (or "Remove the temporary code", as its own run).');
+    expect(idFileLeftLine(s.request, s.outcome, { status: 'succeeded', finished_at: '2026-12-04T10:00:00Z', ok: true, pass: true, found: {} }))
+      .toMatch(/is still in production: Check results couldn't delete it; it still needs deleting, by "Remove the temporary code", as its own run\.$/);
+    expect(idFileLeftLine(s.request, { ...s.outcome, job: undefined })).toMatch(/was left in production; it still needs deleting, by its own run\.$/);
     const left = built('pretend-logic-id-file-left');
     expect(idFileLeftLine(left.request, left.outcome)).toMatch(/^the Id file dataop-ids:GiftStageFixBatch:/);
-    expect(classKeptLine(left.request, left.outcome)).toBeNull();
+    // 7b.1 s8: Start leaves the class in production for its job, so it shows as left until Check results removes it.
+    expect(classKeptLine(left.request, left.outcome)).toMatch(/^temporary class GiftStageFixBatch and its test class are still in production; Check results removes them/);
+    expect(classKeptLine(left.request, { ...left.outcome, job: undefined })).toBeNull();
     expect(idFileLeftLine(left.request, { ...left.outcome, id_file: 'deleted' })).toBeNull();
     expect(outcomeView(left.outcome).id_file).toBe('left');
     expect(classKeptLine(s.request, { ...s.outcome, class_kept: { name: 'X' } })).toBeNull();
-    expect(classKeptLine(SCENARIOS['dataop-update'].build(NOW).request, s.outcome)).toBeNull();
+    expect(classKeptLine(built('dataop-update').request, s.outcome)).toBeNull();
     const v = outcomeView(s.outcome);
-    expect(v.job).toEqual({ batches_done: 2, batches: 7, errors: 1 });
+    expect(v.job).toEqual({ id: '7075g00000XyZ12AAB', started_at: s.outcome.job.started_at, batches_done: 2, batches: 7, errors: 1 });
     expect(v.input).toBe('ids');
     expect(outcomeView({ job: { batches_done: 8, batches: 7, errors: 0 } })).toBeNull();
+    // 7b.1 s8 (contract 7): the job {id, started_at} Start records; an Id that isn't one is left out.
+    expect(outcomeView({ job: { id: '7075g00000XyZ12AAB', started_at: '2026-12-04T10:00:00Z' } }).job)
+      .toEqual({ id: '7075g00000XyZ12AAB', started_at: '2026-12-04T10:00:00Z', batches_done: null, batches: null, errors: null });
+    expect(outcomeView({ job: { id: 'not an id', started_at: 'x' } })).toBeNull();
   });
   test('O37: backup only, at least one cannot_undo, and no undo page', () => {
     expect(rp({ ...op(), undo: { ...op().undo, level: 'standard' } })).toContain('Fix undo.level: backup_only; a logic run is undone from the backup on your PC.');
@@ -1309,19 +1506,20 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
       .toContain('Fix page: a logic run has no undo page. Its undo is backup only: the backup on your PC, put back as a new request. No link was issued.');
   });
   test('O37: a code correction reruns the sandbox tests, the six rehearsal steps and the code review; a value edit is refused', () => {
-    expect(rerunSteps('code', pre())).toEqual(['confirm_sandbox_code', 'run_sandbox_tests', ...LOGIC_PRECHECK_STEPS.slice(-6)]);
+    expect(rerunSteps('code', pre())).toEqual(['confirm_sandbox_code', 'run_sandbox_tests', ...logicPrecheckSteps('ids').slice(-5)]);
+    expect(rerunSteps('code', op('search'))).toEqual(['confirm_sandbox_code', 'run_sandbox_tests', ...LOGIC_PRECHECK_STEPS.slice(-6)]);
     const fix = { ...pre(), page: 'correction', version: 2, steps: rerunSteps('code', pre()).map((code) => ({ code })),
       changed: { edit_kind: 'code', from_version: 1, reason: 'The batch skipped gifts with a trailing space.', items: [{ what: 'Code', old: 'a', new: 'b' }] } };
     expect(rp(fix)).toEqual([]);
-    expect(rp({ ...fix, steps: [...fix.steps, { code: 'save_backup' }] })).toContain("Fix steps[8]: a code edit doesn't run save_backup again.");
+    expect(rp({ ...fix, steps: [...fix.steps, { code: 'save_backup' }] })).toContain("Fix steps[7]: a code edit doesn't run save_backup again.");
     expect(rp({ ...fix, changed: { ...fix.changed, edit_kind: 'value' }, steps: [{ code: 'create_test' }] }))
-      .toContain('Fix changed.edit_kind: a logic run has no value edit; the class sets the fields, on what the filter matches.');
+      .toContain('Fix changed.edit_kind: a logic run has no value edit; the class sets the fields, on what its selection matches.');
     // s40b: a field edit is a code correction.
     expect(rp({ ...fix, changed: { ...fix.changed, edit_kind: 'field' }, steps: [{ code: 'create_test' }] }))
       .toContain('Fix changed.edit_kind: a logic run has no field edit; changing the fields changes the class, so it is a code correction (edit_kind code), with a new code review.');
   });
   test('s40b: a field edit on any other run is still a correction', () => {
-    const upd = SCENARIOS['correction-field'].build(NOW).request;
+    const upd = built('correction-field').request;
     expect(rp(upd)).toEqual([]);
   });
   test('s40b: code_review.review_id is a lower-case uuid', () => {
@@ -1332,7 +1530,8 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(predictedView(op()).at).toBe('read_back');
   });
   test('cold review: a filter correction never lists count_listed; one count; reason capped; no code on a removal page', () => {
-    expect(rerunSteps('records_filter', pre())).toEqual(['count_filter', 'save_backup', ...LOGIC_PRECHECK_STEPS.slice(-6)]);
+    // 7b.1 s6 (contract 1): a WHERE change reruns the pre-check in full, bar the sandbox tests (the code is unchanged).
+    expect(rerunSteps('records_filter', pre())).toEqual(['count_filter', 'login_can_change', 'list_automation', 'save_backup', ...logicPrecheckSteps('ids').slice(-5)]);
     const fix = { ...pre(), page: 'correction', version: 2, steps: rerunSteps('records_filter', pre()).map((code) => ({ code })),
       changed: { edit_kind: 'records_filter', from_version: 1, reason: 'The cutoff moved.', items: [{ what: 'Filter', old: 'a', new: 'b' }] } };
     expect(rp(fix)).toEqual([]);
@@ -1343,23 +1542,21 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     const s = built('pretend-logic-stopped');
     expect(classKeptLine(s.request, { ...s.outcome, class_kept: { ...s.outcome.class_kept, name: 'OtherBatch' } })).toBeNull();
   });
-  test('O38: ids up to 50,000, else search; the page says which', () => {
-    expect(LOGIC_IDS_MAX).toBe(50000);
+  test('O38, 7b.1 s6 (contract 7): diagnosis chooses ids or search, at any count; the page says which', () => {
     expect(classInputLine(op('ids'))).toBe("The class is given the pre-check's 1,240 Ids.");
     expect(classInputLine(op('search'))).toBe('The class finds its own records; the run counts them first and stops unless the count is 62,000. A record changed since the pre-check stops the run.');
-    const big = { ...op('ids'), counts: { expected: 50001, total: 50001 } };
-    expect(rp(big).join(' ')).toMatch(/Fix operation\.class\.input: search, since the run has 50,001 records/);
-    const small = { ...op('search'), counts: { expected: 50000, total: 50000 } };
-    expect(rp(small).join(' ')).toMatch(/Fix operation\.class\.input: ids, since the run has 50,000 records/);
+    expect(rp({ ...op('ids'), counts: { expected: 500_001, total: 500_001 } }).join(' ')).not.toMatch(/class\.input/);
+    expect(rp({ ...op('search'), counts: { expected: 1, total: 1 } }).join(' ')).not.toMatch(/class\.input/);
   });
   test('O39: the write needs the sandbox tests and the code review in use', () => {
     expect(writeChecks(op())).toEqual([...WRITE_CHECKS, 'tests', 'code_review']);
-    expect(writeChecks(SCENARIOS['dataop-update'].build(NOW).request)).toEqual(WRITE_CHECKS);
+    expect(writeChecks(built('dataop-update').request)).toEqual(WRITE_CHECKS);
     expect(statusFromEvidence(op()).phases[0].state).toBe('passed');
     expect(statusFromEvidence({ ...op(), evidence: op().evidence.filter((e) => e.check !== 'tests') }).phases[0].state).toBe('waiting');
   });
   test('the rerun of a logic run\'s pre-check is its own pre-check', () => {
-    expect(precheckCodes(op())).toEqual(LOGIC_PRECHECK_STEPS);
+    expect(precheckCodes(op())).toEqual(logicPrecheckSteps('ids'));
+    expect(precheckCodes(op('search'))).toEqual(LOGIC_PRECHECK_STEPS);
   });
   test('remove_temp_code (s40b, data runs\' shape): its words, and the rules', () => {
     const r = rem();
@@ -1384,9 +1581,9 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(rp({ ...r, orgs: [{ alias: 'example-dev1', org_type: 'sandbox', role: 'target' }] }).join(' ')).toMatch(/one production org only/);
     expect(rp({ ...r, steps: [{ code: 'remove_class' }] }).join(' ')).toMatch(/Fix steps: a removal page's steps are find_kept_class, validate_removal/);
     expect(rp({ ...r, counts: { expected: 1 } })).toContain('Leave counts out of a removal page: it changes no record.');
-    expect(rp({ ...SCENARIOS['dataop-update'].build(NOW).request, removal_of: r.removal_of }))
+    expect(rp({ ...built('dataop-update').request, removal_of: r.removal_of }))
       .toContain('Leave removal_of out: only a removal page names the logic run whose temporary code it removes.');
-    expect(rp({ ...SCENARIOS['dataop-update'].build(NOW).request, operation: r.operation }).join(' ')).toMatch(/remove_class is the removal page's/);
+    expect(rp({ ...built('dataop-update').request, operation: r.operation }).join(' ')).toMatch(/remove_class is the removal page's/);
     // Without the Id file (a search-input run had none): delete_id_file left out.
     const noFile = { ...r, steps: REMOVE_CLASS_STEPS.filter((c) => c !== 'delete_id_file').map((code) => ({ code })) };
     expect(rp(noFile)).toEqual([]);
@@ -1409,5 +1606,188 @@ describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
     expect(outcomeView({ remove: { removed: [], already_gone: null, test_count: 0, id_file: 'none' } })).toBeNull();
     expect(idFileLeftLine(rem(), { remove: v.remove })).toBe('the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12 was left in production; it still needs deleting, by its own run.');
     expect(outcomeView({ remove: { removed: ['x'], test_count: 1, id_file: 'gone' } })).toBeNull();
+  });
+});
+
+describe('7b.1 s7: what a run page shows of contract sections 1 to 8', () => {
+  const NOW = Date.parse('2026-12-04T12:00:00Z');
+  const ended = { consumed_at: '2026-12-04T11:00:00Z', picked_up_at: '2026-12-04T11:01:00Z', finished_at: '2026-12-04T11:05:00Z', status: 'succeeded', ok: true, pass: false };
+  const H = 'b'.repeat(64);
+  test('selectionView: the WHERE in full, the Ids inline, or the Id file; nothing on an undo or a malformed selection', () => {
+    expect(selectionView(precheck({ selected_by: { kind: 'soql', text: 'Spring', where: "Source__c = 'Spring'\n AND Amount__c > 0" } })))
+      .toEqual({ kind: 'soql', object: 'Gift', where: "Source__c = 'Spring'\n AND Amount__c > 0" });
+    expect(selectionView(precheck())).toEqual({ kind: 'ids', ids: ['a0B000000000001AAA', 'a0B000000000002'] });
+    expect(selectionView(precheck({ selected_by: { kind: 'ids', text: 'x', ids_file: { path: 'ids.csv', sha256: H, count: 12400 } } })))
+      .toEqual({ kind: 'ids_file', path: 'ids.csv', count: 12400, sha256: H });
+    expect(selectionView(precheck({ selected_by: { kind: 'soql', text: 'x', where: 'SELECT Id FROM Gift' } }))).toBeNull();
+    expect(selectionView(precheck({ page: 'undo' }))).toBeNull();
+    expect(selectionView(precheck({ selected_by: { kind: 'file', text: 'rows' } }))).toBeNull();
+  });
+  test('valuesView: values.one with null as blank, or per_row with its file, columns, row count and checksum', () => {
+    expect(valuesView(precheck({ operation: { kind: 'update', object: 'Gift', values: { one: { fields: { A__c: 'x', B__c: null, C__c: 3, D__c: false } } } } })))
+      .toEqual({ one: [{ field: 'A__c', value: '"x"', blank: false }, { field: 'B__c', value: 'blank', blank: true },
+        { field: 'C__c', value: '3', blank: false }, { field: 'D__c', value: 'false', blank: false }] });
+    expect(valuesView(dataop({ operation: { kind: 'update', object: 'Gift', values: { per_row: { file: 'rows.csv', columns: ['Id', 'A__c'], sha256: H } } },
+      selected_by: { kind: 'file', text: 'rows' } }))).toEqual({ per_row: { file: 'rows.csv', columns: ['Id', 'A__c'], rows: 45, sha256: H } });
+    expect(valuesView(precheck({ operation: { kind: 'insert', object: 'Gift', file: 'p.csv' } }))).toBeNull();
+    expect(valuesView(precheck({ operation: { kind: 'update', object: 'Gift', values: { one: { fields: {} } } } }))).toBeNull();
+  });
+  test('checkView: read-back by default, or the separate query and its reason; none on an undo, a delete or a multi', () => {
+    expect(checkView(dataop())).toEqual({ mode: 'read_back', default: true });
+    expect(checkView(dataop({ check: { mode: 'read_back' } }))).toEqual({ mode: 'read_back', default: false });
+    expect(checkView(dataop({ check: { mode: 'separate', query: 'SELECT COUNT() FROM Gift', reason: ' A trigger rewrites it. ' } })))
+      .toEqual({ mode: 'separate', query: 'SELECT COUNT() FROM Gift', reason: 'A trigger rewrites it.' });
+    expect(checkView(dataop({ check: { mode: 'separate', query: 'DELETE x', reason: 'r' } }))).toBeNull();
+    expect(checkView(dataop({ page: 'undo' }))).toBeNull();
+    expect(checkView(dataop({ operation: { kind: 'delete', object: 'Gift' } }))).toBeNull();
+  });
+  test('rehearsalView: set-up steps, the TEST records query and expect', () => {
+    expect(rehearsalView(precheck({ rehearsal: { setup: [{ insert: { object: 'Account', file: 'a.csv', sha256: H } }], test_records: 'SELECT Id FROM Gift',
+      expect: { key_field: 'Name', pick: ['T1', 2], skip: [] } } }))).toEqual({ setup: [{ object: 'Account', file: 'a.csv', sha256: H }],
+      test_records: 'SELECT Id FROM Gift', key_field: 'Name', pick: ['T1', '2'], skip: [] });
+    expect(rehearsalView(precheck()).setup).toEqual([]);
+    expect(rehearsalView(precheck({ rehearsal: { test_records: 'x', expect: {} } }))).toBeNull();
+    expect(rehearsalView(precheck({ page: 'undo' }))).toBeNull();
+  });
+  const logic = (over = {}) => precheck({
+    operation: { kind: 'logic', object: 'Gift__c', writes: [{ object: 'Gift__c', operation: 'update', fields: ['Stage__c', 'Closed__c'] },
+      { object: 'Reminder__c', operation: 'delete' }] },
+    batch_size: { size: 1, why: ' Not bulk-safe. ' }, ...over,
+  });
+  test("writesView and batchScopeLine: a logic run's writes and its scope line", () => {
+    expect(writesView(logic())).toEqual(['Gift__c: update Stage__c and Closed__c', 'Reminder__c: delete']);
+    expect(batchScopeLine(logic())).toBe('1 record per batch. Not bulk-safe.');
+    expect(batchScopeLine(logic({ batch_size: { size: 200, why: 'Full batches.' } }))).toBe('200 records per batch. Full batches.');
+    expect(batchScopeLine(logic({ batch_size: { size: 201, why: 'x' } }))).toBeNull();
+    expect(writesView(precheck())).toBeNull();
+    expect(batchScopeLine(precheck({ batch_size: { size: 1, why: 'x' } }))).toBeNull();
+  });
+  test('undoScopeLine names the request an undo undoes', () => {
+    const u = (undoOf) => dataop({ page: 'undo', counts: { expected: 45, undo_up_to: 45 }, undo_of: { run_tag: 'r-s5', request_id: ID, ...undoOf } });
+    expect(undoScopeLine(u({}))).toMatch(new RegExp(`^Undoes request ${ID}, run r-s5: up to 45 records\\.`));
+    expect(undoScopeLine(u({ stopped: true, changed: 20 }))).toMatch(new RegExp(`^Run r-s5 \\(request ${ID}, stopped before it finished\\), so this undo covers only the 20 records`));
+  });
+  test('freshRetry (option B): a data operation stopped at the fresh count, nothing changed, checks in date', () => {
+    const r = dataop({ evidence: [{ check: 'count', passed_at: '2026-12-04T09:00:00Z' }] });
+    const out = (fresh, extra = {}) => ({ changed: 0, stopped: { already_changed: 0, fresh, ...extra } });
+    expect(freshRetry(r, ended, out({ count: 47, inside_tolerance: true }), NOW)).toEqual({ count: 47, inside_tolerance: true });
+    expect(freshRetry(r, ended, out({ count: 61, inside_tolerance: false }), NOW)).toEqual({ count: 61, inside_tolerance: false });
+    expect(freshRetry(r, ended, out({ count: 47, inside_tolerance: true }, { already_changed: 3 }), NOW)).toBeNull();
+    expect(freshRetry(r, ended, out({ count: 4.5, inside_tolerance: true }), NOW)).toBeNull();
+    expect(freshRetry(r, ended, out({ count: 47 }), NOW)).toBeNull();
+    expect(freshRetry(r, { ...ended, finished_at: null }, out({ count: 47, inside_tolerance: true }), NOW)).toBeNull();
+    expect(freshRetry({ ...r, page: 'precheck' }, ended, out({ count: 47, inside_tolerance: true }), NOW)).toBeNull();
+    expect(freshRetry(r, ended, out({ count: 47, inside_tolerance: true }), Date.parse('2026-12-06T12:00:00Z'))).toBeNull();
+  });
+  test('checkResultsOffer and checkResultsFound (contract 7)', () => {
+    const r = logic({ page: 'dataop' });
+    // 7b.1 s8: Check results reads the job by its Id; a job with counts only isn't enough.
+    const job = { job: { id: '7075g00000XyZ12AAB', started_at: '2026-12-04T11:02:00Z' } };
+    expect(checkResultsOffer(r, ended, job, null)).toBe('offer');
+    expect(checkResultsOffer(r, ended, { job: { batches_done: 7, batches: 7, errors: 0 } }, null)).toBeNull();
+    expect(checkResultsOffer(r, ended, { changed: 0 }, null)).toBeNull();
+    expect(checkResultsOffer(precheck({ page: 'dataop' }), ended, job, null)).toBeNull();
+    expect(checkResultsOffer(r, null, job, null)).toBeNull();
+    expect(checkResultsOffer(r, ended, job, { consumed_at: new Date(Date.now() - 60 * 1000).toISOString() })).toBeNull();
+    expect(checkResultsOffer(r, ended, job, { ...ended, pass: true })).toBeNull();
+    // Review (s8): one that finished with no pass may be asked again, as consume allows.
+    expect(checkResultsOffer(r, ended, job, { ...ended, ok: true, pass: undefined })).toBe('again');
+    expect(checkResultsOffer(r, ended, job, { ...ended, status: 'failed', ok: false })).toBe('again');
+    expect(checkResultsOffer(r, ended, job, { consumed_at: '2026-12-04T10:00:00Z', failure_reason: 'expired_not_picked_up' })).toBe('again');
+    const found = { job: { status: 'Completed', batches_done: 7, batches: 7, errors: 0 }, read_back: { checked: 9, matched: 8 }, removed: ['A', 'ATest'], id_file: 'deleted' };
+    expect(checkResultsFound(found)).toEqual(found);
+    expect(checkResultsFound({ job: { status: 'Nope', batches_done: 1, batches: 1, errors: 0 } })).toBeNull();
+    expect(checkResultsFound({ read_back: { checked: 2, matched: 2 } })).toEqual({ job: null, read_back: { checked: 2, matched: 2 }, removed: null, id_file: null });
+    expect(checkResultsFound(null)).toBeNull();
+  });
+  test('the result lines for a retyped count and for Check results', () => {
+    expect(runRetriedLine(ID, 47, false)).toBe(`run ${ID} resent at count 47`);
+    expect(runRetriedLine(ID, 47, true)).toBe(`SIMULATION run ${ID} resent at count 47`);
+    expect(runCheckResultsLine(ID, false)).toBe(`run ${ID} check results`);
+    expect(() => runCheckResultsLine('L1', false)).toThrow('not a link id');
+    expect(runDeployCountLine(ID, false)).toBe(`run ${ID} deploy and count`);
+    expect(runDeployCountLine(ID, true)).toBe(`SIMULATION run ${ID} deploy and count`);
+  });
+});
+
+describe('7b.1 s8: the logic run in three phases, the backup retaken, and Check results marking what it removed gone', () => {
+  const done = { consumed_at: '2026-12-04T11:00:00Z', picked_up_at: '2026-12-04T11:01:00Z', finished_at: '2026-12-04T11:05:00Z', status: 'succeeded', ok: true };
+  const CLS = { name: 'GiftFix', test_class: 'GiftFixTest', input: 'ids' };
+  const r = precheck({ page: 'dataop', counts: { expected: 1240, total: 1240 },
+    operation: { kind: 'logic', object: 'Gift__c', writes: [{ object: 'Gift__c', operation: 'update', fields: ['Stage__c'] }], class: CLS } });
+  const checks = [{ check: 'on_github', pass: true }, { check: 'class', pass: false, detail: 'Line 4 differs.' }, { check: 'meta_xml', pass: true }];
+  test('deployCountFound: the count and the code checks, in their words; unknown checks left out', () => {
+    expect(deployCountFound({ count: 1240, checks: [...checks, { check: 'other', pass: true }] })).toEqual({ count: 1240, deployed: false, checks: [
+      { check: 'on_github', words: 'The reviewed commit is on GitHub, not only on your PC', pass: true, detail: null },
+      // s8b: worded by its result.
+      { check: 'class', words: "The class read back from production doesn't match the class at the reviewed commit", pass: false, detail: 'Line 4 differs.' },
+      { check: 'meta_xml', words: "The class's -meta.xml read back (API version, status) matches the one at the reviewed commit", pass: true, detail: null }] });
+    expect(deployCountFound({ count: 1, deployed: true, checks: [{ check: 'on_github', pass: false }, { check: 'meta_xml', pass: false }] })).toEqual({ count: 1, deployed: true, checks: [
+      { check: 'on_github', words: 'The reviewed commit is not on GitHub', pass: false, detail: null },
+      { check: 'meta_xml', words: "The class's -meta.xml read back (API version, status) doesn't match the one at the reviewed commit", pass: false, detail: null }] });
+    expect(deployCountFound({ count: -1, checks: [] })).toBeNull();
+    expect(deployCountFound(null)).toBeNull();
+  });
+  test('logicPhase: Deploy and count first, then Start once it passed; nothing while it runs; a moved count offers no Start', () => {
+    expect(logicPhase(r, null)).toEqual({ phase: 'deploy', again: false });
+    expect(logicPhase(r, { consumed_at: new Date(Date.now() - 60 * 1000).toISOString() })).toEqual({ phase: 'deploy_waiting' });
+    expect(logicPhase(r, { ...done, finished_at: null })).toEqual({ phase: 'deploy_waiting' });
+    expect(logicPhase(r, { ...done, pass: false, found: { count: 1240, checks } })).toEqual({ phase: 'deploy', again: true });
+    expect(logicPhase(r, { ...done, status: 'failed', ok: false })).toEqual({ phase: 'deploy', again: true });
+    expect(logicPhase(r, { consumed_at: '2026-12-04T10:00:00Z', failure_reason: 'expired_not_picked_up' })).toEqual({ phase: 'deploy', again: true });
+    const passed = checks.map((c) => ({ ...c, pass: true }));
+    expect(logicPhase(r, { ...done, pass: true, found: { count: 1240, checks: passed } })).toEqual({ phase: 'start', count: 1240, moved: false });
+    expect(logicPhase(r, { ...done, pass: true, found: { count: 1251, checks: passed } })).toEqual({ phase: 'start', count: 1251, moved: true });
+    // Review (s8): a pass with a failed or missing code check is no pass, as consume refuses Start; no count is moved.
+    expect(logicPhase(r, { ...done, pass: true, found: { count: 1240, checks } })).toEqual({ phase: 'deploy', again: true });
+    expect(logicPhase(r, { ...done, pass: true, found: { count: 1240, checks: passed.slice(1) } })).toEqual({ phase: 'deploy', again: true });
+    expect(logicPhase(r, { ...done, pass: true, found: { checks: passed } })).toEqual({ phase: 'start', count: null, moved: true });
+    // A plain simulation records no Deploy and count run, so it goes to Start; a pretend one doesn't.
+    expect(logicPhase({ ...r, simulation: true }, null)).toEqual({ phase: 'start', count: 1240, moved: false });
+    expect(logicPhase({ ...r, simulation: true, pretend: { scenario: 'x' } }, null)).toEqual({ phase: 'deploy', again: false });
+    expect(logicPhase(dataop(), null)).toBeNull();
+    expect(logicPhase({ ...r, page: 'precheck' }, null)).toBeNull();
+  });
+  test('s8b (hub m4) deployCountClassLine: a class Deploy and count deployed, until an outcome is recorded', () => {
+    const passed = checks.map((c) => ({ ...c, pass: true }));
+    const dc = { ...done, pass: true, found: { count: 1240, deployed: true, checks: passed } };
+    const lead = 'temporary class GiftFix and its test class were deployed to production by Deploy and count, and stay there until removed';
+    expect(deployCountClassLine(r, null, dc)).toBe(`${lead}: Start runs the batch with them; if it doesn't, they need removing, by "Remove the temporary code", as its own run.`);
+    // Review (s8b): a FAIL (deployed, then read back) or a moved count offers no Start, so the line says so.
+    const noStart = `${lead}: Start isn't offered, so they need removing, by "Remove the temporary code", as its own run (or Deploy and count again, if it is offered).`;
+    expect(deployCountClassLine(r, null, { ...done, pass: false, found: { count: 1240, deployed: true, checks } })).toBe(noStart);
+    expect(deployCountClassLine(r, null, { ...dc, found: { count: 1251, deployed: true, checks: passed } })).toBe(noStart);
+    expect(deployCountClassLine(r, null, { ...dc, found: { count: 1240, checks: passed } })).toBeNull();
+    expect(deployCountClassLine(r, null, null)).toBeNull();
+    expect(deployCountClassLine(r, { job: { id: '7075g00000XyZ12AAB', started_at: '2026-12-04T10:00:00Z' } }, dc)).toBeNull();
+    expect(deployCountClassLine(dataop(), null, dc)).toBeNull();
+  });
+  test('s8b afterApproveLines: a logic data operation is three requests, the count typed at Start', () => {
+    expect(afterApproveLines(r)[1]).toMatch(/^Three requests, each by its own button\. Deploy and count first: .*nothing is written\. Then Start: you type the count, 1,240, and the batch job starts; .* Then Check results, once the batch job's email arrives\.$/);
+  });
+  test('backupRetakenLine: a data operation resent at a count says its backup was retaken', () => {
+    expect(backupRetakenLine(dataop(), { ...done, pass: true, count: 47 })).toBe('Sent again at count 47, so the backup was retaken: the run backed up every record selected then, just before the write, and the undo restores from that latest backup.');
+    // Review (s8): until the run passes it may still stop before the backup, so the line says it retakes it.
+    expect(backupRetakenLine(dataop(), { ...done, count: 47 })).toBe('Sent again at count 47: this run retakes the backup of every record selected then, just before the write, and the undo restores from that latest backup.');
+    expect(backupRetakenLine(dataop(), { consumed_at: new Date().toISOString(), count: 47 })).toMatch(/^Sent again at count 47: this run retakes the backup/);
+    expect(backupRetakenLine(dataop(), done)).toBeNull();
+    expect(backupRetakenLine(precheck(), { ...done, count: 47 })).toBeNull();
+  });
+  test('checkResultsGone: a passed Check results marks the class (with its test) and the Id file gone, each on its own', () => {
+    const cr = (found, over = {}) => ({ ...done, pass: true, found, ...over });
+    const outcome = { job: { id: '7075g00000XyZ12AAB', started_at: '2026-12-04T10:00:00Z' }, id_file: 'left' };
+    expect(checkResultsGone(r, cr({ removed: ['GiftFix', 'GiftFixTest'], id_file: 'deleted' }))).toEqual({ class: true, id_file: true });
+    expect(checkResultsGone(r, cr({ removed: ['GiftFix'], id_file: 'left' }))).toEqual({ class: false, id_file: false });
+    expect(checkResultsGone(r, cr({ removed: ['GiftFix', 'GiftFixTest'], id_file: 'deleted' }, { pass: false }))).toEqual({ class: false, id_file: false });
+    expect(checkResultsGone(r, null)).toEqual({ class: false, id_file: false });
+    // The lines: both left before Check results; after a partial one, only what failed.
+    expect(classKeptLine(r, outcome)).toMatch(/^temporary class GiftFix and its test class are still in production/);
+    expect(idFileLeftLine(r, outcome)).toMatch(/^the Id file dataop-ids:GiftFix:/);
+    const partial = cr({ removed: [], id_file: 'deleted' });
+    expect(classKeptLine(r, outcome, partial)).not.toBeNull();
+    expect(idFileLeftLine(r, outcome, partial)).toBeNull();
+    const whole = cr({ removed: ['GiftFix', 'GiftFixTest'], id_file: 'deleted' });
+    expect(classKeptLine(r, { ...outcome, class_kept: { name: 'GiftFix', why: 'stopped' } }, whole)).toBeNull();
+    expect(idFileLeftLine(r, outcome, whole)).toBeNull();
   });
 });

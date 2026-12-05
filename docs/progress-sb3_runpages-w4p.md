@@ -8,7 +8,17 @@ Build thread under the Switchboard 3.0 Project. alfred-v5 only; the switchboard 
 | s2 | build all three with tests: queue backstop SQL (pending, not queued), runner retry, D10 | 25m | | done, not committed |
 | s3 | claim, number the migration (268), live md5 against 267, count queued multi undos | 5m | db:fn:switchboard_queue_run_request, db:deploy, db:migration:268 | done |
 | s3b | write 268_multi_undo.sql, NNN to 268 in the test, delete the _pending_ file, queue both, deploy switchboard-runner | 15m + approvals | the same, held from s3 | done; SQL queued, not yet approved |
-| s4 | follow-ups: the test result, claims released after the Checkpoint, the guard's false positive | 5m | | |
+| s4 | follow-ups: the test result, claims released after the Checkpoint, the guard's false positive | 5m | | not run as its own step: the Checkpoint (8b6c4d5) released the db: claims; the 268 test result is read in s6 |
+| s5 | 7b.1 read-only plan; contract saved as docs/7b-run-contract.md | 15m | | done |
+| s6 | request contract: runContract.js, the queue and correct tools, undo_of.request_id required, migration draft (_pending_) | 4 turns | | done, not committed; SQL drafted, not queued |
+| s7 | run pages: SOQL in full, per-row file, check mode, rehearsal set-up, logic declaration and scope, option B retype, Check results (consume_run_link's p_mode, drafted in the _pending_ request file) | 4 turns | | done, not committed (s7 stopped at the plan guard for switchboard_runs; s7b finished it); SQL drafted, not queued |
+| s8 | code review page (helper diff, full commit), /rerun refuses logic, C3 (retired kinds out of every layer), migration draft | 4 turns | | done as run tags s9 and s9b, not committed; SQL drafted, not queued |
+| s9 | database step (run tag s10): request and review/C3 migrations, tests 2 and 4; deploy mcp, switchboard-run-pages, switchboard-runner | 3 turns + approvals | db:fn:switchboard_queue_run_request, db:fn:switchboard_correct_run_request, db:fn:switchboard_consume_run_link, db:fn:switchboard_retry_run, db:fn:switchboard_run_preview, db:fn:switchboard_issue_link, db:fn:switchboard_record_code_review, db:fn:switchboard_record_code_diff, db:fn:switchboard_record_run_outcome, db:table:switchboard_code_reviews, db:table:switchboard_run_requests, db:deploy | |
+| s10 | reads by link: {label, soql} queries, labels, the sb_setup level removal (tool, ApprovePage, runner, skills), migration draft; built and committed, not deployed | 3 turns | | |
+| s11 | database step: reads migration and test 3; deploy mcp, switchboard-runner; held for the hub | 2 turns + approvals | db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_take_sf_result, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log, db:table:switchboard_actions, db:deploy | |
+| s12 | follow-ups: the hub's answers on names, test runs, review fixes | 1 turn | | |
+| s13 | follow-ups: end-to-end with 7b.2 once it lands (pages, reads, review diff) | 1 turn | | |
+| s14 | close: skills and docs settled, Finish | 1 turn | | |
 
 ## The three fixes
 
@@ -69,6 +79,304 @@ Lines confirmed at 6e658f4. All files and db items free.
   an undeclared deploy target). Not retried; the deploy command went through as declared.
 - db:fn:switchboard_queue_run_request, db:deploy and db:migration:268 stay held until the Checkpoint.
 
+## 7b.1: the alfred-v5 side of phase 7b's run contract
+
+The contract is docs/7b-run-contract.md (approved Dec 4, saved verbatim in s5). It is the single source for this thread
+and the switchboard 7b.2 thread; nothing in it changes without the hub (switchboard3_design-g2x). Main since 8b6c4d5:
+only docs/history/progress-prod_addlink-r8n.md (83ae77d); nothing touching 7b.1's files.
+
+### Field mapping (proposed -> today; K = keep today's name, N = new)
+
+| Contract | Today | Plan |
+|---|---|---|
+| selected_by.kind soql | kind filter + selected_by.text; SOQL only in details.queries "records"/"sandbox records" (RC 1174-1176, 1436-1457); AND-only grammar filterQueryProblem (RC 1196-1246) | N kind soql with selected_by.where; filter, filterQueryProblem and the records queries removed |
+| selected_by.object | operation.object | K operation.object (multi, logic and every page read it); selected_by.object accepted only if equal |
+| selected_by.expected_count | counts.expected (total_count, the fingerprint, the typed count) | K counts.expected |
+| selected_by.why | selected_by.text | K text |
+| selected_by.ids / ids_file | kind ids, text only; no cap in this layer (200 only in retired sf_datawrite) | N ids [..] and ids_file {path, sha256, count} |
+| selected_by file for update | FILE_SELECT_KINDS insert, upsert, multi (RC 1179) | K kind file; update added, with values.per_row |
+| values.one {fields} | operation.field + operation.value, one each (RC 288, 1316; Q 698-701) | N operation.values.one.fields, null blanks; field and value removed |
+| values.per_row {file, columns, sha256} | operation.file + operation.file_sha256 (upsert, insert) | N operation.values.per_row {file, columns, sha256} |
+| batch_size | none; class.input ids or search set by LOGIC_IDS_MAX 50,000 (RC 54; Q 226; C ~955) | N batch_size {size 1-200, why}; K class.input (ids = Id file, search = the class's own query), chosen by diagnosis, the 50,000 rule removed |
+| check read_back / separate | none; read_back is a step code; logic compares with predicted | N check {mode read_back} or {mode separate, query, reason} (the word also names a page and a check result: different keys, flagged) |
+| rehearsal setup, test_records, expect | steps create_test ... delete_test/keep_test; sandbox_text; logic predicted.test_records | N rehearsal {setup, test_records, expect}; K step codes, keep_test_records, predicted (logic values) |
+| logic declaration | operation.fields (one object's fields) | N operation.writes [{object, operation insert/update/delete, fields}]; operation.fields removed |
+| undo_of.request_id required | optional everywhere (RC 1459-1464; Q 458-460) | required on every undo page, in RC, the tool and Q |
+| custom-undo path | nothing in alfred-v5 (UNDO_LEVELS standard, backup_only, none) | nothing to remove here (7b.2); undo pages only for update and insert |
+| /rerun refuses logic | page only (D10); consume_run_link rerun branch (263:1040-1056) refuses nothing by kind | refused in consume_run_link |
+| option B retype | count must equal total_count (263:929-930); resend only after a run that never started | retry_run takes p_count after a stop before the write; outcome.stopped.fresh {count, inside_tolerance} from 7b.2 |
+| logic Check results | separate check page (job_state, compare_records, find_temp_code) | N phase 3 of the logic request: p_mode check_results; remove_temp_code stays as the fallback |
+| reads {label, soql} 1-10 | structured single read or queries[] with level, object, count/fields, filters, group_by; no SOQL anywhere | N payload {alias, production, queries [{label, soql}]}; every level key removed |
+
+### Steps, files and database items
+
+- s6: update src/switchboard/runs/runContract.js, runContract.test.js, supabase/functions/_shared/tools/switchboard-runs.ts,
+  switchboard-runs.test.mjs, supabase/functions/mcp/index.ts (queue and correct descriptions 3662-3718),
+  mcp/index.test.mjs; create supabase/migrations/_pending_sb3_runpages-w4p_7b_request.sql (queue and correct functions),
+  supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql. No db items.
+- s7: update src/switchboard/runs/RunPage.jsx, RunPage.test.jsx, simulation.js, simulation.test.js, liveSource.js,
+  liveSource.test.js, LiveRunRoute.jsx, LiveRunRoute.test.jsx, pageMarks.test.jsx, allows.test.jsx, pretend.test.jsx,
+  runEnd.test.jsx, runContract.js and its test (view helpers), supabase/functions/switchboard-run-pages/core.ts,
+  core.test.mjs, and the _pending_ request migration and test 2 (Check results is a new p_mode in
+  switchboard_consume_run_link, 263's body). No db items.
+- s8: update src/switchboard/runs/CodeReviewPage.jsx, CodeReviewPage.test.jsx, codeDiff.js, codeDiff.test.js,
+  switchboard-runs.ts and its test (review tool), switchboard-runner core.ts, core.test.mjs, index.ts (code diff route,
+  retired kinds), switchboard.ts and its test (retired tools), ApprovePage.jsx and its test (retired renderers),
+  salesforce-workflow SKILL.md; create supabase/migrations/_pending_sb3_runpages-w4p_7b_review_c3.sql,
+  supabase/tests/sb3_runpages-w4p/4_review_rerun_c3_test.sql. From s7b's review, in the runner: keep
+  result.check_results on a Check results run, and refuse an sf_run whose phase it doesn't know.
+- s9: number and queue the request and review_c3 migrations and tests 2 and 4; deploy mcp, switchboard-run-pages,
+  switchboard-runner. db:fn:switchboard_queue_run_request, switchboard_correct_run_request, switchboard_consume_run_link,
+  switchboard_retry_run, switchboard_run_preview, switchboard_issue_link, switchboard_record_code_review (and a new
+  switchboard_record_code_diff), db:table:switchboard_code_reviews, switchboard_run_requests, db:deploy. The request
+  migration patches live bodies under an md5 guard: if the drift check finds either function changed, re-plan.
+- s10: update supabase/functions/_shared/tools/switchboard.ts, switchboard.test.mjs, supabase/functions/mcp/index.ts,
+  mcp/index.test.mjs, src/switchboard/ApprovePage.jsx, ApprovePage.test.jsx, ApproveFixture.jsx,
+  supabase/functions/switchboard-runner/core.ts, core.test.mjs, index.ts (route comments),
+  .claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md, and the sb_setup level removal;
+  create supabase/migrations/_pending_sb3_runpages-w4p_7b_reads.sql, supabase/tests/sb3_runpages-w4p/3_reads_test.sql.
+  Built and committed, not deployed.
+- s11: number and queue the reads migration and test 3; deploy mcp, switchboard-runner; held for the hub.
+  db:fn:switchboard_sf_read_payload_ok, switchboard_take_sf_result, db:table:switchboard_sf_results (drop
+  production_full_data), switchboard_sf_read_log (level check), switchboard_actions (the sf_read constraint), db:deploy.
+- s12 to s14: follow-ups; progress file and skills; Finish.
+
+claims.cmd check (s5): every file and db item free or already this thread's; no conflicts, nobody waiting.
+
+### Limits added (each refuses only a malformed request, never an approved operation's size or shape)
+
+- selected_by.where: 1 to 90,000 characters, no SELECT, FROM, LIMIT or ORDER BY clause of its own (the code adds them).
+- selected_by.ids: each a 15 or 18 character Salesforce Id, no repeats, at most 10,000 inline (more goes in ids_file).
+- ids_file and per_row: sha256 64 hex; per_row columns start with Id, 2 to 100 columns, no repeats.
+- values.one.fields: 1 to 100 fields, API-name shaped.
+- batch_size: a whole number 1 to 200, with why (1 to 300 characters).
+- check separate: query starts with SELECT, at most 20,000 characters; reason 1 to 300 characters.
+- rehearsal: test_records starts with SELECT; setup at most 10 steps, each {insert: {object, file, sha256}}; expect
+  names at least one TEST record.
+- operation.writes: 1 to 20 entries, operation insert, update or delete, fields 1 to 100 for insert and update, none
+  for delete; no repeated {object, operation}.
+- undo_of.request_id required: blocks an undo naming only a run tag.
+- /rerun refuses a logic run.
+- Reads: 1 to 10 queries; label 1 to 60 characters, unique; soql starts with SELECT, at most 20,000 characters; payload
+  at most 100,000 characters.
+- Code diff: at most 2 MB, recorded once per review, its commit the review's.
+
+### What stops working in alfred-v5 until 7b.2 lands
+
+Every run page end to end (the helper can't run soql selection, values, check, rehearsal, writes, batch_size, Check
+results or option B), every read by link (the helper builds SOQL from the old structured payload today), and the code
+review page (no diff until the helper sends one). The simulations, sql, git, sf_check, sb_setup, sf_dataquery, deploys
+and tests keep working. No client run happens before 7b.3.
+
+## s6 (sb3_runpages-w4p-s6-h3n9): request contract
+
+- Contract sections 1-5, section 7's request fields (writes, class.input, batch_size) and section 8's undo_of.request_id,
+  in the same words in runContract.js, the tool (via runContract.js) with the MCP descriptions, and the SQL. Gone: the
+  structured filter, the 50,000 rule, operation.field, operation.value, operation.fields.
+- SQL (_pending_ file, not queued): switchboard_where_own_clause and switchboard_run_request_shape_problem (new), then
+  queue and correct patched in place: each reads its live body, checks its md5 (queue c7cc2f59..., correct c6f7c9a9...,
+  the bodies of 268 and 267, confirmed live), applies replacement pairs that must each match once, and recreates it.
+  So the result is 268's body plus only the listed changes; s9 can expand it into full bodies if preferred.
+- Test 2: one result row, from a block that undoes itself; accepted, refused, correction and WHERE cases. Run with
+  --test in s9, after the migration.
+- Not built as written: a logic pre-check selecting by ids still counts with count_filter; a values.per_row change in a
+  correction is refused as a new pre-check; a data operation's rehearsal must equal its pre-check's.
+- Expected failures until s7: simulation.test.js and RunPage.test.jsx (61 tests), the scenarios' old shapes.
+- Cold review fixed: values compared as sent (strip_nulls hid a blanked field), a value edit can't change which fields
+  it names, no selection refused in SQL, every undo needs request_id (JS too), a check compares values, 268's two undo
+  texts in runContract's words, test_records' 20,000 cap dropped (not in the plan), two description lines corrected.
+  Kept as part of the contract's shapes: writes' fields none twice, ids with class.input search refused, values.one
+  not with a file, expect's key_field an API name.
+- Test 2 has no queue-side case for a dataop whose values differ from its pre-check's by a null only (it needs a passed
+  pre-check); check it by hand in s9 if wanted.
+
+## s7 and s7b (sb3_runpages-w4p-s7-p5d2, -s7b-k9w4): run pages, option B, Check results
+
+- Run pages show contract sections 1 to 8: the WHERE in full, ids inline or ids_file (path, count, checksum),
+  values.one (null shown as "blank"), values.per_row (file, columns, rows, checksum), the check mode (separate: query
+  and reason), the rehearsal (set-up, test_records, expect), a logic run's writes, batch_size scope line and
+  class.input, and undo pages naming the request they undo (runContract.js view helpers, RunPage.jsx).
+- Option B: a data operation that stopped before its write shows outcome.stopped.fresh; Alex types that count and
+  the page posts resend with count (liveSource retryCount, core.ts), switchboard_retry_run(p_count).
+- Check results: on a logic dataop whose run ended with its job, the page offers Check results (core.ts route
+  check-results, consume p_mode check_results) and shows that run and what it found (preview check_results). The
+  removal page stays as the fallback. The stopped logic scenario now offers Check results too.
+- SQL (_pending_ file, not queued), rewritten as full bodies as Alex decided in s6: the md5 guard covers all five
+  replaced functions (queue 268, correct 267, consume and retry 263, preview 260); helpers as s6; consume with
+  check_results; retry dropped and created with p_count (callers: switchboard-run-pages only); preview with
+  check_results; comments; a smoke check that undoes itself; conformance. queue and correct are s6's patched bodies,
+  checked equal line for line.
+- Test 2: new sections k (consume check_results: refused before the job, queues with phase, preview, one at a time,
+  none after a pass, retry never takes it) and f (retry count: not after records changed, wrong count, no count as
+  before, the fresh count resends with payload.count, once per stop, check_results only on logic). Run with --test in s9.
+- Scenarios moved to the new shapes; new: precheck-soql, precheck-ids-file, precheck-rehearsal-setup, dataop-per-row,
+  dataop-check-separate, dataop-stopped-fresh, dataop-stopped-fresh-outside, pretend-precheck-logic-writes,
+  pretend-logic-check-results, pretend-logic-check-results-done.
+- Not built as written, or left for 7b.2 and the hub:
+  - s6's three limits stand: a logic pre-check selecting by ids still counts with count_filter; a values.per_row
+    change in a correction needs a new pre-check; a data operation's rehearsal must equal its pre-check's.
+  - Check results' findings travel in that run's result.check_results (shape proposed to the hub: job {status,
+    batches_done, batches, errors}, read_back {checked, matched}, removed [names], id_file); the runner files the run
+    as "other" and records no outcome, because the request's outcome belongs to the write's run.
+  - The logic data operation's own steps still list read_back, remove_class and delete_id_file; moving them to Check
+    results is 7b.2's (the helper) or the module's to decide.
+  - The helper must act on payload.phase check_results and payload.count (7b.2); until then neither runs end to end.
+- Cold review (s7b) fixed: a resend at a typed count now passes consume's write gates again (checks in use, code and
+  class commits reviewed); the count is taken only with changed 0 and fresh.inside_tolerance given; test k's job is
+  record_run_outcome's shape; k6 now has a stuck Check results action newest, so it can fail; f3b and f3c added;
+  the count is capped at 999,999,999 in core.ts; a header comment corrected.
+- Carried to s8 (runner, in s8's scope): keep result.check_results on a Check results run (the runner's result
+  whitelist drops it today, so found never reaches the page), and refuse at pickup an sf_run whose phase the runner
+  doesn't know, so a helper older than 7b.2 can't run the logic write again as "Check results".
+- For the hub: where the batch job's Id lives (record_run_outcome's job is {batches_done, batches, errors}); whether
+  a passed Check results should mark the class and Id file gone on the request, so the page stops saying "left" and
+  no removal page is queued; and how option B's resend passes "records match the backup" when the count moved.
+- s9: deploy switchboard-run-pages only after the request migration is applied (resend always sends p_count).
+
+## s8: the three logic phases, option B, Check results marks gone, Alex's fixes
+
+New step order (Alex, s8):
+- s8: this step.
+- s9: the review page (section 11), /rerun refusing a logic run, C3, and the runner (refuse an unknown phase, pass
+  result.check_results and result.deploy_count through, write outcome.job; switchboard_record_run_outcome accepting
+  job {id, started_at}; the mcp index.ts logic step description).
+- s10: the database step for the request and review/C3 migrations; deploy mcp, run-pages and switchboard-runner.
+- s11: reads by link and the sb_setup level removal; built and committed, not deployed.
+- s12: the reads migration and deploy, held for the hub.
+- s13 and s14: follow-ups.
+
+Done:
+- Phases (contract 7): a logic data operation's page offers Deploy and count first (route deploy-count, consume
+  p_mode deploy_count, an sf_run with phase deploy_count, the link left unused, one at a time), shows its code checks
+  (the commit on GitHub, the class, its -meta.xml) PASS/FAIL and the count, then Start (Approve, the typed count must
+  equal the request's), then Check results (needs outcome.job.id). consume refuses Start until the link's newest
+  Deploy and count passed (a plain simulation excepted). The preview carries deploy_count; run never is one.
+- Steps by phase: deploy (still_match_backup, login_can_write, automation_unchanged, validate_class, deploy_class,
+  confirm_reviewed_code, count_ids or count_search), start (type_count, upload_ids for ids, write), check (read_back,
+  remove_class, delete_id_file for ids, save_results). count_ids is new. A proposal to 7b.2.
+- Option B: after a resend at a count the page says the backup was retaken; the undo names the latest backup.
+- Check results marks gone per item (switchboard_check_results_gone, runContract checkResultsGone): the class only
+  with its test class, the Id file only when deleted; a job with an id now counts as the class left until then.
+- Fixes a to e: each write described by its own object and operation; reads and writes name every object (and the
+  set-up's inserts in the sandbox); a set-up's rehearsal steps name its inserts and end with the TEST-records delete;
+  an ids logic pre-check has no check_search_count; no sf commands on the pages.
+- Scenarios: pretend-logic-deploy-waiting, -deploy-passed, -code-check-failed, -count-moved, -started,
+  -check-results-partial, dataop-resent-new-count; changed: pretend-precheck-logic(-writes), pretend-dataop-logic-ids,
+  pretend-logic-check-results(-done).
+- Test 2: k1b (a job with no id), d1 to d8 (Deploy and count), g1 to g3 (gone), comments and grants. Not run (s10).
+- Limits: the runner still drops result.deploy_count and result.check_results and writes no outcome.job, and
+  record_run_outcome takes the old job shape (s9). switchboard-runs.test.mjs fails 2 tests on its old logic step
+  order: outside s8's scope, fixed in s9.
+- Cold review (s8) fixed: Start needs every code check passed and the count found equal to the request's, in consume
+  (test d5c) and on the page; a plain simulation goes straight to Start; the backup line says "retakes" until the
+  resent run passes; after a passed Check results the class-left line points at the removal run; a Check results that
+  finished with no pass is offered again; three comments corrected.
+- For the hub (review finding 1): Deploy and count deploys the class but records no outcome, so if Start never
+  follows (a moved count, a failed check, Alex walks away) the class is in production with no removal page possible.
+  Either the runner records class_kept as the outcome for a Deploy and count that deployed, or the still-left rule
+  counts such a run. Not built.
+- Review notes kept: fixes b and c live in the simulation manifest; the live manifest is the module's, so they reach
+  live pages only when the module matches. Gone names compare case-sensitively (fails safe: left).
+
+## s8b: Alex's test of s8, and hub m4
+
+- Item 1: pretend-logic-started's Start run never ended and had no outcome, so no job line and no Check results. Now
+  Start ends with outcome.job {id, started_at} (the batch job runs on in Salesforce): "Batch job <id>, started
+  <time>" and Check results offered.
+- Item 2: "What the run did" takes the Check results run: "Id file: deleted, by Check results" once a passed one
+  deleted it, and a new class line (still in production, or removed with its test class, by Check results); the
+  request's "Temporary code in production" line too.
+- Item 3: "After you approve" on a logic data operation names the three requests; the count is typed at Start.
+- Item 4: each code check worded by its result (matches / doesn't match; on GitHub / not on GitHub).
+- Hub m4: switchboard_deploy_count_deployed(uuid): a Deploy and count run reported deploy_count.deployed true and no
+  outcome is recorded. The queue takes a removal page then with no outcome, and the class-left rule in queue, consume
+  and retry counts it. The page says the class is in production (run-class-deployed) until an outcome is recorded.
+  Any such run counts, not only the newest (a later one that stopped before deploying leaves the class there).
+  deploy_count.deployed is a shape proposal to 7b.2. New scenario pretend-remove-temp-code-after-deploy; test 2
+  section m.
+- Cold review (s8b) fixed: once a removal page removed the class, consume refuses Deploy and count and Start on that
+  logic request (a redeploy would read as removed, and Start would run without its class; test m6); the deployed
+  line says "until removed" (the page can't see removal pages) and follows logicPhase (Start offered or not);
+  comments corrected.
+- For 7b.2: every Start that stops with the class deployed must record class_kept; once any outcome is recorded the
+  deploy rule no longer counts.
+
+## s9 and s9b (sb3_runpages-w4p-s9-n6h1, -s9b-q4r8): code review page, /rerun, C3, the runner's phases
+
+- Code review (section 11): new _pending_ review_c3 file (commit_full, base_commit, diff, diff_sha256, diff_at on
+  switchboard_code_reviews; reviewed needs the diff; record_code_review takes commit_full and notes {path, line}, no
+  file text; new switchboard_record_code_diff, service_role only). Runner: code_diff items in /pending and POST
+  /code-diff. The preview (request file) returns commit_full, base_commit, diff, diff_at. The page parses the helper's
+  patches, shows the full commit and "Waiting for the desktop helper's diff" with Reviewed off.
+- /rerun refuses a logic run (consume, request file; test 2 r1). C3: issue_link refuses sf_dataop, sf_datawrite and
+  sf_read_prod_data; their tools, renderers and runner kinds are gone; sf_dataquery stays.
+- Runner: deploy_count and check_results pass through on their own phase; Start's write.job {id, started_at} reaches
+  record_run_outcome; a phase the helper doesn't list is refused at pickup. Skill version 2026-12-04a.
+- Slips a, b, c: idFileLeftLine; the removal page's reads/writes and type_count (simulation manifest; the live words
+  come from the module's manifest, 7b.2).
+- Cold review fixed: queue, correct, consume and retry take a logic run's review only with commit_full and the diff
+  (pre-s9 reviews must be recorded again), and the code_review evidence carries commit_full; a note off a changed line
+  is shown apart, not refusing the page; a diff with no files is refused; started_at must be a real date; the MCP
+  text gives the phase order and says still_left can be stale after Check results; sf_read_prod_data in
+  RETIRED_LINK_KINDS.
+- Not fixed (out of scope or later): switchboard-run-pages' /review doesn't refuse Reviewed without a diff itself
+  (the constraint does, as a generic error); retired sf_dataop/sf_datawrite actions left consumed are never timed out
+  (a one-off repair if any exist); the /pending code_diff item's repo can be null (review.repo isn't required);
+  still_left isn't recomputed after Check results; test 4's c1/c2 read function bodies rather than issuing links.
+
+## s10 (sb3_runpages-w4p-s10-j8m5): database step, first half
+
+- s9b tested and accepted by Alex (all six scenarios).
+- Drift check: HEAD, main and origin/main are all 83ae77d; the last sync (Dec 4 06:44) brought only
+  docs/history/progress-prod_addlink-r8n.md. Nothing touches a function or table either file changes; main's newest
+  migration is 268.
+- Claimed: db:fn (13: where_own_clause, run_request_shape_problem, check_results_gone, deploy_count_deployed,
+  queue_run_request, correct_run_request, consume_run_link, retry_run, run_preview, issue_link, record_code_review,
+  record_code_diff, record_run_outcome), db:table (code_reviews, run_requests, run_links, actions, runs), db:deploy.
+- Numbered: 269 = supabase/migrations/269_7b_review_c3.sql, 270 = supabase/migrations/270_7b_request.sql (claimed
+  db:migration:269, 270). Not written yet.
+- md5, live against each guard: all eight match (issue_link 227, record_code_review 250, record_run_outcome 264,
+  queue_run_request 268, correct_run_request 267, consume_run_link 263, retry_run 263, run_preview 260). The five new
+  functions and the five new code_reviews columns don't exist yet.
+- Carry to s13: the removal page's count step says "less any find_kept_class found already gone" (an internal step
+  name), and its first steps read "Find kept class." and "Validate removal."; both need plain words.
+
+## s10b (sb3_runpages-w4p-s10b-f3k7): database step, second half
+
+- Written: 269_7b_review_c3.sql and 270_7b_request.sql from the _pending_ files. diff against each shows only the
+  self-references (269: lines 1, 6-7, 25; 270: line 1). Both end with their self-undoing smoke check, then
+  `select public.platform_check_conformance()`. Both _pending_ files deleted.
+- Tests 2 and 4: line 1 names 270 and 269.
+- Queued, in run order (queued, not applied):
+  1. 03a39a0d-6f1e-4c20-a0b6-9e6e1112860c: migration 269 (code_reviews' diff columns, record_code_diff, three replaced).
+  2. db603b66-af6a-4579-b914-880e471377ec: migration 270 (four helpers, five request functions replaced).
+  3. 24d7da84-7ec5-44ff-ad0c-9e5fbb2edd8e: test 4, --test.
+  4. e61487ba-2ae2-40f7-9891-cc98cea457a2: test 2, --test.
+- All db: claims and db:deploy still held, for s10c.
+
+## s10c (sb3_runpages-w4p-s10c-v6t1): test fixes
+
+- Alex approved 269 and 270: both applied, smoke checks passed, CONFORMANT. Both tests failed on defects in the tests.
+- Test 4, c2_dataquery_stays: it searched issue_link's body for "sf_dataquery", which 269's own comment names. It now
+  checks behaviour: a minimal valid sf_dataquery (242's payload check) in project w4p-s9-c2 is not refused as retired.
+- Test 2: m6's setup wrote the removal page's outcome alone, against 254's outcome_whole. It now gives that page its
+  own link, finished action and run, and sets outcome, outcome_run_id and outcome_recorded_at together. No check's
+  expectation changed.
+- Queued (--test): test 4 2c86dd69-b471-460d-9a77-2f8e50670d06, then test 2 43411b34-abb4-4fdf-85c5-e9d3ac1a2249.
+- All db: claims and db:deploy still held. The deploy is s10d.
+
+## s10d (sb3_runpages-w4p-s10d-q3h8): deploy, and c2's payload
+
+- Test 2 passed 89 of 89. Test 4 passed 31 of 32: c2's sample sf_dataquery lacked payload.org_type, which the guard requires on insert.
+- Alex confirmed at 16:49 that no client run or work session was open. main is in HEAD.
+- Deployed, in order: mcp, switchboard-run-pages and switchboard-runner, each "Deployed Functions.".
+- POST /queue on switchboard-runner with no key answers 401.
+- Function tests: 429 of 429 pass (switchboard-runs 30, switchboard 109, mcp index 55, run-pages core 22, runner core 213).
+- c2: org_type "production" added. Every live insert-time check was read (the constraints, the guard's sf_dataquery
+  lines, and switchboard_dataquery_payload_ok as 244 left it), and the sample meets each one. What c2 checks is unchanged.
+- Queued test 4 (--test): 1e80abd7-5849-405e-aee7-a3cb3c1ee52e.
+- All db: claims and db:deploy still held. The Checkpoint is next.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -77,13 +385,25 @@ Lines confirmed at 6e658f4. All files and db items free.
 | s2 (to the report) | 15:07:07 | 15:19:49 | 12m 42s |
 | s3 (to the report) | 16:37:01 | 16:38:08 | 1m 07s |
 | s3b (to the report) | 19:58:39 | 20:03:24 | 4m 45s |
+| s5 (to the report) | 06:44:31 | 06:50:48 | 6m 17s |
+| s6 (to the report) | 07:10:41 | 07:47:06 | 36m 25s |
+| s7 (to the plan guard stop) | 07:56:03 | 08:23:04 | 27m 01s |
+| s7b (to the report) | 12:46:18 | 12:59:36 | 13m 18s |
+| s8 (to the report) | 13:15:18 | 13:46:56 | 31m 38s |
+| s8b (to the report) | 14:09:45 | 14:20:46 | 11m 01s |
+| s9b (to the report) | 14:46:30 | 15:21:19 | 34m 49s |
+| s10 (to the report) | 16:10:57 | 16:12:16 | 1m 19s |
+| s10b (to the report) | 16:19:05 | 16:33:03 | 13m 58s |
+| s10c (to the report) | 16:43:45 | 16:45:05 | 1m 20s |
+| s10d (to the report) | 16:49:40 | 16:51:49 | 2m 09s |
 
 ## Next step's scope
 
-s4 (sb3_runpages-w4p-s4), after Alex approves 268, the test runs and the Checkpoint is done:
-- create: nothing
-- update: docs/progress-sb3_runpages-w4p.md
-- delete: nothing
-- deploy: nothing
-- SQL: none (read-only: the test run's result, and the live comment on switchboard_queue_run_request)
-- Estimated run: 5m
+The Checkpoint, once test 4 passes. Alex runs gitpush in Checkpoint mode for this worktree, with these paths: everything deployed or applied from s6 to s10d, so main matches what is live. It releases every db: claim and db:deploy. Then s10e checks with `claims.cmd status` that they went.
+- Migrations: supabase/migrations/269_7b_review_c3.sql, supabase/migrations/270_7b_request.sql
+- Tests: supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql, supabase/tests/sb3_runpages-w4p/4_review_rerun_c3_test.sql (1_multi_undo_test.sql is already in main, from 0e89d92)
+- Functions: supabase/functions/_shared/tools/switchboard-runs.ts, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/_shared/tools/switchboard.ts, supabase/functions/_shared/tools/switchboard.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, supabase/functions/switchboard-run-pages/core.ts, supabase/functions/switchboard-run-pages/core.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/switchboard-runner/index.ts
+- App: src/switchboard/ApproveFixture.jsx, src/switchboard/ApproveFixture.test.jsx, src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, src/switchboard/runs/CodeReviewPage.jsx, src/switchboard/runs/CodeReviewPage.test.jsx, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/codeDiff.js, src/switchboard/runs/codeDiff.test.js, src/switchboard/runs/liveSource.js, src/switchboard/runs/liveSource.test.js, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js
+- Docs and skill: docs/7b-run-contract.md, docs/progress-sb3_runpages-w4p.md, .claude/skills/salesforce-workflow/SKILL.md
+- Proposed gitcom message: "sb3_runpages-w4p 7b.1: run request contract (270), code review diff and C3 (269), run pages for Deploy and count, Start and Check results, code review page, /rerun refuses a logic run; mcp, switchboard-run-pages and switchboard-runner deployed"
+- s10e scope: create nothing; update docs/progress-sb3_runpages-w4p.md; delete nothing; deploy nothing; SQL none. Estimated run: 5m

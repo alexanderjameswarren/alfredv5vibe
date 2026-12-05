@@ -103,12 +103,21 @@ export function liveRunSource(token, preview, deps = {}) {
     // s51 (spec 17.30.5 B): a rerun that has finished (or never started) comes back as rerun_run, so the page can
     // show how it ended, the module's refusal before step 1 included; it is never the link's run.
     load: async () => ({ link_id: preview.link_id, request, sample: preview.sample ?? null, run: rerun ? null : preview.run ?? null,
-      rerun_run: rerun && !rerunPending ? rerun : null, outcome: preview.outcome ?? null }),
+      rerun_run: rerun && !rerunPending ? rerun : null, outcome: preview.outcome ?? null,
+      // 7b.1 s7 (contract 7): a logic run's Check results run, kept apart from the link's own run.
+      check_results: preview.check_results ?? null,
+      // 7b.1 s8: and its Deploy and count run, the first of its three.
+      deploy_count: preview.deploy_count ?? null }),
     // The page asks at open, on Check again and at the click (Q9); the click sends the newest answer.
     checkDesktop: async () => { desktop = await ask(); return desktop; },
     approve: async () => ({ sent: true, ...(await call('approve', { ...clickBody(), count: approveCount(preview) })) }),
     rerun: async () => ({ sent: true, rerun: true, ...(await call('rerun', clickBody())) }),
     resend: async () => ({ sent: true, resent: true, ...(await call('resend', clickBody())) }),
+    // 7b.1 s7: option B (contract 6), the count Alex typed, which switchboard_retry_run checks against the fresh count.
+    retryCount: async (count) => ({ sent: true, resent: true, ...(await call('resend', { ...clickBody(), count })) }),
+    // Contract 7: the logic run's first and third requests.
+    deployCount: async () => ({ sent: true, deploy_count: true, ...(await call('deploy-count', clickBody())) }),
+    checkResults: async () => ({ sent: true, check_results: true, ...(await call('check-results', clickBody())) }),
     cancel: async (reason) => {
       const out = await call('cancel', { token, reason: String(reason ?? '') });
       return { ...out, cancelled: true, reason: out.reason ?? '' };

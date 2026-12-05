@@ -256,6 +256,10 @@ export const recordSwitchboardCodeReviewTool = defineTool({
     for (const k of ["status", "acknowledged", "acks", "answers", "superseded_by"]) {
       if (k in review) throw fail(tool, `leave ${k} out: only Alex's answer on the review page sets it.`);
     }
+    // 7b.1 s9 (contract 11): the diff at commit_full is the desktop helper's (POST /code-diff), never Claude's.
+    for (const k of ["diff", "base_commit", "diff_sha256", "diff_at"]) {
+      if (k in review) throw fail(tool, `leave ${k} out: the desktop helper sends it, from git at commit_full.`);
+    }
     const problems = codeReviewProblems(review) as string[];
     if (problems.length) refuseProblems(tool, problems);
     return await call(tool, "recording the review", ctx.db, "switchboard_record_code_review", { p_request_id: requestId, p_review: review });

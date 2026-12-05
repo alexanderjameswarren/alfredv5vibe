@@ -58,7 +58,7 @@ test("the helper's old routes are gone (option A, s12): /evidence and /sample ar
 });
 
 test("no route works without a valid JWT of Alex's; nothing reaches the database", async () => {
-  for (const route of ["preview", "approve", "rerun", "resend", "cancel", "review"]) {
+  for (const route of ["preview", "approve", "rerun", "resend", "deploy-count", "check-results", "cancel", "review"]) {
     for (const headers of [{}, { authorization: "Bearer bad" }, { authorization: "Bearer other" }, { authorization: "good" }]) {
       const { deps, calls } = fakes();
       const { status, body } = await read(await handle(post(route, { token: TOKEN }, headers), deps));
@@ -140,6 +140,47 @@ test("resend reads the preview, calls switchboard_retry_run and keeps the link i
   assert.equal(body.line, `run ${LINK} resent`);
   assert.equal(body.simulated, false);
   assert.equal(body.pretend, false);
+  assert.equal(calls.rpc[1].args.p_count, null);
+});
+
+test("7b.1 s7 option B: resend with a retyped count passes p_count and says the count; a bad count is refused", async () => {
+  const { deps, calls } = fakes();
+  const { body } = await read(await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 38 }, asAlex), deps));
+  assert.equal(calls.rpc[1].args.p_count, 38);
+  assert.equal(body.line, `run ${LINK} resent at count 38`);
+  for (const count of [1.5, -1, "38", 1_000_000_000]) {
+    const { deps: d2, calls: c2 } = fakes();
+    assert.equal((await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count }, asAlex), d2)).status, 400);
+    assert.equal(c2.rpc.length, 0);
+  }
+});
+
+test("7b.1 s7 Check results: consume with p_mode check_results and no count; the line says check results", async () => {
+  const { deps, calls } = fakes();
+  const { status, body } = await read(await handle(post("check-results", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 9 }, asAlex), deps));
+  assert.equal(status, 200);
+  assert.deepEqual(calls.rpc.map((c) => c.fn), ["switchboard_consume_run_link"]);
+  assert.deepEqual(calls.rpc[0].args, { p_token: TOKEN, p_fingerprint: "fp", p_desktop: READY, p_count: null, p_mode: "check_results" });
+  assert.equal(body.line, `run ${LINK} check results`);
+  const sim = fakes({ rpcAsUser: async () => ({ data: { consumed: true, simulated: true, link_id: LINK, mode: "check_results", action_id: null }, error: null }) }).deps;
+  assert.equal((await read(await handle(post("check-results", { token: TOKEN, fingerprint: "fp", desktop: READY }, asAlex), sim))).body.line, `SIMULATION run ${LINK} check results`);
+  const { deps: d3, calls: c3 } = fakes();
+  assert.equal((await handle(post("check-results", { token: TOKEN }, asAlex), d3)).status, 400);
+  assert.equal(c3.rpc.length, 0);
+});
+
+test("7b.1 s8 Deploy and count: consume with p_mode deploy_count and no count; the line says deploy and count", async () => {
+  const { deps, calls } = fakes();
+  const { status, body } = await read(await handle(post("deploy-count", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 9 }, asAlex), deps));
+  assert.equal(status, 200);
+  assert.deepEqual(calls.rpc.map((c) => c.fn), ["switchboard_consume_run_link"]);
+  assert.deepEqual(calls.rpc[0].args, { p_token: TOKEN, p_fingerprint: "fp", p_desktop: READY, p_count: null, p_mode: "deploy_count" });
+  assert.equal(body.line, `run ${LINK} deploy and count`);
+  const sim = fakes({ rpcAsUser: async () => ({ data: { consumed: true, simulated: true, link_id: LINK, mode: "deploy_count", action_id: null }, error: null }) }).deps;
+  assert.equal((await read(await handle(post("deploy-count", { token: TOKEN, fingerprint: "fp", desktop: READY }, asAlex), sim))).body.line, `SIMULATION run ${LINK} deploy and count`);
+  const { deps: d3, calls: c3 } = fakes();
+  assert.equal((await handle(post("deploy-count", { token: TOKEN }, asAlex), d3)).status, 400);
+  assert.equal(c3.rpc.length, 0);
 });
 
 // s28: a pretend request (256) is a simulation carrying request.pretend; its lines start SIMULATION.

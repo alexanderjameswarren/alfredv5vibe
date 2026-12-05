@@ -609,7 +609,7 @@ test("pickup: a pickup_id goes to pickup_git, and to the helper pickup with its 
   const git = fakes({ pickupGit: async (...args) => (git.calls.args = args, PICKED) });
   await handle(helper("pickup", { pickup_id: PID }), git.deps);
   assert.deepEqual(git.calls.args, [USER, PID]);
-  const all = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop", "sf_dataquery", "sf_datawrite"];
+  const all = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataquery", "sf_run"];
   const h = fakes({ pickupHelper: async (...args) => (h.calls.args = args, { ...PICKED, kind: "sf_read" }) });
   const body = await (await handle(helper("pickup", { kinds: all, pickup_id: PID }), h.deps)).json();
   assert.deepEqual(h.calls.args, [USER, all, PID]);
@@ -668,7 +668,7 @@ test("pending: nothing approved or running is clear", async () => {
   const { deps, calls } = pendingFakes({ unpicked: [], picked: [] });
   const res = await handle(helper("pending"), deps, PENDING_NOW);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, clear: true, unpicked: [], unreported: [] });
+  assert.deepEqual(await res.json(), { ok: true, clear: true, unpicked: [], unreported: [], code_diff: [] });
   assert.equal(calls.pendingUser, USER);
   assert.deepEqual(calls.status, []);
   assert.equal(calls.finished, undefined);
@@ -684,7 +684,7 @@ test("pending: lists unpicked links and unreported runs with ids and kinds", asy
     picked: [
       { id: "r-git", kind: "git", project_code: "p-c", picked_up_at: ago(10), run_id: "run-1" },
       { id: "r-old", kind: "sb_setup", project_code: "sb-y", picked_up_at: ago(31), run_id: "run-2" },
-      { id: "r-dw", kind: "sf_datawrite", project_code: "p-d", picked_up_at: ago(120), run_id: null },
+      { id: "r-dw", kind: "sf_run", project_code: "p-d", picked_up_at: ago(120), run_id: null },
     ],
   });
   const body = await (await handle(helper("pending"), deps, PENDING_NOW)).json();
@@ -699,8 +699,9 @@ test("pending: lists unpicked links and unreported runs with ids and kinds", asy
     unreported: [
       { action_id: "r-git", run_id: "run-1", kind: "git", project_code: "p-c", picked_up_at: ago(10), stale: false },
       { action_id: "r-old", run_id: "run-2", kind: "sb_setup", project_code: "sb-y", picked_up_at: ago(31), stale: true },
-      { action_id: "r-dw", run_id: null, kind: "sf_datawrite", project_code: "p-d", picked_up_at: ago(120), stale: false },
+      { action_id: "r-dw", run_id: null, kind: "sf_run", project_code: "p-d", picked_up_at: ago(120), stale: false },
     ],
+    code_diff: [],
   });
   assert.deepEqual(calls.status, []);
 });
@@ -714,7 +715,7 @@ test("pending: only stale unpicked links left is clear; any unreported run block
   assert.equal(only.clear, true);
   assert.deepEqual(only.unpicked.map((e) => e.stale), [true, true]);
   // A pick past its 4-hour limit may still be running in the helper: it blocks.
-  const picked = [{ id: "r-old", kind: "sf_dataop", project_code: "p-d", picked_up_at: ago(241), run_id: "run-9" }];
+  const picked = [{ id: "r-old", kind: "sf_run", project_code: "p-d", picked_up_at: ago(241), run_id: "run-9" }];
   const running = await (await handle(helper("pending"), pendingFakes({ unpicked: stale, picked }).deps, PENDING_NOW)).json();
   assert.equal(running.clear, false);
   assert.equal(running.unreported[0].stale, true);
@@ -729,7 +730,7 @@ test("pending: the limits match the server's, strictly past them", async () => {
     picked: [
       { id: "r-30", kind: "git", project_code: "p-c", picked_up_at: ago(30), run_id: "run-1" },
       { id: "r-dq", kind: "sf_dataquery", project_code: "p-d", picked_up_at: ago(31), run_id: "run-2" },
-      { id: "r-dw", kind: "sf_datawrite", project_code: "p-e", picked_up_at: ago(240.5), run_id: "run-3" },
+      { id: "r-dw", kind: "sf_run", project_code: "p-e", picked_up_at: ago(240.5), run_id: "run-3" },
     ],
   });
   const body = await (await handle(helper("pending"), deps, PENDING_NOW)).json();
@@ -1316,29 +1317,74 @@ test("sf_read link: preview has kind and payload; approve only spends the link",
   nothingRan(calls);
 });
 
-// --- dataops_alfred-d4x: sf_dataop, the production data run by link only ---
+// --- The older helpers' kind sets. 7b.1 C3: sf_dataop and sf_datawrite are retired and never handed out ---
 
 const FIVE = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop"];
-const DATAOP_PAYLOAD = { alias: "cd-prod", repo: "C:\\Users\\Alex\\projects\\common-defense", plan: "dataops/fixc-plan.json",
-  stamp: "0".repeat(64), preflight_at: "2026-11-18T15:00:00Z", object: "Demo_Gift__c",
-  problem: "Forty-five gifts were saved without a link to their plan.", expected: 45, write: { kind: "bulk" },
-  rows: [{ label: "Gifts in the list with no plan link", before: 45, goal: 0 }] };
-const kindsFakes = () => fakes({ pickupHelper: async function (u, k) { this.args = [u, k]; return { ...PICKED, kind: "sf_dataop" }; } });
+const SIX = [...FIVE, "sf_dataquery"];
+const SEVEN = [...SIX, "sf_datawrite"];
+const EIGHT = [...SEVEN, "sf_run"];
+const SERVED = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataquery", "sf_run"];
+const kindsFakes = () => fakes({ pickupHelper: async function (u, k) { this.args = [u, k]; return { ...PICKED, kind: "sf_read" }; } });
+const RETIRED_SENTENCE = "This kind of run is retired; ask Claude to queue it as a run page.";
 
-test("pickup: only a helper naming all five kinds passes them on, so only it can be handed an sf_dataop", async () => {
-  const all = kindsFakes();
-  const body = await (await handle(helper("pickup", { kinds: [...FIVE].reverse() }), all.deps)).json();
-  assert.equal(body.action.kind, "sf_dataop");
-  assert.deepEqual(all.deps.args, [USER, FIVE]);
-  for (const kinds of [["git", "sf_check", "sb_setup", "sf_read"], ["git", "sf_check", "sb_setup"]]) {
-    const older = kindsFakes();
-    assert.equal((await handle(helper("pickup", { kinds }), older.deps)).status, 200, JSON.stringify(kinds));
-    assert.deepEqual(older.deps.args, [USER, undefined], JSON.stringify(kinds));
+test("7b.1 C3: HELPER_KINDS and LONG_PICK_KINDS no longer hold sf_dataop or sf_datawrite", async () => {
+  const core = await import("./core.ts");
+  assert.deepEqual([...core.HELPER_KINDS], SERVED);
+  assert.deepEqual(core.RETIRED_HELPER_KINDS, ["sf_dataop", "sf_datawrite"]);
+  for (const kind of ["sf_dataop", "sf_datawrite"]) {
+    assert.ok(!core.HELPER_KINDS.includes(kind), kind);
+    assert.ok(!core.LONG_PICK_KINDS.includes(kind), kind);
   }
 });
 
-test("pickup: sf_dataop with only some of the kinds is refused and picks nothing", async () => {
-  for (const kinds of [["sf_dataop"], ["git", "sf_dataop"], ["git", "sf_check", "sb_setup", "sf_dataop"], ["sf_read", "sf_dataop"]]) {
+test("7b.1 C3: every older helper's full set is still served, never with a retired kind", async () => {
+  for (const [kinds, want] of [
+    [SERVED, SERVED],
+    [EIGHT, SERVED],
+    [SEVEN, ["git", "sf_check", "sb_setup", "sf_read", "sf_dataquery"]],
+    [SIX, ["git", "sf_check", "sb_setup", "sf_read", "sf_dataquery"]],
+    [FIVE, undefined],
+    [["git", "sf_check", "sb_setup", "sf_read"], undefined],
+    [["git", "sf_check", "sb_setup"], undefined],
+  ]) {
+    const k = kindsFakes();
+    assert.equal((await handle(helper("pickup", { kinds: [...kinds].reverse() }), k.deps)).status, 200, JSON.stringify(kinds));
+    assert.deepEqual(k.deps.args, [USER, want], JSON.stringify(kinds));
+  }
+});
+
+test("7b.1 C3: a link of a retired kind is refused on every route, and nothing is spent or run", async () => {
+  for (const kind of ["sf_dataop", "sf_datawrite"]) {
+    const { deps, calls, action } = gitFakes();
+    Object.assign(action, { kind, payload: { alias: "cd-prod" } });
+    for (const [route, body] of [["preview", { token: TOKEN }], ["dry-run", { token: TOKEN }],
+      ["approve", { token: TOKEN, fingerprint: "fp-1" }], ["cancel", { token: TOKEN, reason: "no" }]]) {
+      const res = await handle(post(route, body, jwt()), deps);
+      assert.equal(res.status, 409, `${kind} ${route}`);
+      assert.equal((await res.json()).error, RETIRED_SENTENCE, `${kind} ${route}`);
+    }
+    assert.equal(calls.consumed.length, 0, kind);
+    nothingRan(calls);
+  }
+});
+
+test("7b.1 C3: a result for a picked sf_dataop or sf_datawrite is refused as no such picked action", async () => {
+  for (const kind of ["sf_dataop", "sf_datawrite"]) {
+    const { deps, calls } = fakes({
+      findPicked: async () => ({
+        action: { id: "old-1", user_id: USER, kind, status: "consumed", picked_up_at: "t", payload: {} },
+        run: { id: "run-o", action_id: "old-1", mode: "real", finished_at: null },
+      }),
+    });
+    const res = await handle(helper("result", { action_id: "old-1", run_id: "run-o", ok: true, summary: "done", exit_code: 0 }), deps);
+    assert.equal(res.status, 404, kind);
+    assert.equal(calls.finished, undefined, kind);
+  }
+});
+
+test("pickup: a retired kind with only some of the kinds is refused and picks nothing", async () => {
+  for (const kinds of [["sf_dataop"], ["git", "sf_dataop"], ["git", "sf_check", "sb_setup", "sf_dataop"], ["sf_read", "sf_dataop"],
+    ["sf_datawrite"], ["git", "sf_datawrite"], [...FIVE, "sf_datawrite"], [...SERVED, "sf_dataop"]]) {
     const { deps, calls } = fakes({ stalePicks: async () => { throw new Error("not reached"); } });
     const res = await handle(helper("pickup", { kinds }), deps);
     assert.equal(res.status, 400, JSON.stringify(kinds));
@@ -1346,62 +1392,21 @@ test("pickup: sf_dataop with only some of the kinds is refused and picks nothing
   }
 });
 
-test("pickup: a picked sf_dataop gets 4 hours before it is failed, every other kind 30 minutes", async () => {
-  const now = Date.parse("2026-11-18T12:00:00Z");
-  const { deps, calls } = fakes({ stalePicks: async (u, before, dataopBefore) => (calls.stale = { before, dataopBefore }, []) });
-  await handle(helper("pickup", { kinds: FIVE }), deps, now);
-  assert.deepEqual(calls.stale, { before: "2026-11-18T11:30:00.000Z", dataopBefore: "2026-11-18T08:00:00.000Z" });
-});
-
-test("result: an sf_dataop's run keeps its summary and never the window's output (O8)", async () => {
-  const { deps, calls } = fakes({
-    findPicked: async (a, r) => (a === "dop-1" && r === "run-d" ? {
-      action: { id: "dop-1", user_id: USER, kind: "sf_dataop", status: "consumed", picked_up_at: "t", payload: DATAOP_PAYLOAD },
-      run: { id: "run-d", action_id: "dop-1", mode: "real", finished_at: null },
-    } : null),
-  });
-  const res = await handle(helper("result", { action_id: "dop-1", run_id: "run-d", ok: false, summary: "dataop stopped at step 2",
-    exit_code: 1, output: "Step 2 already changed 30 live records. Backup: C:\\x" }), deps);
-  assert.equal(res.status, 200);
-  assert.deepEqual(calls.finished[0].result, { ok: false, exit_code: 1 });
-  assert.equal(calls.finished[0].summary, "dataop stopped at step 2");
-  assert.deepEqual(calls.status, [{ id: "dop-1", status: "failed" }]);
-});
-
-test("sf_dataop link: preview shows the payload; approve needs Alex's session and only spends the link", async () => {
-  const { deps, calls, action } = gitFakes();
-  Object.assign(action, { kind: "sf_dataop", payload: DATAOP_PAYLOAD });
-  const preview = await (await handle(post("preview", { token: TOKEN }, jwt()), deps)).json();
-  assert.equal(preview.kind, "sf_dataop");
-  assert.deepEqual(preview.payload, DATAOP_PAYLOAD);
-  // No session, another user's, or a bad one: refused before the link is touched.
-  for (const headers of [{}, jwt("other"), jwt("bad")]) {
-    const res = await handle(post("approve", { token: TOKEN, fingerprint: "fp-1" }, headers), deps);
-    assert.equal(res.status, 401, JSON.stringify(headers));
+test("queue: the CLI's route never makes an sf_dataop or sf_datawrite, whatever the body says", async () => {
+  for (const kind of ["sf_dataop", "sf_datawrite"]) {
+    const { deps, calls } = fakes();
+    const res = await handle(queue({ project_code: "p-x", sql: "select 1", description: "Reads the number 1.", kind,
+      payload: { alias: "cd-prod" }, needs_click: false }), deps);
+    assert.equal(res.status, 200);
+    assert.equal(calls.inserted[0].kind, "sql");
+    assert.equal(calls.inserted[0].created_by, "cli");
+    assert.equal("needs_click" in calls.inserted[0], false);
+    assert.deepEqual(Object.keys(calls.inserted[0].payload).sort(), ["description", "sql"]);
   }
-  assert.equal(calls.consumed.length, 0);
-  assert.equal((await handle(post("dry-run", { token: TOKEN }, jwt()), deps)).status, 409);
-  assert.equal((await handle(post("approve", { token: TOKEN }, jwt()), deps)).status, 400);
-  const res = await handle(post("approve", { token: TOKEN, fingerprint: "fp-1" }, jwt()), deps);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "act-1", sent: true });
-  assert.equal(calls.consumed.length, 1);
-  nothingRan(calls);
-});
-
-test("queue: the CLI's route never makes an sf_dataop, whatever the body says", async () => {
-  const { deps, calls } = fakes();
-  const res = await handle(queue({ project_code: "p-x", sql: "select 1", description: "Reads the number 1.", kind: "sf_dataop",
-    payload: DATAOP_PAYLOAD, needs_click: false }), deps);
-  assert.equal(res.status, 200);
-  assert.equal(calls.inserted[0].kind, "sql");
-  assert.equal(calls.inserted[0].created_by, "cli");
-  assert.equal("needs_click" in calls.inserted[0], false);
-  assert.deepEqual(Object.keys(calls.inserted[0].payload).sort(), ["description", "sql"]);
 });
 
 // --- dataop_link-k7d: sf_dataquery, production exports and counts by link ---
 
-const SIX = [...FIVE, "sf_dataquery"];
 const DQ_PAYLOAD = { alias: "cd-prod", repo: "C:\\Users\\Alex\\projects\\common-defense", run: "data-ops/cd_fixc-q8d/fixc",
   run_tag: "cd_fixc-q8d-s4-ab12", request_sha256: "0".repeat(64),
   queries: [{ step: "rules", soql: "SELECT COUNT() FROM Contact WHERE A = 1", sha256: "1".repeat(64), label: "One" },
@@ -1414,22 +1419,6 @@ const dqFakes = () => fakes({
 });
 const dqResult = (body) => helper("result", { action_id: "dq-1", run_id: "run-q", summary: "counts done", ...body });
 
-test("pickup: six kinds are passed on whole; five still get sf_dataop as today; four and three get the default", async () => {
-  const six = kindsFakes();
-  assert.equal((await handle(helper("pickup", { kinds: [...SIX].reverse() }), six.deps)).status, 200);
-  assert.deepEqual(six.deps.args, [USER, SIX]);
-  const five = kindsFakes();
-  const body = await (await handle(helper("pickup", { kinds: FIVE }), five.deps)).json();
-  assert.equal(body.action.kind, "sf_dataop");
-  assert.deepEqual(five.deps.args, [USER, FIVE]);
-  assert.ok(!five.deps.args[1].includes("sf_dataquery"));
-  for (const kinds of [["git", "sf_check", "sb_setup", "sf_read"], ["git", "sf_check", "sb_setup"]]) {
-    const older = kindsFakes();
-    assert.equal((await handle(helper("pickup", { kinds }), older.deps)).status, 200, JSON.stringify(kinds));
-    assert.deepEqual(older.deps.args, [USER, undefined], JSON.stringify(kinds));
-  }
-});
-
 test("pickup: sf_dataquery with only some of the kinds is refused and picks nothing", async () => {
   for (const kinds of [["sf_dataquery"], ["git", "sf_dataquery"], [...FIVE.filter((k) => k !== "sf_dataop"), "sf_dataquery"]]) {
     const { deps, calls } = fakes({ stalePicks: async () => { throw new Error("not reached"); } });
@@ -1439,10 +1428,10 @@ test("pickup: sf_dataquery with only some of the kinds is refused and picks noth
   }
 });
 
-test("pickup: the 4-hour limit covers sf_dataop, sf_dataquery and sf_datawrite only; the stale query in index.ts uses LONG_PICK_KINDS", async () => {
+test("pickup: the 4-hour limit covers sf_dataquery and sf_run only; the stale query in index.ts uses LONG_PICK_KINDS", async () => {
   const core = await import("./core.ts");
-  // dataop_write-j5w added sf_datawrite; sb3_runner-r4q s4 sf_run.
-  assert.deepEqual(core.LONG_PICK_KINDS, ["sf_dataop", "sf_dataquery", "sf_datawrite", "sf_run"]);
+  // sb3_runner-r4q s4 added sf_run. 7b.1 C3: sf_dataop and sf_datawrite removed.
+  assert.deepEqual(core.LONG_PICK_KINDS, ["sf_dataquery", "sf_run"]);
   assert.equal(core.DATAOP_PICK_TIMEOUT_MS, 4 * 60 * 60 * 1000);
   assert.equal(core.PICK_TIMEOUT_MS, 30 * 60 * 1000);
   const now = Date.parse("2026-11-19T12:00:00Z");
@@ -1505,14 +1494,14 @@ test("result: an sf_dataquery report that doesn't fit is refused, and the run cl
   }
 });
 
-test("result: sf_dataop's and sf_read's runs are unchanged by sf_dataquery (no query_counts, no scrub)", async () => {
+test("result: sf_read's runs are unchanged by sf_dataquery (no query_counts, no scrub)", async () => {
   const { deps, calls } = fakes({
     findPicked: async () => ({
-      action: { id: "dop-1", user_id: USER, kind: "sf_dataop", status: "consumed", picked_up_at: "t", payload: DATAOP_PAYLOAD },
-      run: { id: "run-d", action_id: "dop-1", mode: "real", finished_at: null },
+      action: { id: "rd-1", user_id: USER, kind: "sf_read", status: "consumed", picked_up_at: "t", payload: {} },
+      run: { id: "run-d", action_id: "rd-1", mode: "real", finished_at: null },
     }),
   });
-  await handle(helper("result", { action_id: "dop-1", run_id: "run-d", ok: true, summary: "done 003000000000001AAA",
+  await handle(helper("result", { action_id: "rd-1", run_id: "run-d", ok: true, summary: "done 003000000000001AAA",
     exit_code: 0, query_counts: [1], pass: true }), deps);
   assert.deepEqual(calls.finished[0].result, { ok: true, exit_code: 0 });
   assert.equal(calls.finished[0].summary, "done 003000000000001AAA");
@@ -1529,240 +1518,19 @@ test("sf_dataquery link: preview shows the payload; approve only spends the link
   nothingRan(calls);
 });
 
-// --- dataop_write-j5w: sf_datawrite, Data run v2's write link ---
+// 7b.1 C3: the dataop_write-j5w sf_datawrite tests are removed with the kind.
 
-const SEVEN = [...SIX, "sf_datawrite"];
-const DW_QUERY = (step, label) => ({ step, soql: "SELECT Id FROM Contact WHERE A = 1", sha256: "1".repeat(64), label });
-const DW_BASE = { alias: "cd-prod", org_type: "production", repo: "C:\\Users\\Alex\\projects\\common-defense", run: "data-ops/cd_fixc-q8d/fixc",
-  run_tag: "cd_fixc-q8d-s9-ab12", request_sha256: "0".repeat(64), selection_sha256: "1".repeat(64), object: "GiftTransaction", expected: 45,
-  queries: [{ step: "gate", soql: "SELECT Id FROM GiftTransaction WHERE A = 1", sha256: "1".repeat(64), file: "selection.soql" },
-            DW_QUERY("gate", "gate: broad snapshot"), DW_QUERY("after", "after: broad snapshot"),
-            { step: "after-counts", soql: "SELECT COUNT() FROM Contact WHERE A = 1", sha256: "2".repeat(64), label: "One" }] };
-const DW_PAYLOADS = {
-  batch: { ...DW_BASE, write: { kind: "batch", class: "FixCLinkBatch" } },
-  bulk: { ...DW_BASE, org_type: "sandbox", write: { kind: "bulk", operation: "update", csv: "update.csv", csv_sha256: "3".repeat(64) } },
-  undo: { ...DW_BASE, write: { kind: "undo", class: "FixCUndoBatch", ids_file: "undo-ids.csv", ids_sha256: "4".repeat(64) },
-    uploads: [{ purpose: "undo-ids", file: "undo-ids.csv", sha256: "4".repeat(64), rows: 45 }],
-    queries: [DW_QUERY("gate", "gate: broad snapshot"), DW_QUERY("after", "after: broad snapshot")] },
-};
-const dwFakes = (payload = DW_PAYLOADS.batch) => fakes({
-  findPicked: async (a, r) => (a === "dw-1" && r === "run-w" ? {
-    action: { id: "dw-1", user_id: USER, kind: "sf_datawrite", status: "consumed", picked_up_at: "t", payload },
-    run: { id: "run-w", action_id: "dw-1", mode: "real", finished_at: null },
-  } : null),
-});
-const dwResult = (body) => helper("result", { action_id: "dw-1", run_id: "run-w", summary: "write done", ...body });
-const DW_DONE = (n) => ({ stage: "done", query_counts: Array.from({ length: n }, (_, i) => i * 10),
-  gate: { added: 0, dropped: 0, edited: 0 }, write: { expected: 45, changed: 42, failed: 2, excluded: 1 },
-  check: { problems: 0, extras: 0, new_records: 3 } });
-
-test("pickup: seven kinds are passed on whole and may get an sf_datawrite; six, five, four and three carry on as now", async () => {
-  const seven = kindsFakes();
-  assert.equal((await handle(helper("pickup", { kinds: [...SEVEN].reverse() }), seven.deps)).status, 200);
-  assert.deepEqual(seven.deps.args, [USER, SEVEN]);
-  const six = kindsFakes();
-  assert.equal((await handle(helper("pickup", { kinds: SIX }), six.deps)).status, 200);
-  assert.deepEqual(six.deps.args, [USER, SIX]);
-  assert.ok(!six.deps.args[1].includes("sf_datawrite"));
-  const five = kindsFakes();
-  assert.equal((await handle(helper("pickup", { kinds: FIVE }), five.deps)).status, 200);
-  assert.deepEqual(five.deps.args, [USER, FIVE]);
-  for (const kinds of [["git", "sf_check", "sb_setup", "sf_read"], ["git", "sf_check", "sb_setup"]]) {
-    const older = kindsFakes();
-    assert.equal((await handle(helper("pickup", { kinds }), older.deps)).status, 200, JSON.stringify(kinds));
-    assert.deepEqual(older.deps.args, [USER, undefined], JSON.stringify(kinds));
-  }
-});
-
-test("pickup: sf_datawrite with only some of the kinds is refused and picks nothing", async () => {
-  for (const kinds of [["sf_datawrite"], ["git", "sf_datawrite"], [...FIVE, "sf_datawrite"], [...SIX.filter((k) => k !== "sf_dataop"), "sf_datawrite"]]) {
-    const { deps, calls } = fakes({ stalePicks: async () => { throw new Error("not reached"); } });
-    const res = await handle(helper("pickup", { kinds }), deps);
-    assert.equal(res.status, 400, JSON.stringify(kinds));
-    assert.equal(calls.pickedHelper, undefined);
-  }
-});
-
-test("pickup: a picked sf_datawrite gets 4 hours before it is failed (LONG_PICK_KINDS), every other kind 30 minutes", async () => {
-  const core = await import("./core.ts");
-  assert.ok(core.LONG_PICK_KINDS.includes("sf_datawrite"));
-  assert.ok(core.HELPER_KINDS.includes("sf_datawrite"));
-  const now = Date.parse("2026-11-19T15:00:00Z");
-  const { deps, calls } = fakes({ stalePicks: async (u, before, dataopBefore) => (calls.stale = { before, dataopBefore },
-    [{ action_id: "dw-1", run_id: "run-w" }]) });
-  const body = await (await handle(helper("pickup", { kinds: SEVEN }), deps, now)).json();
-  assert.deepEqual(calls.stale, { before: "2026-11-19T14:30:00.000Z", dataopBefore: "2026-11-19T11:00:00.000Z" });
-  assert.deepEqual(body.timed_out, ["dw-1"]);
-  assert.deepEqual(calls.finished[0].result, { ok: false, timed_out: true });
-  assert.deepEqual(calls.status, [{ id: "dw-1", status: "failed" }]);
-});
-
-test("result: a good sf_datawrite for each write kind keeps only ok, exit_code, pass and datawrite; the line says done: PASS", async () => {
-  for (const [kind, payload] of Object.entries(DW_PAYLOADS)) {
-    const { deps, calls } = dwFakes(payload);
-    const datawrite = DW_DONE(payload.queries.length);
-    const res = await handle(dwResult({ ok: true, exit_code: 0, pass: true, datawrite,
-      summary: "wrote 42 of 45, first 003000000000001AAA, by alex@example.com" }), deps);
-    assert.equal(res.status, 200, kind);
-    assert.deepEqual(await res.json(), { ok: true, action_id: "dw-1", run_id: "run-w", status: "succeeded", line: "datawrite dw-1 done: PASS" }, kind);
-    assert.deepEqual(calls.finished[0].result, { ok: true, exit_code: 0, pass: true, datawrite }, kind);
-    assert.equal(calls.finished[0].summary, "wrote 42 of 45, first [id], by [email]", kind);
-    assert.deepEqual(calls.status, [{ id: "dw-1", status: "succeeded" }], kind);
-  }
-});
-
-// s11c: excluded counts only the manifest records the gate left out. Records added at the gate are left out too
-// (exclude.csv holds them) but were never in expected, so they are never counted, and nothing compares excluded with
-// exclude.csv's rows or the payload's uploads.
-test("result: a gate that left out 2 manifest records and found 4 added reports excluded 2 and passes", async () => {
-  const payload = { ...DW_PAYLOADS.batch, uploads: [{ purpose: "exclude", file: "exclude.csv", sha256: "e".repeat(64), rows: 6 }] };
-  const { deps, calls } = dwFakes(payload);
-  const datawrite = { ...DW_DONE(payload.queries.length), gate: { added: 4, dropped: 0, edited: 2 },
-    write: { expected: 45, changed: 41, failed: 2, excluded: 2 } };
-  const res = await handle(dwResult({ ok: true, pass: true, datawrite }), deps);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "dw-1", run_id: "run-w", status: "succeeded", line: "datawrite dw-1 done: PASS" });
-  assert.deepEqual(calls.finished[0].result, { ok: true, pass: true, datawrite });
-  // Counting the 4 added records as well (excluded 6) breaks the sum, and that is the only check on excluded.
-  const bad = dwFakes(payload);
-  const refused = await handle(dwResult({ ok: true, pass: true, datawrite: { ...datawrite, write: { ...datawrite.write, excluded: 6 } } }), bad.deps);
-  assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error ?? "", /changed \+ failed \+ excluded is 49, not the expected 45/);
-});
-
-test("result: a step 5 FAIL is ok with pass false; the line says done: FAIL", async () => {
-  const { deps, calls } = dwFakes();
-  const datawrite = { ...DW_DONE(4), write: { expected: 45, changed: 40, failed: 2, excluded: 1 }, check: { problems: 2, extras: 1, new_records: 0 } };
-  const res = await handle(dwResult({ ok: true, pass: false, datawrite }), deps);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "dw-1", run_id: "run-w", status: "succeeded", line: "datawrite dw-1 done: FAIL" });
-  assert.deepEqual(calls.finished[0].result, { ok: true, pass: false, datawrite });
-});
-
-test("result: the three lines, exactly: done: PASS, done: FAIL, failed (not ok, or refused)", async () => {
-  const core = await import("./core.ts");
-  assert.equal(core.datawriteLine("dw-1", true, true), "datawrite dw-1 done: PASS");
-  assert.equal(core.datawriteLine("dw-1", true, false), "datawrite dw-1 done: FAIL");
-  assert.equal(core.datawriteLine("dw-1", false, true), "datawrite dw-1 failed");
-  assert.equal(core.datawriteLine("dw-1", false), "datawrite dw-1 failed");
-  const lines = [];
-  for (const body of [{ ok: true, pass: true, datawrite: DW_DONE(4) }, { ok: true, pass: false, datawrite: DW_DONE(4) },
-                      { ok: false, datawrite: { stage: "gate" } }, { ok: true, pass: true, datawrite: DW_DONE(4), output: "x" }]) {
-    const { deps } = dwFakes();
-    lines.push((await (await handle(dwResult(body), deps)).json()).line);
-  }
-  assert.deepEqual(lines, ["datawrite dw-1 done: PASS", "datawrite dw-1 done: FAIL", "datawrite dw-1 failed", "datawrite dw-1 failed"]);
-});
-
-test("result: a gate stop and a declined Enter are ok false; nothing written; the line says failed", async () => {
-  for (const datawrite of [
-    { stage: "gate", query_counts: [45, 31200], gate: { added: 1, dropped: 0, edited: 2 } },
-    { stage: "write", query_counts: [45, 31200], gate: { added: 0, dropped: 0, edited: 0 } },
-    { stage: "write" },
-  ]) {
-    const { deps, calls } = dwFakes();
-    const res = await handle(dwResult({ ok: false, exit_code: 3, summary: `stopped at the ${datawrite.stage}`, datawrite }), deps);
-    assert.equal(res.status, 200, JSON.stringify(datawrite));
-    assert.deepEqual(await res.json(), { ok: true, action_id: "dw-1", run_id: "run-w", status: "failed", line: "datawrite dw-1 failed" });
-    assert.deepEqual(calls.finished[0].result, { ok: false, exit_code: 3, datawrite });
-    assert.deepEqual(calls.status, [{ id: "dw-1", status: "failed" }]);
-  }
-  const bare = dwFakes();
-  assert.equal((await handle(dwResult({ ok: false }), bare.deps)).status, 200);
-  assert.deepEqual(bare.calls.finished[0].result, { ok: false });
-});
-
-test("result: an sf_datawrite report that doesn't fit is refused (400), and the run closes as failed saying why", async () => {
-  const done = DW_DONE(4);
-  const withPart = (part, v) => ({ ...done, [part]: v });
-  for (const [body, why] of [
-    [{ ok: true, pass: true, datawrite: done, output: "Id,Name\n003000000000001AAA,Jo" }, /takes no output/],
-    [{ ok: true, pass: true, datawrite: done, rows: [{ Id: "003000000000001AAA" }] }, /takes no rows/],
-    [{ ok: true, pass: true, datawrite: done, query_counts: [1] }, /takes no query_counts/],
-    [{ ok: true, pass: true, datawrite: { ...done, ids: ["003000000000001AAA"] } }, /datawrite takes no ids/],
-    [{ ok: true, pass: true, datawrite: withPart("write", { ...done.write, names: "Jo" }) }, /datawrite\.write must be/],
-    [{ ok: true, pass: true, datawrite: withPart("check", { ...done.check, why: "Amount was 20.50" }) }, /datawrite\.check must be/],
-    [{ ok: true, pass: true, datawrite: withPart("write", { ...done.write, changed: "42" }) }, /datawrite\.write must be/],
-    [{ ok: true, pass: true, datawrite: withPart("gate", { added: -1, dropped: 0, edited: 0 }) }, /datawrite\.gate must be/],
-    [{ ok: true, pass: true, datawrite: withPart("gate", { added: 0.5, dropped: 0, edited: 0 }) }, /datawrite\.gate must be/],
-    [{ ok: true, pass: true, datawrite: withPart("check", { problems: 0, extras: 0, new_records: 1e9 }) }, /datawrite\.check must be/],
-    [{ ok: true, pass: true, datawrite: withPart("gate", { added: 0, dropped: 0 }) }, /datawrite\.gate must be/],
-    [{ ok: true, pass: true, datawrite: { ...done, stage: "finished" } }, /stage must be one of gate, write, after, counts, done/],
-    [{ ok: true, pass: true, datawrite: (({ stage: _s, ...r }) => r)(done) }, /stage must be one of/],
-    [{ ok: true, pass: true, datawrite: { ...done, stage: "after" } }, /has stage done, not after/],
-    [{ ok: true, pass: true, datawrite: withPart("write", { ...done.write, expected: 44, changed: 41 }) }, /write\.expected is 44, but the link's expected is 45/],
-    [{ ok: true, pass: true, datawrite: withPart("query_counts", [1, 2, 3]) }, /3 entries for 4 queries/],
-    [{ ok: true, pass: true, datawrite: withPart("query_counts", [1, 2, 3, 4, 5]) }, /5 entries for 4 queries/],
-    [{ ok: false, datawrite: { stage: "gate", query_counts: [1, 2, 3, 4, 5] } }, /5 entries for 4 queries/],
-    [{ ok: true, pass: true, datawrite: withPart("query_counts", [1, 2, 3, "4"]) }, /query_counts must be a list of whole numbers/],
-    [{ ok: true, pass: true, datawrite: withPart("write", { ...done.write, changed: 41 }) }, /changed \+ failed \+ excluded is 44, not the expected 45/],
-    [{ ok: true, pass: true, datawrite: withPart("check", { ...done.check, problems: 1 }) }, /step 5 found 1 problem/],
-    [{ ok: false, pass: true, datawrite: { stage: "write" } }, /pass can be true only when ok is true/],
-    [{ ok: false, pass: true }, /pass can be true only when ok is true/],
-    [{ ok: true, datawrite: done }, /must report pass and datawrite/],
-    [{ ok: true, pass: true }, /must report pass and datawrite/],
-    [{ ok: true, pass: "PASS", datawrite: done }, /pass must be true or false/],
-    [{ ok: true, pass: true, datawrite: (({ check: _c, ...r }) => r)(done) }, /must report check/],
-    [{ ok: true, pass: true, datawrite: "stopped at the gate" }, /datawrite must be/],
-  ]) {
-    const { deps, calls } = dwFakes();
-    const res = await handle(dwResult(body), deps);
-    assert.equal(res.status, 400, JSON.stringify(body));
-    const out = await res.json();
-    assert.match(out.error, why, JSON.stringify(body));
-    assert.equal(out.status, "failed");
-    assert.equal(out.line, "datawrite dw-1 failed");
-    assert.deepEqual(calls.finished[0].result, { ok: false }, JSON.stringify(body));
-    assert.match(calls.finished[0].summary, /^refused by the runner: /);
-    assert.match(calls.finished[0].summary, why);
-    assert.deepEqual(calls.status, [{ id: "dw-1", status: "failed" }]);
-  }
-});
-
-test("result: an over-long or two-line summary is refused before anything is kept", async () => {
-  for (const summary of ["x".repeat(301), "two\nlines"]) {
-    const { deps, calls } = dwFakes();
-    const res = await handle(dwResult({ ok: true, pass: true, datawrite: DW_DONE(4), summary }), deps);
-    assert.equal(res.status, 400);
-    assert.equal(calls.finished, undefined);
-  }
-});
-
-test("result: sf_dataop and sf_dataquery are unchanged by sf_datawrite", async () => {
-  const dop = fakes({
-    findPicked: async () => ({
-      action: { id: "dop-1", user_id: USER, kind: "sf_dataop", status: "consumed", picked_up_at: "t", payload: DATAOP_PAYLOAD },
-      run: { id: "run-d", action_id: "dop-1", mode: "real", finished_at: null },
-    }),
-  });
-  const r1 = await handle(helper("result", { action_id: "dop-1", run_id: "run-d", ok: true, summary: "done 003000000000001AAA",
-    exit_code: 0, datawrite: DW_DONE(4), pass: true }), dop.deps);
-  assert.deepEqual(await r1.json(), { ok: true, action_id: "dop-1", run_id: "run-d", status: "succeeded" });
-  assert.deepEqual(dop.calls.finished[0].result, { ok: true, exit_code: 0 });
-  assert.equal(dop.calls.finished[0].summary, "done 003000000000001AAA");
+test("result: sf_dataquery keeps no datawrite field a helper sends", async () => {
   const dq = dqFakes();
-  const r2 = await handle(dqResult({ ok: true, query_counts: [1, 2], pass: true, datawrite: DW_DONE(2) }), dq.deps);
+  const r2 = await handle(dqResult({ ok: true, query_counts: [1, 2], pass: true, datawrite: { stage: "done" } }), dq.deps);
   assert.deepEqual(await r2.json(), { ok: true, action_id: "dq-1", run_id: "run-q", status: "succeeded" });
   assert.deepEqual(dq.calls.finished[0].result, { ok: true, query_counts: [1, 2], pass: true });
-});
-
-test("sf_datawrite link: preview shows the payload; approve only spends the link", async () => {
-  const { deps, calls, action } = gitFakes();
-  Object.assign(action, { kind: "sf_datawrite", payload: DW_PAYLOADS.undo });
-  const preview = await (await handle(post("preview", { token: TOKEN }, jwt()), deps)).json();
-  assert.equal(preview.kind, "sf_datawrite");
-  assert.deepEqual(preview.payload, DW_PAYLOADS.undo);
-  assert.equal((await handle(post("dry-run", { token: TOKEN }, jwt()), deps)).status, 409);
-  const res = await handle(post("approve", { token: TOKEN, fingerprint: "fp-1" }, jwt()), deps);
-  assert.deepEqual(await res.json(), { ok: true, action_id: "act-1", sent: true });
-  nothingRan(calls);
 });
 
 // ---------------------------------------------------------------------------
 // sb3_runner-r4q s4: sf_run, a run page's approval (migrations 248, 250; 251 for the evidence function)
 // ---------------------------------------------------------------------------
 
-const EIGHT = [...SEVEN, "sf_run"];
 const LINK_ID = "5d0c3a8e-1b2f-4c6d-9e7a-0f1b2c3d4e5f";
 const REQ_ID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const LINK_ROW = {
@@ -1814,16 +1582,15 @@ const srResult = (over = {}) => helper("result", {
   action_id: "sr-1", run_id: "run-s", ok: true, pass: true, summary: "pre-check passed", checks: CHECKS, ...over,
 });
 
-test("sf_run kinds: a helper kind with the 4-hour limit; eight kinds passed whole; seven never get it", async () => {
+test("sf_run kinds: a helper kind with the 4-hour limit; eight kinds served it (7b.1 C3: without the retired two); seven never get it", async () => {
   const core = await import("./core.ts");
   assert.ok(core.HELPER_KINDS.includes("sf_run"));
   assert.ok(core.LONG_PICK_KINDS.includes("sf_run"));
   const eight = kindsFakes();
   assert.equal((await handle(helper("pickup", { kinds: [...EIGHT].reverse() }), eight.deps)).status, 200);
-  assert.deepEqual(eight.deps.args, [USER, EIGHT]);
+  assert.deepEqual(eight.deps.args, [USER, SERVED]);
   const seven = kindsFakes();
   assert.equal((await handle(helper("pickup", { kinds: SEVEN }), seven.deps)).status, 200);
-  assert.deepEqual(seven.deps.args, [USER, SEVEN]);
   assert.ok(!seven.deps.args[1].includes("sf_run"));
   for (const kinds of [["sf_run"], ["git", "sf_run"], [...SIX, "sf_run"]]) {
     const { deps, calls } = fakes({ stalePicks: async () => { throw new Error("not reached"); } });
@@ -1855,7 +1622,7 @@ test("sf_run pickup: reads the link by payload.link_id and its request; returns 
   const res = await handle(helper("pickup", { kinds: EIGHT, pickup_id: PID }), deps);
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.deepEqual(calls.helperArgs, [USER, EIGHT, PID]);
+  assert.deepEqual(calls.helperArgs, [USER, SERVED, PID]);
   assert.deepEqual(order, ["pickup", `link ${LINK_ID}`, `request ${REQ_ID}`]);
   assert.equal(calls.linkUser, USER);
   assert.equal(calls.requestUser, USER);
@@ -3281,6 +3048,127 @@ test("s40 O36: a logic write keeps write.job and write.input, and a stop's class
   assert.deepEqual(s.calls.outcomes, [["run-s", { class_kept: KEPT_CLASS }]]);
 });
 
+// ---------------------------------------------------------------------------
+// 7b.1 s9 (contract 7, 11, 12): Start's job, the phases' findings, a phase the helper doesn't know, /code-diff
+// ---------------------------------------------------------------------------
+
+test("7b.1 s9: Start's write.job {id, started_at} goes on the outcome as it came, with or without the counts", async () => {
+  const job = { id: "7075g00000XyZ12AAB", started_at: "2026-12-04T10:00:00Z" };
+  for (const j of [job, { ...job, batches_done: 0, batches: 7, errors: 0 }]) {
+    const f = srFakes({ request: LOGIC_REQ });
+    const res = await handle(srResult({ checks: undefined, write: { changed: 0, job: j, input: "ids", id_file: "left" } }), f.deps);
+    assert.equal(res.status, 200, JSON.stringify(j));
+    assert.deepEqual(f.calls.outcomes, [["run-s", { changed: 0, job: j, input: "ids", id_file: "left" }]]);
+  }
+});
+
+test("7b.1 s9: a phase's findings go on its run row for the page; on another phase, or malformed, they are refused", async () => {
+  // A phase's action is never the link's action (that is Start's), so its run is kind other: no outcome is recorded.
+  const link = { ...LINK_ROW, action_id: "sr-start" };
+  const DC = { count: 45, deployed: true, checks: [{ check: "on_github", pass: true }, { check: "class", pass: true }, { check: "meta_xml", pass: true }] };
+  const d = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, phase: "deploy_count" } } });
+  assert.equal((await handle(srResult({ checks: undefined, deploy_count: DC }), d.deps)).status, 200);
+  assert.deepEqual(d.calls.finished[0].result.deploy_count, DC);
+  assert.equal(d.calls.outcomes, undefined);
+  const CR = { job: { status: "Completed", batches: 7, errors: 0 }, read_back: { matched: 45 }, removed: ["GiftStageFixBatch", "GiftStageFixBatchTest"], id_file: "deleted" };
+  const c = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, phase: "check_results" } } });
+  assert.equal((await handle(srResult({ checks: undefined, check_results: CR }), c.deps)).status, 200);
+  assert.deepEqual(c.calls.finished[0].result.check_results, CR);
+  for (const [phase, over, why] of [
+    ["deploy_count", { check_results: CR }, /check_results is reported only by the logic run's Check results request/],
+    [undefined, { deploy_count: DC }, /deploy_count is reported only by the logic run's Deploy and count request/],
+    ["deploy_count", { deploy_count: { ...DC, extra: 1 } }, /leave extra out/],
+    ["deploy_count", { deploy_count: { ...DC, checks: [{ check: "tests", pass: true }] } }, /deploy_count\.checks must be/],
+    ["check_results", { check_results: { ...CR, id_file: "gone" } }, /check_results\.id_file must be deleted, left or none/],
+  ]) {
+    const f = srFakes({ link, request: LOGIC_REQ, action: { payload: { link_id: LINK_ID, ...(phase ? { phase } : {}) } } });
+    const res = await handle(srResult({ checks: undefined, ...over }), f.deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+});
+
+test("7b.1 s9 (contract 12): a phase is handed out only to a helper that lists it; an unknown phase never", async () => {
+  const pick = (payload, phases) => {
+    const f = srFakes({ request: LOGIC_REQ });
+    f.deps.pickupHelper = async () => ({ ...SR_PICKED, payload });
+    return handle(helper("pickup", { kinds: EIGHT, ...(phases ? { phases } : {}) }), f.deps).then(async (res) => ({ res, body: await res.json(), f }));
+  };
+  // A helper from before 7b.2 lists no phases: Check results fails, nothing ran, and it is told to update.
+  let { res, body, f } = await pick({ link_id: LINK_ID, phase: "check_results" });
+  assert.equal(res.status, 409);
+  assert.match(body.error, /doesn't list the phase check_results .* from before 7b\.2 .* update the helper/);
+  assert.equal(body.action, undefined);
+  assert.deepEqual(f.calls.finished[0].result, { ok: false, refused: "phase" });
+  assert.deepEqual(f.calls.status, [{ id: "sr-1", status: "failed" }]);
+  // An unknown phase, even when the helper lists it.
+  ({ res, body } = await pick({ link_id: LINK_ID, phase: "rerun_write" }, ["rerun_write"]));
+  assert.equal(res.status, 409);
+  assert.match(body.error, /the runner doesn't know the phase "rerun_write"/);
+  // Listed: handed out with its link and request. Start (no phase) needs no list.
+  ({ res, body } = await pick({ link_id: LINK_ID, phase: "check_results" }, ["deploy_count", "check_results"]));
+  assert.equal(res.status, 200);
+  assert.equal(body.action.payload.phase, "check_results");
+  ({ res } = await pick({ link_id: LINK_ID }));
+  assert.equal(res.status, 200);
+});
+
+const DIFF_BODY = () => ({ review_id: "0f1e2d3c-4b5a-4987-a654-3210fedcba98", repo: "C:\\Users\\you\\projects\\example-sf",
+  commit: "4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c", base_commit: "0123456789abcdef0123456789abcdef01234567", git_version: "git version 2.47.0.windows.1",
+  files: [{ path: "force-app/main/default/classes/GiftFixBatch.cls", status: "added", patch: "@@ -0,0 +1 @@\n+a\n" },
+          { path: "force-app/main/default/classes/New.cls", old_path: "force-app/main/default/classes/Was.cls", status: "renamed", patch: "" }] });
+
+test("7b.1 s9 (contract 11): /pending lists the reviews waiting on the helper's diff; they never block clear", async () => {
+  const waiting = [{ review_id: "0f1e2d3c-4b5a-4987-a654-3210fedcba98", repo: "example-sf", commit: "4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c" }];
+  const { deps } = pendingFakes({ unpicked: [], picked: [] });
+  deps.codeDiffsPending = async (u) => (assert.equal(u, USER), waiting);
+  const body = await (await handle(helper("pending"), deps, PENDING_NOW)).json();
+  assert.deepEqual(body.code_diff, waiting);
+  assert.equal(body.clear, true);
+  // A failed read leaves them out, never failing the check.
+  deps.codeDiffsPending = async () => { throw new Error("down"); };
+  const down = await (await handle(helper("pending"), deps, PENDING_NOW)).json();
+  assert.deepEqual(down.code_diff, []);
+  assert.equal(down.ok, true);
+});
+
+test("7b.1 s9 (contract 11): POST /code-diff with the pickup key stores the diff; its shape, size and the database's refusals answered", async () => {
+  const stored = [];
+  const { deps } = fakes({});
+  deps.recordCodeDiff = async (u, d) => (stored.push([u, d]), { recorded: true, already: false, review_id: d.review_id, files: d.files.length });
+  let res = await handle(helper("code-diff", DIFF_BODY()), deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, recorded: true, already: false, review_id: DIFF_BODY().review_id, files: 2 });
+  assert.deepEqual(stored, [[USER, DIFF_BODY()]]);
+  assert.equal((await handle(helper("code-diff", DIFF_BODY(), "wrong"), deps)).status, 401);
+  for (const [over, why] of [
+    [{ commit: "4f9c2ab" }, /commit must be the reviewed commit, 40/],
+    [{ extra: 1 }, /leave extra out/],
+    [{ files: [] }, /files must list 1 to 200/],
+    [{ files: [{ path: "a.cls", status: "renamed", patch: "" }] }, /files\[0\] must be \{path, old_path \(on a rename only\)/],
+    [{ files: [{ path: "a.cls", status: "copied", patch: "" }] }, /files\[0\] must be/],
+    [{ files: [{ path: "a.cls", status: "added", patch: "" }, { path: "a.cls", status: "added", patch: "" }] }, /listed twice/],
+  ]) {
+    res = await handle(helper("code-diff", { ...DIFF_BODY(), ...over }), deps);
+    assert.equal(res.status, 400, String(why));
+    assert.match((await res.json()).error, why);
+  }
+  assert.equal(stored.length, 1);
+  // Over 2 MB: refused before parsing.
+  const big = DIFF_BODY();
+  big.files[0].patch = "+" + "x".repeat(2 * 1024 * 1024);
+  assert.equal((await handle(helper("code-diff", big), deps)).status, 413);
+  // The database's refusal (another commit): 422, retry false; anything else 503, retry true.
+  deps.recordCodeDiff = async () => { throw Object.assign(new Error("switchboard_record_code_diff: the diff is at x, not the review's commit y. Nothing was stored."), { code: "55000" }); };
+  res = await handle(helper("code-diff", DIFF_BODY()), deps);
+  assert.equal(res.status, 422);
+  assert.deepEqual([(await res.json()).retry], [false]);
+  deps.recordCodeDiff = async () => { throw new Error("network"); };
+  res = await handle(helper("code-diff", DIFF_BODY()), deps);
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).retry, true);
+});
+
 test("s40 O36: job, input and class_kept in any other place or shape are refused", async () => {
   const failed = { ok: false, pass: undefined, checks: undefined };
   for (const [request, over, why] of [
@@ -3289,7 +3177,15 @@ test("s40 O36: job, input and class_kept in any other place or shape are refused
     [LOGIC_PRE, { checks: [...CHECKS, TESTS], class_kept: KEPT_CLASS }, /class_kept is reported only by a logic run's data operation/],
     [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, class_kept: KEPT_CLASS } }, /class_kept goes beside write, not inside it/],
     [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, input: "search" } }, /write\.input must be the request's class input, ids/],
-    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { batches_done: 8, batches: 7, errors: 0 } } }, /write\.job must be exactly/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { batches_done: 8, batches: 7, errors: 0 } } }, /write\.job is \{id, started_at\}/],
+    // 7b.1 s9: Start's job {id, started_at}, each in its shape, nothing else.
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ1", started_at: "2026-12-04T10:00:00Z" } } }, /write\.job is \{id, started_at\}/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ12AAB", started_at: "4 December" } } }, /write\.job is \{id, started_at\}/],
+    // s9 (cold review): a date that doesn't exist, which Date.parse would roll over and the database's cast refuses.
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ12AAB", started_at: "2026-02-30T10:00:00Z" } } }, /write\.job is \{id, started_at\}/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ12AAB", started_at: "2026-12-04T25:00:00Z" } } }, /write\.job is \{id, started_at\}/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ12AAB" } } }, /write\.job is \{id, started_at\}/],
+    [LOGIC_REQ, { ...failed, write: { ...LOGIC_WRITE, job: { id: "7075g00000XyZ12AAB", started_at: "2026-12-04T10:00:00Z", status: "Completed" } } }, /write\.job is \{id, started_at\}/],
     [LOGIC_REQ, { ...failed, class_kept: { ...KEPT_CLASS, name: "OtherBatch" } }, /class_kept\.name must be the request's class/],
     [LOGIC_REQ, { ...failed, class_kept: { name: "GiftStageFixBatch" } }, /class_kept must be \{name, why\}/],
     [LOGIC_REQ, { checks: undefined, write: { ...LOGIC_WRITE, id_file: "deleted" }, class_kept: KEPT_CLASS }, /class_kept comes only on a stop or failure/],
@@ -3515,9 +3411,9 @@ test("s41d: a fractional write.job is refused by the runner and 261 gets only {r
   const res = await handle(srResult({ checks: undefined, write: { changed: 1, job: { batches_done: 1.5, batches: 7, errors: 0 }, input: "ids", id_file: "deleted" } }), f.deps);
   assert.equal(res.status, 400);
   const body = await res.json();
-  assert.match(body.error, /write\.job must be exactly/);
+  assert.match(body.error, /write\.job is \{id, started_at\}/);
   // Cold review: what a logic run left is unknown, so 261's still_left reads the class and the Id file left.
-  assert.deepEqual(f.calls.outcomes, [["run-s", { report_refused: "write.job must be exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches.",
+  assert.deepEqual(f.calls.outcomes, [["run-s", { report_refused: "write.job is {id, started_at} (the Salesforce job Id and an ISO time), {batches_done, batches, errors} (each a whole number, batches_done no more than batches), or both.",
     class_kept: { name: "GiftStageFixBatch", why: "the runner refused this run's report, so what it left is unknown; confirm in production" }, id_file: "left" }]]);
   assert.equal(f.calls.finished[0].result.ok, false);
   // On search input there is no Id file to assume.

@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  BUTTON, DIFF_ADD, DIFF_DEL, DIFF_ROW, LINK_BUTTON, LOCKED_INPUT, LOCKED_TICK, NOTE_BOX, NOT_READY_BOX, PANEL, REASON_INPUT, ResultLine, RunShell,
+  BUTTON, DIFF_ADD, DIFF_DEL, DIFF_ROW, LOCKED_INPUT, LOCKED_TICK, NOTE_BOX, NOT_READY_BOX, PANEL, REASON_INPUT, ResultLine, RunShell,
   SECOND_BUTTON, isSimulation, localTime, refusalNote, shortHash,
 } from './look';
-import { REVIEW_TEXT_MAX, codeReviewProblems, reviewChangesLine, reviewQuestionLine, reviewReviewedLine } from './runContract';
+import { REVIEW_TEXT_MAX, codeReviewProblems, fileProblemLabels, notesOffChange, reviewChangesLine, reviewQuestionLine, reviewReviewedLine } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
-import { diffRows, hunks, noteAnchor } from './codeDiff';
+import { hunks, noteAnchor } from './codeDiff';
 
-// sb3_pages-h6v A6: the Salesforce code review page (spec 3.2 f). One scroll: the findings, then each file's inline
-// diff drawn here from jsdiff's rows, with Claude's notes above the changes they explain. It reads through a source
-// (the simulated one until B4), when the page opens and when Alex clicks; nothing runs on a timer.
+// sb3_pages-h6v A6: the Salesforce code review page (spec 3.2 f). One scroll: the findings, then each file's diff,
+// parsed from the desktop helper's patch at the full commit (7b.1 s9, contract 11), with Claude's notes above the
+// changes they explain. It reads through a source when the page opens and when Alex clicks; nothing runs on a timer.
 
 const NO_ANSWER = { answer: 'no_answer', panel: false, helper: false };
 export const TEXT_LABEL = 'Your question or the change needed (sent to the thread)';
@@ -31,70 +31,71 @@ function Row({ row }) {
   );
 }
 
-/** Claude's note: pale orange, on the page only, never in the code. */
-function Note({ note, inCode = true }) {
+/** Claude's note: pale orange, on the page only, never in the code. A deleted file's line is its old line. */
+function Note({ note, deleted = false, inCode = true }) {
   return (
     // Inside a code box that scrolls sideways, a note stays in view at the left and wraps as prose.
-    <div data-testid="review-note" data-file={note.file} data-start={note.start_line} className={`${NOTE_BOX} my-1 ${inCode ? 'sticky left-0 max-w-[100cqw] whitespace-normal' : ''}`}>
-      <p className="m-0 font-medium">Claude's note, {note.problem_label}, {note.start_line === note.end_line ? `line ${note.start_line}` : `lines ${note.start_line}-${note.end_line}`}</p>
+    <div data-testid="review-note" data-file={note.path} data-line={note.line} className={`${NOTE_BOX} my-1 ${inCode ? 'sticky left-0 max-w-[100cqw] whitespace-normal' : ''}`}>
+      <p className="m-0 font-medium">Claude's note, {note.problem_label}, {deleted ? 'old line' : 'line'} {note.line}</p>
       <p className="m-0 break-words whitespace-pre-line">{note.text}</p>
     </div>
   );
 }
 
 /** Rows with each note set directly above the change it explains (noteAnchor: before any removed lines). */
-function Rows({ rows, notes }) {
+function Rows({ rows, notes, file }) {
   const at = new Map();
   notes.forEach((n) => {
-    const i = noteAnchor(rows, n);
+    const i = noteAnchor(rows, n, file);
     if (i >= 0) at.set(i, [...(at.get(i) ?? []), n]);
   });
   return rows.map((row, i) => (
     <Fragment key={`${row.type}-${row.oldNo}-${row.newNo}-${i}`}>
-      {(at.get(i) ?? []).map((n, k) => <Note key={`${n.file}-${n.start_line}-${k}`} note={n} />)}
+      {(at.get(i) ?? []).map((n, k) => <Note key={`${n.path}-${n.line}-${k}`} note={n} deleted={file.status === 'deleted'} />)}
       <Row row={row} />
     </Fragment>
   ));
 }
 
-/** One file: header with its problem labels, then the whole new file, or the changes with context and a toggle. */
-function FileDiff({ file, notes }) {
-  const [whole, setWhole] = useState(false);
-  const rows = diffRows(file);
-  const mine = notes.filter((n) => n.file === file.path);
-  const compact = file.status === 'modified' && !whole;
+/** What git says happened to the file. */
+const statusWords = (f) => (f.status === 'added' ? 'Added file' : f.status === 'deleted' ? 'Deleted file'
+  : f.status === 'renamed' ? `Renamed from ${f.old_path}` : 'Changed file');
+
+/** One file: header with its status and problem labels, then the patch's hunks with the unchanged lines between counted. */
+function FileDiff({ file, notes, labels }) {
+  const parts = hunks(file);
+  const mine = notes.filter((n) => n.path === file.path);
   return (
-    <section data-testid="review-file" data-path={file.path} className={`${PANEL} min-w-0`}>
+    <section data-testid="review-file" data-path={file.path} data-status={file.status} className={`${PANEL} min-w-0`}>
       <h3 className="font-mono text-sm font-bold break-all m-0">{file.path}</h3>
-      <p data-testid="review-file-labels" className="m-0 mb-2 text-sm">
-        {file.status === 'new' ? 'New file' : file.status === 'deleted' ? 'Deleted file' : 'Changed file'}
-        {Array.isArray(file.problem_labels) && file.problem_labels.length ? ` · ${file.problem_labels.join(', ')}` : ''}
+      <p data-testid="review-file-labels" className="m-0 mb-2 text-sm break-all">
+        {statusWords(file)}
+        {labels.length ? ` · ${labels.join(', ')}` : ''}
       </p>
-      {/* A new file's notes sit at the very top, above line 1 (A7). */}
-      {file.status === 'new' && mine.map((n, k) => <Note key={`${n.file}-${n.start_line}-${k}`} note={n} inCode={false} />)}
-      {/* Only this box scrolls sideways when a line is longer than the window; code never wraps. */}
-      {/* The box is a size container, so a note inside is at most the box's own width (100cqw). */}
-      <div data-testid="review-code" className="bg-white rounded border border-border overflow-x-auto [container-type:inline-size]">
-        <div className="w-max min-w-full">
-          {compact
-            ? hunks(rows).map((hk, i) => (
+      {/* An added file's notes sit at the very top, above line 1 (A7). */}
+      {file.status === 'added' && mine.map((n, k) => <Note key={`${n.path}-${n.line}-${k}`} note={n} inCode={false} />)}
+      {parts.length === 0 ? (
+        <p data-testid="review-no-lines" className="m-0 text-sm text-dark">No lines changed{file.status === 'renamed' ? ': only its name' : ''}.</p>
+      ) : (
+        // Only this box scrolls sideways when a line is longer than the window; code never wraps. The box is a size
+        // container, so a note inside is at most the box's own width (100cqw).
+        <div data-testid="review-code" className="bg-white rounded border border-border overflow-x-auto [container-type:inline-size]">
+          <div className="w-max min-w-full">
+            {parts.map((hk, i) => (
               <div key={i} data-testid="review-hunk">
                 {hk.hiddenBefore > 0 && <p className="m-0 px-2 py-1 text-xs text-muted-foreground bg-primary-bg">{hk.hiddenBefore} unchanged {hk.hiddenBefore === 1 ? 'line' : 'lines'}</p>}
-                <Rows rows={hk.rows} notes={mine} />
-                {hk.hiddenAfter > 0 && <p className="m-0 px-2 py-1 text-xs text-muted-foreground bg-primary-bg">{hk.hiddenAfter} unchanged {hk.hiddenAfter === 1 ? 'line' : 'lines'}</p>}
+                <Rows rows={hk.rows} notes={file.status === 'added' ? [] : mine} file={file} />
               </div>
-            ))
-            : <Rows rows={rows} notes={file.status === 'new' ? [] : mine} />}
+            ))}
+          </div>
         </div>
-      </div>
-      {file.status === 'modified' && (
-        <button type="button" data-testid="review-whole" aria-expanded={whole} className={`${LINK_BUTTON} mt-2`} onClick={() => setWhole((w) => !w)}>
-          {whole ? 'Show only the changes' : 'Show the whole file'}
-        </button>
       )}
     </section>
   );
 }
+
+/** Until the desktop helper sends its diff at the reviewed commit, there is nothing to review (contract 11). */
+export const WAITING_DIFF = "Waiting for the desktop helper's diff";
 
 /** B4: the function's own line when its reply has one (a simulation's carries "SIMULATION "), else the page's. */
 const lineOf = (reply, fallback) => (typeof reply?.line === 'string' && reply.line ? reply.line : fallback);
@@ -146,11 +147,13 @@ export default function CodeReviewPage({ source }) {
   const cr = loaded?.review;
   const problems = cr ? codeReviewProblems(cr) : [];
   const superseded = Boolean(cr?.superseded_by);
+  const diff = cr?.diff && typeof cr.diff === 'object' ? cr.diff : null;
   const forYou = cr?.findings?.for_you ?? [];
   const allAcked = forYou.every((f) => acks[f.id]);
   const ready = desktop?.answer === 'running';
   // "I reviewed this code" and the red bar: one value. Greyed (still offered) until every finding is acknowledged.
-  const canReview = Boolean(cr) && !problems.length && !superseded && !done && ready;
+  // Off until the diff arrives (contract 11).
+  const canReview = Boolean(cr) && !problems.length && !superseded && !done && ready && Boolean(diff);
   const notReady = Boolean(cr) && !problems.length && !superseded && !done && Boolean(desktop) && !ready;
   const hasText = text.trim().length > 0;
   const linkId = loaded?.link_id;
@@ -171,7 +174,7 @@ export default function CodeReviewPage({ source }) {
     setDesktop(d);
     setRechecked(true);
     const a = acksNow.current;
-    if (d.answer !== 'running' || !forYou.every((f) => a[f.id])) return;
+    if (d.answer !== 'running' || !forYou.every((f) => a[f.id]) || !diff) return;
     const line = reviewReviewedLine(linkId);
     const out = await source.reviewed(a);
     setLines((l) => [...l, lineOf(out, line)]);
@@ -210,6 +213,7 @@ export default function CodeReviewPage({ source }) {
   }
 
   const notes = Array.isArray(cr.notes) ? cr.notes : [];
+  const offChange = notesOffChange(cr);
   return (
     <RunShell source={source} approvable={canReview} wide>
       <p data-testid="run-headline" data-settled={desktop ? 'true' : 'false'} className="font-bold text-dark mb-2 break-words">{cr.headline}</p>
@@ -217,7 +221,8 @@ export default function CodeReviewPage({ source }) {
       <p className="font-mono text-dark mb-4 break-all" data-switchboard-project={cr.project_code} data-switchboard-kind={sim ? 'simulation' : 'review'}>{cr.project_code}</p>
       <h2 className="text-xl font-bold text-dark mb-1">Code review</h2>
       <p data-testid="review-status" className="text-sm text-dark mb-4 break-words">
-        {cr.repo}: commit <span className="font-mono font-bold">{shortHash(cr.commit)}</span>, passed the rehearsal {localTime(cr.rehearsed_at)}.
+        {cr.repo ?? diff?.repo}: commit <span data-testid="review-commit" className="font-mono font-bold break-all">{cr.commit_full}</span>, passed the rehearsal {localTime(cr.rehearsed_at)}.
+        {diff && <> Diff against <span className="font-mono break-all">{diff.base_commit}</span>{cr.diff_at ? `, sent by the desktop helper ${localTime(cr.diff_at)}` : ''}.</>}
         {superseded && <> Newer commit <span className="font-mono font-bold">{shortHash(cr.superseded_by)}</span>.</>}
       </p>
 
@@ -236,7 +241,7 @@ export default function CodeReviewPage({ source }) {
         <ul className="space-y-3 m-0 p-0 list-none">
           {forYou.map((f) => (
             <li key={f.id} data-testid="review-for-you" data-id={f.id} className="break-words">
-              <p className="m-0 mb-1">{f.text}{f.file ? <span className="block font-mono text-xs break-all">{f.file}{f.lines ? `, line ${f.lines}` : ''}</span> : null}</p>
+              <p className="m-0 mb-1">{f.text}{f.path ? <span className="block font-mono text-xs break-all">{f.path}{f.line ? `, line ${f.line}` : ''}</span> : null}</p>
               {/* Superseded: visibly locked (greyed, dashed, not-allowed), with the reason beside the tick (A7). */}
               <label data-locked={superseded ? 'true' : 'false'} className={`inline-flex items-center gap-2 min-h-[44px] ${superseded ? 'text-gray-500 cursor-not-allowed' : ''}`}>
                 <input type="checkbox" data-testid="review-ack" aria-label={`Acknowledge: ${f.text}`} checked={Boolean(acks[f.id])} disabled={busy || superseded || Boolean(done)}
@@ -253,7 +258,29 @@ export default function CodeReviewPage({ source }) {
         </ul>
       </section>
 
-      {(cr.files ?? []).map((f) => <FileDiff key={f.path} file={f} notes={notes} />)}
+      {diff
+        ? <>
+          {(Array.isArray(diff.files) ? diff.files : []).map((f) => <FileDiff key={f.path} file={f} notes={notes} labels={fileProblemLabels(cr, f.path)} />)}
+          {/* s9 (cold review): a note the diff doesn't place is shown here, never lost and never blocking the page. */}
+          {offChange.length > 0 && (
+            <section data-testid="review-notes-off" className={`${PANEL} min-w-0`}>
+              <p className="font-bold m-0 mb-1">Claude's notes not on a changed line</p>
+              <p className="m-0 mb-2 text-sm">The desktop helper's diff doesn't place these; ask Claude to record the review again if they matter.</p>
+              {offChange.map(({ note: n, why }, k) => (
+                <div key={`${n.path}-${n.line}-${k}`}>
+                  <p data-testid="review-note-off-why" className="m-0 text-xs font-mono break-all">{why}</p>
+                  <Note note={n} inCode={false} />
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+        : !superseded && (
+          <div data-testid="review-waiting" role="status" className={PANEL}>
+            <p className="font-bold m-0">{WAITING_DIFF}</p>
+            <p className="m-0 text-sm">It sends the code at commit {shortHash(cr.commit_full)} once it is running. Reload this page then; "I reviewed this code" stays off until the code is here.</p>
+          </div>
+        )}
 
       {!notReady && !superseded && (
         <p data-testid="run-desktop" data-answer={desktop?.answer ?? 'checking'} className="mb-4 text-sm text-dark break-words">

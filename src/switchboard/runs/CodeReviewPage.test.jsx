@@ -31,23 +31,21 @@ describe('the code review page, on sample data', () => {
     expect(findings.compareDocumentPosition(screen.getAllByTestId('review-file')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test('new files are shown whole, every line added, with a one-line note each', async () => {
+  test('added files are shown whole, every line added, with a one-line note each', async () => {
     await open('review-logic-rerun');
     const files = screen.getAllByTestId('review-file');
     expect(files).toHaveLength(2);
     files.forEach((f) => {
-      expect(within(f).getByTestId('review-file-labels')).toHaveTextContent('New file · P1a');
+      expect(within(f).getByTestId('review-file-labels')).toHaveTextContent('Added file · P1a');
       expect(within(f).getAllByTestId('review-row').every((r) => r.dataset.type === 'add')).toBe(true);
-      expect(within(f).queryByTestId('review-whole')).toBeNull();
       expect(within(f).getAllByTestId('review-note')).toHaveLength(1);
     });
   });
 
-  test('a changed file: changes with context, its labels, notes directly above the change, and Show the whole file', async () => {
+  test("a changed file: the patch's hunks, its labels from the notes, notes directly above the change", async () => {
     await open('review-code-fix');
     const file = screen.getByTestId('review-file');
-    expect(within(file).getByTestId('review-file-labels')).toHaveTextContent('Changed file · P1a, P3');
-    const compact = within(file).getAllByTestId('review-row').length;
+    expect(within(file).getByTestId('review-file-labels')).toHaveTextContent('Changed file · P3, P1a');
     expect(within(file).getAllByTestId('review-hunk').length).toBeGreaterThan(0);
     // Each note sits directly above the change it explains: the row before it is unchanged, the row after it is the
     // first row of the change (its removed line, here), never between the removed and the added lines.
@@ -55,16 +53,30 @@ describe('the code review page, on sample data', () => {
       expect(n.previousElementSibling?.dataset.type ?? 'same').toBe('same');
       expect(['del', 'add']).toContain(n.nextElementSibling.dataset.type);
     });
-    fireEvent.click(within(file).getByTestId('review-whole'));
-    expect(within(file).getAllByTestId('review-row').length).toBeGreaterThan(compact);
-    // The whole file keeps the changes marked.
-    expect(within(file).getAllByTestId('review-row').some((r) => r.dataset.type === 'add')).toBe(true);
-    expect(within(file).getByTestId('review-whole')).toHaveTextContent('Show only the changes');
+    // The patch has no whole file, so there is no toggle (s9).
+    expect(within(file).queryByRole('button')).toBeNull();
   });
 
-  test('the status line names the commit and when it passed the rehearsal', async () => {
+  test('the status line names the full commit, the diff base and when it passed the rehearsal', async () => {
     await open('review-code-fix');
-    expect(screen.getByTestId('review-status')).toHaveTextContent(/commit 4f9c2ab.*, passed the rehearsal /);
+    expect(screen.getByTestId('review-commit')).toHaveTextContent(/^4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c$/);
+    expect(screen.getByTestId('review-status')).toHaveTextContent(/commit 4f9c2ab71d03e5c8a1b2c3d4e5f60718293a4b5c, passed the rehearsal .* Diff against c01d2e3f4a5b6c7d8e9f00112233445566778899, sent by the desktop helper /);
+  });
+
+  test("waiting for the helper's diff: no code, no Reviewed, no red bar; questions still go", async () => {
+    await open('review-waiting-for-diff');
+    expect(screen.getByTestId('review-waiting')).toHaveTextContent("Waiting for the desktop helper's diff");
+    expect(screen.queryByTestId('review-file')).toBeNull();
+    expect(screen.queryByTestId('review-reviewed')).toBeNull();
+    together();
+    expect(screen.getByLabelText(TEXT_LABEL)).toBeEnabled();
+  });
+
+  test('a diff at another commit is refused, saying so', async () => {
+    render(<CodeReviewPage source={reviewSimSource('review-wrong-commit')} />);
+    expect(await screen.findByTestId('review-problems')).toHaveTextContent("The desktop helper's diff is at 9d8c7b6a5f4e3d2c1b0a99887766554433221100, not the reviewed commit");
+    expect(screen.queryByRole('button')).toBeNull();
+    together();
   });
 
   test('I reviewed this code is greyed until every For you finding is acknowledged; the red bar goes with it', async () => {
@@ -123,7 +135,7 @@ describe('the code review page, on sample data', () => {
   test('superseded: the page says so and shows no buttons', async () => {
     await open('review-superseded');
     expect(screen.getByTestId('review-superseded')).toHaveTextContent(SUPERSEDED);
-    expect(screen.queryAllByRole('button').filter((b) => b.dataset.testid !== 'review-whole')).toEqual([]);
+    expect(screen.queryAllByRole('button')).toEqual([]);
     expect(screen.getAllByTestId('review-ack').every((b) => b.disabled)).toBe(true);
     together();
   });
@@ -162,14 +174,30 @@ describe('the code review page, on sample data', () => {
     const load = source.load;
     source.load = async () => {
       const page = await load();
-      return { ...page, review: { ...page.review, notes: [{ ...page.review.notes[0], start_line: 1, end_line: 1 }] } };
+      return { ...page, review: { ...page.review, diff: { ...page.review.diff, files: [] } } };
     };
     render(<CodeReviewPage source={source} />);
-    expect(await screen.findByTestId('review-problems')).toHaveTextContent("aren't changed lines");
+    expect(await screen.findByTestId('review-problems')).toHaveTextContent('has no changed files');
     expect(screen.queryByTestId('review-findings')).toBeNull();
     expect(screen.queryByTestId('review-file')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
     together();
+  });
+
+  test("s9 (cold review): a note the diff doesn't place is shown apart, and the page still works", async () => {
+    const source = reviewSimSource('review-code-fix');
+    const load = source.load;
+    source.load = async () => {
+      const page = await load();
+      return { ...page, review: { ...page.review, notes: [...page.review.notes, { ...page.review.notes[0], line: 1, text: 'Off the change.' }, { path: 'nowhere.cls', line: 3, problem_label: 'P1', text: 'Not in the diff.' }] } };
+    };
+    render(<CodeReviewPage source={source} />);
+    const off = await screen.findByTestId('review-notes-off');
+    expect(within(off).getAllByTestId('review-note-off-why').map((e) => e.textContent))
+      .toEqual([expect.stringMatching(/^Line 1 of .* isn't a changed line\.$/), "nowhere.cls isn't in the diff."]);
+    expect(within(off).getAllByTestId('review-note')).toHaveLength(2);
+    expect(screen.queryByTestId('review-problems')).toBeNull();
+    expect(screen.getAllByTestId('review-file').length).toBeGreaterThan(0);
   });
 
   test('each tick is named for its finding', async () => {
@@ -177,7 +205,7 @@ describe('the code review page, on sample data', () => {
     expect(screen.getByRole('checkbox', { name: /^Acknowledge: Inactive campaigns are now skipped/ })).toBeInTheDocument();
   });
 
-  test.each(reviewScenarioNames())('%s: a simulation never carries a run-id mark or the extension status block', async (name) => {
+  test.each(reviewScenarioNames().filter((n) => n !== 'review-wrong-commit'))('%s: a simulation never carries a run-id mark or the extension status block', async (name) => {
     const { container } = await open(name);
     expect(container.querySelector('[data-switchboard-run-id]')).toBeNull();
     expect(container.querySelector('[data-switchboard-kind]')).toHaveAttribute('data-switchboard-kind', 'simulation');
@@ -224,12 +252,12 @@ describe('A7 fixes on the code review page', () => {
     expect(note.parentElement).toBe(file);
   });
 
-  test('a note label reads "line 2" for one line and "lines 9-11" for a range', async () => {
+  test('a note label reads "line N", and "old line N" in a deleted file', async () => {
     const view = await open('review-logic-rerun');
     expect(screen.getAllByTestId('review-note')[1]).toHaveTextContent("Claude's note, P1a, line 2");
     view.unmount();
     await open('review-code-fix');
-    expect(screen.getAllByTestId('review-note')[0]).toHaveTextContent("Claude's note, P3, lines 9-11");
+    expect(screen.getAllByTestId('review-note')[0]).toHaveTextContent("Claude's note, P3, line 9");
   });
 
   test('superseded: the ticks and note boxes are visibly locked', async () => {
@@ -257,7 +285,7 @@ describe('A7 fixes on the code review page', () => {
     const load = source.load;
     source.load = async () => {
       const page = await load();
-      return { ...page, review: { ...page.review, notes: [{ ...page.review.notes[0], start_line: 1, end_line: 1 }] } };
+      return { ...page, review: { ...page.review, diff: { ...page.review.diff, files: [] } } };
     };
     render(<CodeReviewPage source={source} />);
     await screen.findByTestId('review-problems');

@@ -41,26 +41,34 @@ export type PickedAction = {
   fingerprint: string; headline: string; chat_url: string | null;
 };
 /**
- * The kinds the desktop helper runs (spec 10, 11.3-11.6). sf_read since s89e; sf_dataop since dataops_alfred-d4x;
- * sf_dataquery since dataop_link-k7d; sf_datawrite since dataop_write-j5w; sf_run (a run page's approval, migration 248)
- * since sb3_runner-r4q s4.
+ * The kinds the desktop helper runs (spec 10, 11.3-11.6). sf_read since s89e; sf_dataquery since dataop_link-k7d;
+ * sf_run (a run page's approval, migration 248) since sb3_runner-r4q s4. 7b.1 C3: sf_dataop and sf_datawrite removed.
  */
-export const HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop", "sf_dataquery", "sf_datawrite", "sf_run"] as const;
-/** What a helper from dataop_write-j5w asks for; served as today, never handed an sf_run (sb3_runner-r4q s4). */
+export const HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataquery", "sf_run"] as const;
+/**
+ * 7b.1 C3: the retired kinds. A helper may still name them in its kinds; it is never handed one, and the runner
+ * refuses their links.
+ */
+export const RETIRED_HELPER_KINDS = ["sf_dataop", "sf_datawrite"];
+/** What a helper from sb3_runner-r4q s4 asks for; served HELPER_KINDS. */
+const R4Q_HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop", "sf_dataquery", "sf_datawrite", "sf_run"];
+/** What a helper from dataop_write-j5w asks for; never handed an sf_run (sb3_runner-r4q s4). */
 const J5W_HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop", "sf_dataquery", "sf_datawrite"];
-/** What a helper from dataop_link-k7d asks for; served as today, never handed an sf_datawrite (dataop_write-j5w). */
+/** What a helper from dataop_link-k7d asks for. */
 const K7D_HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop", "sf_dataquery"];
-/** What a helper from dataops_alfred-d4x asks for; still handed an sf_dataop, never an sf_dataquery (dataop_link-k7d). */
+/** What a helper from dataops_alfred-d4x asks for; never handed an sf_dataquery (dataop_link-k7d). */
 const D4X_HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read", "sf_dataop"];
 /**
- * The kinds whose picks get the 4-hour limit: a data run's batch and waits, or a large export, take that long. An sf_run
- * is a run page's pre-check, data operation or undo, so it gets the same.
+ * The kinds whose picks get the 4-hour limit: a large export takes that long. An sf_run is a run page's pre-check,
+ * data operation or undo, so it gets the same. 7b.1 C3: sf_dataop and sf_datawrite removed.
  */
-export const LONG_PICK_KINDS = ["sf_dataop", "sf_dataquery", "sf_datawrite", "sf_run"];
-/** What a helper from before dataops_alfred-d4x asks for; still served, and never handed an sf_dataop (O3). */
+export const LONG_PICK_KINDS = ["sf_dataquery", "sf_run"];
+/** What a helper from before dataops_alfred-d4x asks for; still served, never handed a production kind (O3). */
 const S89_HELPER_KINDS = ["git", "sf_check", "sb_setup", "sf_read"];
 /** What a helper from before s89c asks for; still served, so an older install keeps picking up. */
 const OLDER_HELPER_KINDS = ["git", "sf_check", "sb_setup"];
+/** Every full set an older helper sends, newest first. Each is served without RETIRED_HELPER_KINDS. */
+const OLDER_KIND_SETS = [R4Q_HELPER_KINDS, J5W_HELPER_KINDS, K7D_HELPER_KINDS, D4X_HELPER_KINDS, S89_HELPER_KINDS, OLDER_HELPER_KINDS];
 export type Picked = {
   action: { id: string; user_id: string; kind: string; status: string; picked_up_at: string | null; payload?: Record<string, unknown> | null };
   run: { id: string; action_id: string; mode: string; finished_at: string | null; result?: Record<string, unknown> | null } | null;
@@ -76,8 +84,8 @@ export type Deps = {
    */
   pickupGit(userId: string, pickupId?: string): Promise<PickedAction | null>;
   /**
-   * switchboard_pickup_helper, with the service role. `kinds` is passed only for a helper that runs sf_dataop; without
-   * it the function serves today's four and never hands one out (O3). `pickupId` as for pickupGit.
+   * switchboard_pickup_helper, with the service role. `kinds` is passed only for a helper that runs a production kind;
+   * without it the function serves today's four and never hands one out (O3). `pickupId` as for pickupGit.
    */
   pickupHelper(userId: string, kinds?: string[], pickupId?: string): Promise<PickedAction | null>;
   /**
@@ -90,7 +98,7 @@ export type Deps = {
   }>;
   /**
    * Helper-kind actions still consumed with their open real run if any: picked before `before`, or for a
-   * LONG_PICK_KINDS action (an sf_dataop or sf_dataquery, which may take hours) before `dataopBefore`.
+   * LONG_PICK_KINDS action (an sf_dataquery or sf_run, which may take hours) before `dataopBefore`.
    */
   stalePicks(userId: string, before: string, dataopBefore: string): Promise<{ action_id: string; run_id: string | null }[]>;
   /** s6 (M): helper-kind actions whose run row the pickup functions closed with failure_reason expired_not_picked_up
@@ -137,6 +145,10 @@ export type Deps = {
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
   /** sb3_runpages-w4p: wait between tries of a refused report's outcome; setTimeout when not given (tests fake it). */
   wait?(ms: number): Promise<void>;
+  /** 7b.1 s9 (contract 11): the user's open code reviews with a full commit and no diff yet. Read-only. */
+  codeDiffsPending?(userId: string): Promise<{ review_id: string; repo: string | null; commit: string }[]>;
+  /** 7b.1 s9: switchboard_record_code_diff, with the service role. Throws when refused (its SQLSTATE as `code`). */
+  recordCodeDiff?(userId: string, diff: Record<string, unknown>): Promise<Record<string, unknown>>;
 };
 
 /** The preview's stakes field, or nothing. A runner deployed before the migration never fails a preview on it. */
@@ -475,6 +487,10 @@ async function handleRun(route: string, req: Request, deps: Deps): Promise<Respo
   }
   // An sf_run has no link of its own: its run page approves it (switchboard-run-pages), never these routes.
   if (action.kind === "sf_run") return reply({ ok: false, error: "an sf_run is approved on its run page, not here." }, 409);
+  // 7b.1 C3: an sf_dataop or sf_datawrite link left in the queue shows, spends and runs nothing.
+  if (RETIRED_HELPER_KINDS.includes(action.kind ?? "")) {
+    return reply({ ok: false, error: "This kind of run is retired; ask Claude to queue it as a run page." }, 409);
+  }
   if (isHelperKind(action.kind)) return handleHelperRun(route, body, action, jwt, token, deps, reply);
   if (action.kind && action.kind !== "sql") return reply({ ok: false, error: `a ${action.kind} action has no link here yet.` }, 409);
 
@@ -550,10 +566,9 @@ async function handleRun(route: string, req: Request, deps: Deps): Promise<Respo
 }
 
 /**
- * A git, sf_check (s86pa), sb_setup, sf_read or sf_dataop link (spec 11.3-11.5; dataops_alfred-d4x). Nothing runs here:
- * Approve, with Alex's signed-in session, the token and the fingerprint, spends the link, which marks the action
- * consumed, and the pickup hands it to the desktop helper. For an sf_dataop that click is the only way a production data
- * run starts (D1). No dry run exists, so none is asked for.
+ * A git, sf_check (s86pa), sb_setup, sf_read or sf_dataquery link (spec 11.3-11.5). Nothing runs here: Approve, with
+ * Alex's signed-in session, the token and the fingerprint, spends the link, which marks the action consumed, and the
+ * pickup hands it to the desktop helper. No dry run exists, so none is asked for.
  */
 async function handleHelperRun(
   route: string, body: Record<string, unknown> | null, action: Action, jwt: string, token: string, deps: Deps,
@@ -601,8 +616,8 @@ async function handleHelperRun(
 /** A picked action with no result after this long is marked failed at the next pickup, so its project's queue moves. */
 export const PICK_TIMEOUT_MS = 30 * 60 * 1000;
 /**
- * The LONG_PICK_KINDS limit: a production data run's batch and waits, or an sf_dataquery's export, can take far
- * longer than 30 minutes.
+ * The LONG_PICK_KINDS limit: a run page's data operation, or an sf_dataquery's export, can take far longer than
+ * 30 minutes.
  */
 export const DATAOP_PICK_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 const MAX_SUMMARY = 300;
@@ -613,30 +628,33 @@ const pickupAuthorised = (req: Request, deps: Deps) =>
   secretMatches(req.headers.get("x-switchboard-pickup-key"), deps.pickupKey);
 
 const isHelperKind = (k: unknown): k is string => typeof k === "string" && (HELPER_KINDS as readonly string[]).includes(k);
+/** A kind a helper may name in its kinds: a helper kind, or a retired one an older helper still names (7b.1 C3). */
+const isNameableKind = (k: unknown): k is string => isHelperKind(k) || (typeof k === "string" && RETIRED_HELPER_KINDS.includes(k));
 
 /**
  * The kinds the helper says it runs: body `kinds`, an array. None given means git only, the helper before s86e.
  * Served exactly: git alone, every helper kind, or one of the older full sets. Only a helper naming a production kind
- * has its kinds passed on, so only it can be handed one (O3): all seven get every production kind; the six of
- * dataop_link-k7d get sf_dataquery and sf_dataop, never sf_datawrite (dataop_write-j5w); the five of
- * dataops_alfred-d4x still get sf_dataop, never sf_dataquery (dataop_link-k7d).
+ * has its kinds passed on, so only it can be handed one (O3). 7b.1 C3: an older set is served without sf_dataop and
+ * sf_datawrite, so no helper is handed one; a set left with no production kind (the five of dataops_alfred-d4x) gets
+ * the pickup's default four.
  */
 function pickupKinds(body: Record<string, unknown> | null): { pick?: "git" | "helper"; kinds?: string[]; error?: string } {
   const kinds = body?.kinds;
   if (kinds === undefined || kinds === null) return { pick: "git" };
-  if (!Array.isArray(kinds) || !kinds.length || !kinds.every(isHelperKind)) {
+  if (!Array.isArray(kinds) || !kinds.length || !kinds.every(isNameableKind)) {
     return { error: `kinds must be a list of helper kinds: ${HELPER_KINDS.join(", ")}.` };
   }
   const set = new Set(kinds);
   const exactly = (list: readonly string[]) => set.size === list.length && list.every((k) => set.has(k));
   if (set.size === 1 && set.has("git")) return { pick: "git" };
   if (exactly(HELPER_KINDS)) return { pick: "helper", kinds: [...HELPER_KINDS] };
-  if (exactly(J5W_HELPER_KINDS)) return { pick: "helper", kinds: [...J5W_HELPER_KINDS] };
-  if (exactly(K7D_HELPER_KINDS)) return { pick: "helper", kinds: [...K7D_HELPER_KINDS] };
-  if (exactly(D4X_HELPER_KINDS)) return { pick: "helper", kinds: [...D4X_HELPER_KINDS] };
-  // A helper from before dataops_alfred-d4x, and one from before s89c (which refuses an sf_read it is handed, and that
-  // refusal closes the run). Neither is ever handed an sf_dataop: the pickup's default leaves it out.
-  if (exactly(S89_HELPER_KINDS) || exactly(OLDER_HELPER_KINDS)) return { pick: "helper" };
+  const older = OLDER_KIND_SETS.find(exactly);
+  if (older) {
+    const served = older.filter((k) => !RETIRED_HELPER_KINDS.includes(k));
+    // The default never hands out sf_dataquery or sf_run. A helper from before s89c refuses an sf_read it is handed,
+    // and that refusal closes the run.
+    return served.some((k) => k === "sf_dataquery" || k === "sf_run") ? { pick: "helper", kinds: served } : { pick: "helper" };
+  }
   return { error: `kinds must be ["git"], all of ${HELPER_KINDS.join(", ")}, or one of the older full sets; the pickup cannot serve a part of them.` };
 }
 
@@ -686,7 +704,77 @@ async function handlePending(req: Request, deps: Deps, now: number): Promise<Res
              stale: Date.parse(a.picked_up_at) < now - limit };
   });
   const clear = !unreported.length && !unpickedOut.some((e) => !e.stale);
-  return json({ ok: true, clear, unpicked: unpickedOut, unreported });
+  // 7b.1 s9 (contract 11): the reviews waiting on the helper's diff, for it to send to /code-diff. They don't block
+  // `clear` (nothing runs in an org); a failed read leaves them out, never failing the reinstall check.
+  let codeDiff: { review_id: string; repo: string | null; commit: string }[] = [];
+  try {
+    codeDiff = deps.codeDiffsPending ? await deps.codeDiffsPending(deps.userId) : [];
+  } catch (e) {
+    console.error("[switchboard-runner] code diffs read failed:", messageOf(e));
+  }
+  return json({ ok: true, clear, unpicked: unpickedOut, unreported, code_diff: codeDiff });
+}
+
+/** 7b.1 s9 (contract 11): the most a /code-diff body may be, in bytes. */
+export const CODE_DIFF_MAX_BYTES = 2 * 1024 * 1024;
+const HEX40 = /^[0-9a-f]{40}$/;
+const DIFF_STATUSES = ["added", "modified", "deleted", "renamed"];
+
+/** Why a /code-diff body can't be stored, or null: its shape, as switchboard_record_code_diff checks it. */
+export function codeDiffProblem(b: Record<string, unknown> | null): string | null {
+  const keys = ["review_id", "repo", "commit", "base_commit", "files", "git_version"];
+  if (!b) return "the body must be a JSON object.";
+  const extra = Object.keys(b).filter((k) => !keys.includes(k));
+  if (extra.length) return `leave ${extra.join(", ")} out: the body is {${keys.join(", ")}}.`;
+  if (typeof b.review_id !== "string" || !UUID.test(b.review_id)) return "review_id must be the code review's uuid, from /pending's code_diff.";
+  if (typeof b.repo !== "string" || !b.repo.trim() || b.repo.length > 240) return "repo must be the repository's path, at most 240 characters.";
+  if (typeof b.commit !== "string" || !HEX40.test(b.commit)) return "commit must be the reviewed commit, 40 lower-case hex characters.";
+  if (typeof b.base_commit !== "string" || !HEX40.test(b.base_commit)) return "base_commit must be 40 lower-case hex characters.";
+  if (typeof b.git_version !== "string" || !b.git_version.trim() || b.git_version.length > 100) return "git_version must be git --version's line.";
+  if (!Array.isArray(b.files) || b.files.length < 1 || b.files.length > 200) return "files must list 1 to 200 changed files.";
+  const seen = new Set<string>();
+  for (const [i, f] of b.files.entries()) {
+    const bad = !isPlain(f) || Object.keys(f).some((k) => !["path", "old_path", "status", "patch"].includes(k))
+      || typeof f.path !== "string" || !f.path.trim() || f.path.length > 400
+      || !DIFF_STATUSES.includes(f.status as string) || typeof f.patch !== "string"
+      || ((f.status === "renamed") !== (f.old_path !== undefined))
+      || (f.old_path !== undefined && (typeof f.old_path !== "string" || !f.old_path.trim() || f.old_path.length > 400));
+    if (bad) return `files[${i}] must be {path, old_path (on a rename only), status: ${DIFF_STATUSES.join(", ")}, patch (git diff -U10, no colour)}.`;
+    if (seen.has(f.path as string)) return `files[${i}]: ${f.path} is listed twice.`;
+    seen.add(f.path as string);
+  }
+  return null;
+}
+
+/**
+ * 7b.1 s9 (contract 11): POST /code-diff, with the pickup key. The desktop helper sends the git diff of a code review
+ * at its full commit; switchboard_record_code_diff stores it once (the same diff again answers already) and refuses one
+ * at another commit. A refusal is 422, retry false; anything else 503, retry true.
+ */
+async function handleCodeDiff(req: Request, deps: Deps): Promise<Response> {
+  if (!pickupAuthorised(req, deps)) return json({ ok: false, error: "unauthorized" }, 401);
+  const raw = await req.text();
+  if (new TextEncoder().encode(raw).length > CODE_DIFF_MAX_BYTES) {
+    return json({ ok: false, retry: false, error: "the diff is over 2 MB; the review page can't take it. Tell Alex." }, 413);
+  }
+  let body: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(raw);
+    body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { /* refused below */ }
+  const problem = codeDiffProblem(body);
+  if (problem) return json({ ok: false, retry: false, error: problem }, 400);
+  if (!deps.recordCodeDiff) return json({ ok: false, retry: true, error: "the runner can't store a diff yet." }, 503);
+  try {
+    const reply = await deps.recordCodeDiff(deps.userId, body!);
+    return json({ ok: true, ...reply });
+  } catch (e) {
+    const code = sqlstateOf(e);
+    if (["P0002", "22023", "55000", "23514"].includes(code)) {
+      return json({ ok: false, retry: false, code, error: blankIds(messageOf(e)).slice(0, 300) }, 422);
+    }
+    return json({ ok: false, retry: true, error: `storing the diff: ${messageOf(e)}` }, 503);
+  }
 }
 
 /** Fail every pick older than the timeout, then hand out the next ready action of a kind the helper asked for, or null. */
@@ -713,7 +801,7 @@ async function handlePickup(req: Request, deps: Deps, now: number): Promise<Resp
   // pickup_git returns no kind; everything it hands out is git.
   const action = picked && pick === "git" ? { ...picked, kind: "git" } : picked;
   const extra = { timed_out: stale.map((s) => s.action_id), ...(await expiredOf(deps, now)) };
-  if (action?.kind === "sf_run") return sfRunPickup(action, deps, now, extra);
+  if (action?.kind === "sf_run") return sfRunPickup(action, deps, now, extra, body?.phases);
   return json({ ok: true, action, ...extra });
 }
 
@@ -766,6 +854,45 @@ export const sfRunLine = (linkId: string, ok: boolean, pass?: unknown, simulated
  */
 export const SF_RUN_MODES = ["real", "pretend"];
 
+/**
+ * 7b.1 s9 (contract 7, 12): the logic run's phases an sf_run's payload may name (Start has none). A phase the runner
+ * doesn't know is refused at pickup; so is one the helper doesn't list in its pickup's `phases`, so a helper from
+ * before 7b.2 is never handed Check results, which it would run as the write.
+ */
+export const SF_RUN_PHASES = ["deploy_count", "check_results"];
+/** The most a phase's findings (result.deploy_count, result.check_results) may take on the run row. */
+const PHASE_FINDINGS_MAX = 65536;
+const phaseOf = (payload: Record<string, unknown> | null | undefined): unknown => payload?.phase;
+
+/**
+ * 7b.1 s9: why a phase's findings can't be kept, or null. Deploy and count reports deploy_count {count, deployed,
+ * checks}; Check results reports check_results {job, read_back, removed, id_file}; each only on its own phase, an
+ * object of at most 64 KB. The page reads them as runContract's deployCountFound and checkResultsFound do.
+ */
+export function phaseFindingsProblem(body: Record<string, unknown>, phase: unknown): string | null {
+  for (const [key, own] of [["deploy_count", "deploy_count"], ["check_results", "check_results"]] as const) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (phase !== own) return `${key} is reported only by the logic run's ${own === "deploy_count" ? "Deploy and count" : "Check results"} request.`;
+    if (!isPlain(v)) return `${key} must be an object.`;
+    if (JSON.stringify(v).length > PHASE_FINDINGS_MAX) return `${key} is over 64 KB.`;
+    const allowed = key === "deploy_count" ? ["count", "deployed", "checks"] : ["job", "read_back", "removed", "id_file"];
+    const extra = Object.keys(v).filter((k) => !allowed.includes(k));
+    if (extra.length) return `${key} is {${allowed.join(", ")}}; leave ${extra.join(", ")} out.`;
+    if (key === "deploy_count") {
+      if (v.count !== undefined && v.count !== null && !(Number.isInteger(v.count) && (v.count as number) >= 0)) return "deploy_count.count must be a whole number, or null.";
+      if (v.deployed !== undefined && typeof v.deployed !== "boolean") return "deploy_count.deployed must be true or false.";
+      if (v.checks !== undefined && !(Array.isArray(v.checks) && v.checks.every((c) => isPlain(c) && ["on_github", "class", "meta_xml"].includes(c.check as string) && typeof c.pass === "boolean"))) {
+        return "deploy_count.checks must be a list of {check: on_github, class or meta_xml, pass: true or false, detail?}.";
+      }
+    } else {
+      if (v.removed !== undefined && !(Array.isArray(v.removed) && v.removed.every((x) => typeof x === "string"))) return "check_results.removed must be a list of the names removed.";
+      if (v.id_file !== undefined && !["deleted", "left", "none"].includes(v.id_file as string)) return "check_results.id_file must be deleted, left or none.";
+    }
+  }
+  return null;
+}
+
 const linkIdOf = (payload: Record<string, unknown> | null | undefined) =>
   typeof payload?.link_id === "string" ? payload.link_id : "";
 
@@ -775,8 +902,24 @@ const linkIdOf = (payload: Record<string, unknown> | null | undefined) =>
  * refused naming the fix; a read that throws leaves the pick open, so the helper's retry with the same pickup_id gets
  * the same action and reads again.
  */
-async function sfRunPickup(action: PickedAction, deps: Deps, now: number, extra: Record<string, unknown>): Promise<Response> {
+async function sfRunPickup(action: PickedAction, deps: Deps, now: number, extra: Record<string, unknown>,
+                           helperPhases: unknown = undefined): Promise<Response> {
   const linkId = linkIdOf(action.payload);
+  // 7b.1 s9 (contract 12): a phase the runner doesn't know, or the helper didn't list, is refused, never handed out.
+  const phase = phaseOf(action.payload);
+  if (phase !== undefined) {
+    const known = typeof phase === "string" && SF_RUN_PHASES.includes(phase);
+    const listed = known && Array.isArray(helperPhases) && helperPhases.includes(phase);
+    if (!listed) {
+      const error = known
+        ? `sf_run ${action.action_id}: the desktop helper doesn't list the phase ${phase} in its pickup, so it is from before 7b.2 and would run it as the write; update the helper, then press the button again. Nothing ran.`
+        : `sf_run ${action.action_id}: the runner doesn't know the phase ${JSON.stringify(phase).slice(0, 60)}; ask Claude. Nothing ran.`;
+      await deps.finishRun(action.run_id, { summary: error.slice(0, MAX_SUMMARY), result: { ok: false, refused: "phase" }, finished_at: new Date(now).toISOString() });
+      await deps.setStatus(action.action_id, "failed");
+      return json({ ok: false, error, action_id: action.action_id, run_id: action.run_id, project_code: action.project_code,
+                    ...(linkId ? { line: sfRunLine(linkId, false, undefined, action.payload?.pretend === true) } : {}), ...extra }, 409);
+    }
+  }
   const link = linkId ? await deps.runLink(linkId, deps.userId) : null;
   const request = link && typeof link.request_id === "string" ? await deps.runRequest(link.request_id, deps.userId) : null;
   if (!link || !request) {
@@ -798,6 +941,17 @@ async function sfRunPickup(action: PickedAction, deps: Deps, now: number, extra:
 export const SF_RUN_CHECKS = ["count", "login", "automation", "backup", "sample", "rehearsal", "tests"];
 /** s40 (O39): the most tests a sandbox run reports, as the other nine-digit counts. */
 const TESTS_MAX = 999_999_999;
+/** 7b.1 s9: a Salesforce job Id (15 or 18 letters and digits) and an ISO time, as switchboard_record_run_outcome checks them. */
+const JOB_ID = /^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$/;
+const ISO_TIME = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$/;
+/** s9 (cold review): a real date and time, as the database's cast needs: Date.parse rolls 2026-02-30 over to March. */
+export const isoTimeOk = (s: unknown): boolean => {
+  const m = typeof s === "string" ? ISO_TIME.exec(s) : null;
+  if (!m) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  return day.getUTCFullYear() === y && day.getUTCMonth() === mo - 1 && day.getUTCDate() === d && h <= 23 && mi <= 59 && se <= 59;
+};
 const isLogicRequest = (request: Record<string, unknown> | null) =>
   Boolean(request && isPlain(request.request) && isPlain(request.request.operation) && request.request.operation.kind === "logic");
 /**
@@ -827,10 +981,18 @@ function logicWriteProblem(body: Record<string, unknown>, kind: SfRunKind, reque
   if (body.class_kept !== undefined && !logicWrite) return "class_kept is reported only by a logic run's data operation.";
   if (!logicWrite) return null;
   if (w?.job !== undefined) {
+    // 7b.1 s9 (contract 7): Start reports the job it started, {id, started_at}, which goes on the request's outcome
+    // (switchboard_record_run_outcome takes the same shapes) for Check results to read; the counts may come with it.
     const j = w.job;
     const c = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= TESTS_MAX;
-    if (!isPlain(j) || Object.keys(j).length !== 3 || !["batches_done", "batches", "errors"].every((k) => c(j[k])) || (j.batches_done as number) > (j.batches as number)) {
-      return "write.job must be exactly {batches_done, batches, errors}, each a whole number, batches_done no more than batches.";
+    const COUNTS = ["batches_done", "batches", "errors"];
+    const keys = isPlain(j) ? Object.keys(j) : [];
+    const hasIds = keys.includes("id") || keys.includes("started_at");
+    const hasCounts = COUNTS.some((k) => keys.includes(k));
+    const idsOk = !hasIds || (typeof j!.id === "string" && JOB_ID.test(j!.id) && isoTimeOk(j!.started_at));
+    const countsOk = !hasCounts || (COUNTS.every((k) => c(j![k])) && (j!.batches_done as number) <= (j!.batches as number));
+    if (!isPlain(j) || keys.some((k) => !["id", "started_at", ...COUNTS].includes(k)) || !(hasIds || hasCounts) || !idsOk || !countsOk) {
+      return "write.job is {id, started_at} (the Salesforce job Id and an ISO time), {batches_done, batches, errors} (each a whole number, batches_done no more than batches), or both.";
     }
   }
   const input = logicClassOf(request).input;
@@ -1257,7 +1419,8 @@ async function sfRunRecord(
       { ...exit, refused: "mode" }, 422, false);
   }
 
-  const problem = sfRunReportProblem(body, kind, request);
+  // 7b.1 s9: a phase's findings, on its own phase only (a phase's run is kind "other": the link's action stays Start's).
+  const problem = sfRunReportProblem(body, kind, request) ?? phaseFindingsProblem(body, phaseOf(a.payload));
   if (problem) {
     // A retry after a failed write keeps the result already on the run; only a first report is closed by its shape.
     if (r.finished_at) return json({ ok: false, error: problem, ...ids }, 400);
@@ -1279,6 +1442,10 @@ async function sfRunRecord(
     // s38 (O25): what the pre-check read; a later migration (17.13) lets the preview show it.
     // Only when the request was there to check its shape against (cold review).
     ...(kind === "pre-check" && request && isPlain(body.reads) ? { reads: body.reads } : {}),
+    // 7b.1 s9 (contract 7): the phases' findings, passed through to the page (the preview's deploy_count and
+    // check_results read them from here, as switchboard_check_results_gone and switchboard_deploy_count_deployed do).
+    ...(isPlain(body.deploy_count) ? { deploy_count: body.deploy_count } : {}),
+    ...(isPlain(body.check_results) ? { check_results: body.check_results } : {}),
   };
   if (!link || !request) {
     return final(`sf_run ${a.id}: ${!link ? `no run link ${linkId}` : `run link ${linkId} has no request`} — queue the request again and approve its new link.`, result);
@@ -1387,11 +1554,9 @@ async function handleResult(req: Request, deps: Deps, now: number): Promise<Resp
   }
   // dataop_link-k7d: an sf_dataquery's run keeps only {ok, exit_code?, query_counts, pass}, its summary scrubbed.
   if (a.kind === "sf_dataquery") return dataqueryResult(a, r.id, body, summary, exitCode, deps, now);
-  // dataop_write-j5w: an sf_datawrite's run keeps only {ok, exit_code?, pass?, datawrite?}, every number checked.
-  if (a.kind === "sf_datawrite") return datawriteResult(a, r.id, body, summary, exitCode, deps, now);
-  // s89e: a read's rows went to /sf-result; its run keeps the summary only, never the window's output. An sf_dataop
-  // likewise (O8): its receipt goes to Alfred as a clip push (D6).
-  if (a.kind === "sf_read" || a.kind === "sf_dataop") output = undefined;
+  // 7b.1 C3: the sf_datawrite and sf_dataop result handling is removed; neither is a helper kind now.
+  // s89e: a read's rows went to /sf-result; its run keeps the summary only, never the window's output.
+  if (a.kind === "sf_read") output = undefined;
   // 265 (O48): a read of several queries answers its chat line, "done: N of M queries" counted from its read log.
   const queries = a.kind === "sf_read" && Array.isArray(a.payload?.queries) ? (a.payload.queries as unknown[]).length : 0;
   // Never in the way of closing the run: a count that can't be read gives today's line.
@@ -1462,111 +1627,9 @@ async function dataqueryResult(
   return json({ ok: true, action_id: a.id, run_id: runId, status: body.ok ? "succeeded" : "failed" });
 }
 
-// ---------------------------------------------------------------------------
-// dataop_write-j5w: an sf_datawrite's result (docs/technical-spec-dataop_write-j5w.md part 3). Counts only: the same
-// rules as the database's switchboard_runs_datawrite_result, plus the two it can't see (the payload's expected and its
-// number of queries). The reply's `line` is the chat line, and the helper posts it exactly as returned:
-// "datawrite <id> done: PASS", "datawrite <id> done: FAIL" or "datawrite <id> failed".
-// ---------------------------------------------------------------------------
+// 7b.1 C3: the sf_datawrite result (datawriteResult, datawriteReportProblem, datawriteLine) is removed.
 
-/** What the helper may send for an sf_datawrite at /result; anything else is refused, never dropped. */
-const DATAWRITE_BODY_KEYS = ["action_id", "run_id", "ok", "summary", "exit_code", "pass", "datawrite"];
-const DATAWRITE_KEYS = ["stage", "query_counts", "gate", "write", "check"];
-export const DATAWRITE_STAGES = ["gate", "write", "after", "counts", "done"];
-const DATAWRITE_PARTS: Record<string, string[]> = {
-  gate: ["added", "dropped", "edited"],
-  write: ["expected", "changed", "failed", "excluded"],
-  check: ["problems", "extras", "new_records"],
-};
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-
-/**
- * The chat line the helper posts for an sf_datawrite, exactly as returned (Alex, s6): "done: PASS" or "done: FAIL" from
- * step 5's pass when ok; "failed" when not ok or when the report was refused.
- */
-export const datawriteLine = (actionId: string, ok: boolean, pass?: unknown) =>
-  `datawrite ${actionId} ${ok ? (pass === true ? "done: PASS" : "done: FAIL") : "failed"}`;
-
-/**
- * Why an sf_datawrite report can't be kept, or null. Only counts, a stage and pass: no rows, Ids, text or output.
- */
-export function datawriteReportProblem(payload: Record<string, unknown> | null | undefined, body: Record<string, unknown>): string | null {
-  const extra = Object.keys(body).filter((k) => !DATAWRITE_BODY_KEYS.includes(k)).sort();
-  if (extra.length) return `an sf_datawrite report takes no ${extra.join(", ")}: only counts, the stage and pass come back.`;
-  const queries = Array.isArray(payload?.queries) ? payload.queries.length : 0;
-  if (body.pass !== undefined && typeof body.pass !== "boolean") return "pass must be true or false.";
-  const d = body.datawrite;
-  if (d === undefined) {
-    if (body.ok === true) return "an sf_datawrite that succeeded must report pass and datawrite.";
-    if (body.pass === true) return "pass can be true only when ok is true.";
-    return null;
-  }
-  if (!isPlain(d)) return "datawrite must be {stage, query_counts, gate, write, check}.";
-  const bad = Object.keys(d).filter((k) => !DATAWRITE_KEYS.includes(k)).sort();
-  if (bad.length) return `datawrite takes no ${bad.join(", ")}: only stage, query_counts, gate, write and check.`;
-  if (typeof d.stage !== "string" || !DATAWRITE_STAGES.includes(d.stage)) return `datawrite.stage must be one of ${DATAWRITE_STAGES.join(", ")}.`;
-  if (d.query_counts !== undefined) {
-    if (!Array.isArray(d.query_counts) || !d.query_counts.every(isQueryCount)) {
-      return `datawrite.query_counts must be a list of whole numbers from 0 to ${MAX_QUERY_COUNT.toLocaleString("en-US")}.`;
-    }
-    const n = d.query_counts.length;
-    if (body.ok === true ? n !== queries : n > queries) {
-      return `datawrite.query_counts has ${n} entries for ${queries} quer${queries === 1 ? "y" : "ies"}.`;
-    }
-  }
-  for (const [part, keys] of Object.entries(DATAWRITE_PARTS)) {
-    if (d[part] === undefined) continue;
-    const v = d[part];
-    if (!isPlain(v) || Object.keys(v).length !== keys.length || !keys.every((k) => isQueryCount(v[k]))) {
-      return `datawrite.${part} must be {${keys.join(", ")}}, each a whole number from 0 to ${MAX_QUERY_COUNT.toLocaleString("en-US")}.`;
-    }
-  }
-  const w = d.write as Record<string, number> | undefined;
-  if (w && w.expected !== payload?.expected) {
-    return `datawrite.write.expected is ${w.expected}, but the link's expected is ${payload?.expected}.`;
-  }
-  if (body.ok === true) {
-    if (typeof body.pass !== "boolean") return "an sf_datawrite that succeeded must report pass and datawrite.";
-    if (d.stage !== "done") return `an sf_datawrite that succeeded has stage done, not ${d.stage}.`;
-    const missing = ["query_counts", "gate", "write", "check"].filter((k) => d[k] === undefined);
-    if (missing.length) return `an sf_datawrite that succeeded must report ${missing.join(", ")}.`;
-  }
-  if (body.pass === true) {
-    if (body.ok !== true) return "pass can be true only when ok is true.";
-    const c = d.check as Record<string, number>;
-    if (w!.changed + w!.failed + w!.excluded !== w!.expected) {
-      return `pass is true, but changed + failed + excluded is ${w!.changed + w!.failed + w!.excluded}, not the expected ${w!.expected}.`;
-    }
-    if (c.problems !== 0) return `pass is true, but step 5 found ${c.problems} problem${c.problems === 1 ? "" : "s"}.`;
-  }
-  return null;
-}
-
-/**
- * The run of an sf_datawrite: only {ok, exit_code?, pass?, datawrite?} is kept, and the summary loses any Ids or emails.
- * A report that doesn't fit closes the run as failed, saying why, and is refused (400).
- */
-async function datawriteResult(
-  a: Picked["action"], runId: string, body: Record<string, unknown>, summary: string, exitCode: unknown, deps: Deps, now: number,
-): Promise<Response> {
-  const finished_at = new Date(now).toISOString();
-  const problem = datawriteReportProblem(a.payload, body);
-  if (problem) {
-    await deps.finishRun(runId, {
-      summary: `refused by the runner: ${problem}`.slice(0, MAX_SUMMARY),
-      result: { ok: false, ...(exitCode === undefined ? {} : { exit_code: exitCode }) }, finished_at,
-    });
-    await deps.setStatus(a.id, "failed");
-    return json({ ok: false, error: problem, action_id: a.id, run_id: runId, status: "failed", line: datawriteLine(a.id, false) }, 400);
-  }
-  const result: Record<string, unknown> = { ok: body.ok, ...(exitCode === undefined ? {} : { exit_code: exitCode }) };
-  if (typeof body.pass === "boolean") result.pass = body.pass;
-  if (isPlain(body.datawrite)) result.datawrite = body.datawrite;
-  await deps.finishRun(runId, { summary: blankIds(summary).slice(0, MAX_SUMMARY), result, finished_at });
-  const ok = body.ok === true;
-  await deps.setStatus(a.id, ok ? "succeeded" : "failed");
-  return json({ ok: true, action_id: a.id, run_id: runId, status: ok ? "succeeded" : "failed", line: datawriteLine(a.id, ok, body.pass) });
-}
 
 // ---------------------------------------------------------------------------
 // s89e: a Salesforce read's rows (spec 10)
@@ -1800,7 +1863,7 @@ async function sfResultQueries(
 export const sfQueriesLine = (actionId: string, ok: boolean, ran: number | null, of: number): string =>
   !ok ? `sf ${actionId} failed` : ran === null ? `sf ${actionId} done` : `sf ${actionId} done: ${ran} of ${of} queries`;
 
-const HELPER_ROUTES = new Set(["pickup", "result", "sf-result", "pending"]);
+const HELPER_ROUTES = new Set(["pickup", "result", "sf-result", "pending", "code-diff"]);
 
 export async function handle(req: Request, deps: Deps, now = Date.now()): Promise<Response> {
   const route = new URL(req.url).pathname.replace(/\/+$/, "").split("/").pop() ?? "";
@@ -1812,5 +1875,6 @@ export async function handle(req: Request, deps: Deps, now = Date.now()): Promis
   if (route === "result") return handleResult(req, deps, now);
   if (route === "sf-result") return handleSfResult(req, deps);
   if (route === "pending") return handlePending(req, deps, now);
+  if (route === "code-diff") return handleCodeDiff(req, deps);
   return browser ? handleRun(route, req, deps) : handleQueue(req, deps);
 }
