@@ -3,8 +3,8 @@
 -- project.
 -- Covers:
 --   p. switchboard_sf_read_payload_ok: {alias, production, queries: [{label, soql}]} with its limits (1 to 10 queries,
---      labels 1 to 60 printable and unique, soql a SELECT of 1 to 20,000, the payload at most 100,000); 265's shapes
---      still accepted, for old rows;
+--      labels 1 to 60 printable and unique, soql a SELECT, the payload at most 100,000; s15: no per-query length, as
+--      Salesforce's 15,000 encoded is the queue tool's check); 265's shapes still accepted, for old rows;
 --   g. the guard: a new read in an old shape refused, a SELECT read queued; a new sb_setup org with a level refused,
 --      one without queued; an old read's status still changes;
 --   t. switchboard_take_sf_result: nothing until every query has stored, then every result at once in order, with no
@@ -53,10 +53,14 @@ begin
       'p_label_control_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', to_jsonb(E'a\tb'))),
       'p_label_blank_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', '"   "')),
       'p_label_twice_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,1,label}', '"Pledged"')),
-      'p_soql_20000_ok', public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}',
-                           to_jsonb('SELECT Id FROM Contact WHERE Name = ''' || repeat('x', 20000 - 38) || ''''))),
-      'p_soql_20001_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}',
+      -- s15 (contract section 9): no per-query length here; Salesforce's 15,000 encoded is the queue tool's check.
+      'p_soql_20001_ok_no_query_length', public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}',
                            to_jsonb('SELECT Id FROM Contact WHERE Name = ''' || repeat('x', 20000 - 37) || ''''))),
+      'p_one_query_over_payload_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}',
+                           to_jsonb('SELECT Id FROM Contact WHERE Name = ''' || repeat('x', 100000) || ''''))),
+      'p_payload_95000_ok', public.switchboard_sf_read_payload_ok(jsonb_build_object('alias', 't5-sb', 'production', true, 'queries',
+                            (select jsonb_agg(jsonb_build_object('label', 'Q' || i, 'soql',
+                                    'SELECT Id FROM Contact WHERE Name = ''' || repeat('x', 19000) || '''')) from generate_series(1, 5) i))),
       'p_not_select_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', '"UPDATE Gift__c SET Stage__c = null"'))
                               and not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', '"SELECTId FROM Gift__c"'))
                               and not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', '""')),

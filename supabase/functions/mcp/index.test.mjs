@@ -473,7 +473,9 @@ test("7b.1 s11: the Salesforce read tools take SELECT queries, ask the least, ro
   const q = registered.find((r) => r.name === "queue_switchboard_sf_read");
   assert.deepEqual(Object.keys(q.cfg.inputSchema).sort(), ["alias", "chat_url", "production", "queries"]);
   assert.match(q.cfg.description, /ASK THE LEAST THAT ANSWERS THE QUESTION: a COUNT\(\)/);
-  assert.match(q.cfg.description, /each \{label, soql\}, label 1 to 60 printable characters and unique, soql one SELECT of at most 20,000 characters/);
+  // s15 (contract section 9): Salesforce's limit, encoded; the plain 20,000 rule is gone.
+  assert.match(q.cfg.description, /each \{label, soql\}, label 1 to 60 printable characters and unique, soql one SELECT of at most 15,000 characters once encoded for the address \(encodeURIComponent.*\), Salesforce's REST query limit \(contract section 9\), checked here before Alex approves/);
+  assert.doesNotMatch(q.cfg.description, /20,000/);
   assert.match(q.cfg.description, /The whole read is at most 100,000 characters/);
   assert.match(q.cfg.description, /Counts only, or Returns record values/);
   assert.match(q.cfg.description, /the kill switch \(sf_reads_enabled\), a budget of 20 reads per 10 minutes and 200 a day/);

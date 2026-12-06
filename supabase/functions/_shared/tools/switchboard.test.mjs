@@ -1077,6 +1077,11 @@ const Q_GROUPED = { label: "By stage", soql: "SELECT Status__c, COUNT(Id) n FROM
 const COUNT_READ = { alias: "ab-dev", production: false, queries: [Q_COUNT] };
 const PROD_READ = { alias: "cd-prod", production: true, queries: [Q_COUNT, Q_VALUES, Q_GROUPED] };
 const read = (queries, over = {}) => ({ alias: "ab-dev", production: false, queries, ...over });
+/** s15: a SELECT exactly `n` characters long once encoded for the address (y is never encoded). */
+const padTo = (n) => {
+  const [head, tail] = ["SELECT Id FROM Contact WHERE Name = '", "'"];
+  return `${head}${"y".repeat(n - encodeURIComponent(head + tail).length)}${tail}`;
+};
 const queueRead = (args, db = readQueueDb()) => m.queueSwitchboardSfReadTool.handler(args, { db }).then((out) => ({ out, db }));
 const logged = (db) => db.inserted.filter(([t]) => t === "switchboard_sf_read_log").map(([, row]) => row);
 
@@ -1094,8 +1099,8 @@ test("7b.1 s11: every accepted shape: any SELECT, relationship fields, subquerie
     read([{ label: "Typeof", soql: "SELECT TYPEOF What WHEN Account THEN Name END FROM Task" }]),
     read([{ label: "Semicolon left to Salesforce", soql: "SELECT Id FROM Contact;" }]),
     read(Array.from({ length: 10 }, (_, i) => ({ label: `Q${i}`, soql: "SELECT COUNT() FROM Contact" }))),
-    // 38 characters around the padding: exactly 20,000.
-    read([{ label: "x".repeat(60), soql: `SELECT Id FROM Contact WHERE Name = '${"y".repeat(20000 - 38)}'` }]),
+    // s15: exactly 15,000 once encoded for the address.
+    read([{ label: "x".repeat(60), soql: padTo(15000) }]),
   ]) {
     assert.deepEqual(m.sfReadPayload({ ...p, chat_url: "x" }), { payload: p }, JSON.stringify(p).slice(0, 200));
   }
@@ -1120,11 +1125,11 @@ test("7b.1 s11: refused shapes say why; the old levels and structured keys are n
     [read([{ label: "a\tb", soql: "SELECT Id FROM Contact" }]), /needs a label/],
     [read([{ label: "x".repeat(61), soql: "SELECT Id FROM Contact" }]), /needs a label: 1 to 60/],
     [read([Q_COUNT, { ...Q_VALUES, label: Q_COUNT.label }]), /two queries are labelled "Failed gifts"/],
-    [read([{ label: "A" }]), /query 1 \(A\) needs soql: a SELECT of 1 to 20,000 characters/],
+    [read([{ label: "A" }]), /query 1 \(A\) needs soql: a SELECT\./],
     [read([{ label: "A", soql: "" }]), /needs soql/],
     [read([{ label: "A", soql: 5 }]), /needs soql/],
-    // 38 characters around the padding: 20,001 in all.
-    [read([{ label: "A", soql: `SELECT Id FROM Contact WHERE Name = '${"y".repeat(20000 - 37)}'` }]), /1 to 20,000 characters/],
+    // s15: 15,001 once encoded.
+    [read([{ label: "A", soql: padTo(15001) }]), /^Query "A" is 15,001 characters once encoded/],
     [read([Q_COUNT, { label: "B", soql: "DELETE FROM Contact" }]), /^query 2 \(B\): soql must be a SELECT/],
     [read([{ label: "A", soql: "SELECTId FROM Contact" }]), /must be a SELECT/],
     [read([{ label: "A", soql: "-- SELECT\nSELECT Id FROM Contact" }]), /must be a SELECT/],
@@ -1140,10 +1145,34 @@ test("7b.1 s11: refused shapes say why; the old levels and structured keys are n
 test("7b.1 s11: the payload limit is 100,000 characters as the database counts them", () => {
   const q = (i, n) => ({ label: `Q${i}`, soql: `SELECT Id FROM Contact WHERE Name = '${"y".repeat(n)}'` });
   assert.equal(m.SF_READ_MAX_CHARS, 100000);
-  const near = read(Array.from({ length: 5 }, (_, i) => q(i, 19900)));
-  assert.ok("payload" in m.sfReadPayload(near), "five long queries, about 99,700 characters");
-  const over = read(Array.from({ length: 6 }, (_, i) => q(i, 19900)));
+  // s15: each query under 15,000 encoded, so only the payload cap can refuse.
+  const near = read(Array.from({ length: 7 }, (_, i) => q(i, 14000)));
+  assert.ok(JSON.stringify(near).length > 98000);
+  assert.ok("payload" in m.sfReadPayload(near), "seven long queries, about 98,500 characters");
+  const over = read(Array.from({ length: 7 }, (_, i) => q(i, 14400)));
+  assert.ok(over.queries.every((x) => encodeURIComponent(x.soql).length < 15000));
   assert.match(m.sfReadPayload(over).refused ?? "", /too long \(over 100,000 characters\); split it into two reads/);
+});
+
+test("7b.1 s15 (contract section 9): each query is at most 15,000 characters once encoded for the address", () => {
+  assert.equal(m.SF_SOQL_ENCODED_MAX, 15000);
+  assert.equal(m.SF_SOQL_MAX, undefined, "the plain 20,000 rule is gone");
+  const ok = (soql) => "payload" in m.sfReadPayload(read([{ label: "A", soql }]));
+  const why = (soql) => m.sfReadPayload(read([{ label: "Big one", soql }])).refused ?? "";
+  assert.equal(encodeURIComponent(padTo(14999)).length, 14999);
+  assert.ok(ok(padTo(14999)), "just under");
+  assert.ok(ok(padTo(15000)), "exactly 15,000");
+  assert.equal(why(padTo(15001)),
+    "Query \"Big one\" is 15,001 characters once encoded for the address; Salesforce's REST query limit is 15,000 (contract section 9). Shorten it or split it.");
+  // Under 15,000 as typed, over once encoded: a space is %20, an é is %C3%A9, a double quote %22.
+  for (const pad of [" ", "é", "\""]) {
+    const soql = `SELECT Id FROM Contact WHERE Name = '${pad.repeat(5000)}'`;
+    assert.ok(soql.length < 15000 && encodeURIComponent(soql).length > 15000, pad);
+    assert.match(why(soql), /^Query "Big one" is [\d,]+ characters once encoded for the address; Salesforce's REST query limit is 15,000/, pad);
+  }
+  // A single quote is not encoded, so 14,900 of them still pass.
+  assert.ok(ok(`SELECT Id FROM Contact WHERE Name = '${"'".repeat(14900)}'`));
+  assert.match(why("SELECT Id FROM Contact WHERE Name = '\ud800'"), /broken character/);
 });
 
 test("7b.1 s11 (Q6): the headline is SF READ ON <alias> (PRODUCTION|SANDBOX): N QUERIES, and never PRODUCTION FULL DATA", () => {

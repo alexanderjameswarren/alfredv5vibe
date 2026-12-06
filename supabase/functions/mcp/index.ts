@@ -3777,7 +3777,7 @@ export function createMcpServer(token: string) {
       title: "Queue Switchboard Sf Read",
       description:
         "Queue one READ-ONLY Salesforce read of 1 to 10 SELECT queries and issue its single-use approval link in the same call. Nothing runs until Alex clicks Approve; then the desktop helper checks the org's Id and IsSandbox against orgs.json and runs each query with GET requests only. " +
-        "Pass alias, production and queries: each {label, soql}, label 1 to 60 printable characters and unique, soql one SELECT of at most 20,000 characters (only its first word is checked; Salesforce judges the rest, query by query). The whole read is at most 100,000 characters. One bad query refuses the whole read before anything runs. " +
+        "Pass alias, production and queries: each {label, soql}, label 1 to 60 printable characters and unique, soql one SELECT of at most 15,000 characters once encoded for the address (encodeURIComponent: a space or a double quote counts 3, an é 6), Salesforce's REST query limit (contract section 9), checked here before Alex approves; only its first word is checked otherwise, and Salesforce judges the rest, query by query. The whole read is at most 100,000 characters. One bad query refuses the whole read before anything runs. " +
         "ASK THE LEAST THAT ANSWERS THE QUESTION: a COUNT() or a GROUP BY count first, then Ids with their dates, then only the fields a hypothesis needs, with a LIMIT. The page shows every query in full and tags each one Counts only, or Returns record values with the fields it returns. " +
         "production: true when the org is production; the helper refuses when Salesforce or orgs.json says otherwise. " +
         "Limits: the kill switch (sf_reads_enabled), a budget of 20 reads per 10 minutes and 200 a day (a read counts once, whatever its queries), and at most 1,000 rows per query; a READ BUDGET EXCEEDED error means stop and report, never retry. Every attempt is logged, never rows. " +
@@ -3788,7 +3788,7 @@ export function createMcpServer(token: string) {
         production: z.boolean().describe("Whether the org is production. A wrong answer is refused by the helper."),
         queries: z.array(z.object({
           label: z.string().describe("1 to 60 printable characters, unique within the read."),
-          soql: z.string().describe("One SELECT, at most 20,000 characters."),
+          soql: z.string().describe("One SELECT, at most 15,000 characters once encoded for the address (Salesforce's REST query limit)."),
         })).describe("1 to 10 queries, each {label, soql}, run under one click."),
         chat_url: z.string().optional().describe("Optional; don't guess it. Only a https://claude.ai/chat/<uuid> address is used."),
       },

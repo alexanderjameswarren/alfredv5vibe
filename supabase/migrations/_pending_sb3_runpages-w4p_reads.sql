@@ -6,9 +6,10 @@
 --   0. A guard: each function replaced below is still the body this file was written against (prosrc md5, CRLF read as
 --      LF, measured live on 2026-12-04): 265's payload check and take, 248's guard. If any differs, nothing here runs.
 --   1. switchboard_sf_read_payload_ok(jsonb): a read is {alias, production, queries: [{label, soql}]}: 1 to 10 queries,
---      each exactly label (1 to 60 characters, no control character, not blank, unique in the read) and soql (1 to
---      20,000 characters, its first word SELECT; Salesforce judges the rest, per query); the payload at most 100,000
---      characters as Postgres prints it. 265's shapes (a single read, or structured queries) are still accepted, by
+--      each exactly label (1 to 60 characters, no control character, not blank, unique in the read) and soql (not
+--      empty, its first word SELECT; Salesforce judges the rest, per query); the payload at most 100,000 characters as
+--      Postgres prints it. s15 (contract section 9, revision 9): no per-query length here. Salesforce's limit, 15,000
+--      characters once encoded for the address, is checked once, by the queue tool, before Alex approves. 265's shapes (a single read, or structured queries) are still accepted, by
 --      265's body unchanged, so an old row's status can still change (s11 Q1); the guard refuses them on a new row.
 --   2. switchboard_actions_guard: as 248, plus two INSERT refusals: an sf_read in an old shape (a query without soql),
 --      and an sb_setup whose org carries level (the read levels are gone).
@@ -118,8 +119,9 @@ begin
       end if;
       v_labels := v_labels || v_label;
       v_soql := v_q->>'soql';
-      -- Only the first word is checked (s11 Q7); Salesforce judges the syntax, query by query.
-      if length(v_soql) not between 1 and 20000 or v_soql !~* '^[ \t\r\n]*select[ \t\r\n]' then
+      -- Only the first word is checked (s11 Q7); Salesforce judges the syntax, query by query. s15: its encoded length
+      -- (15,000) is the queue tool's check alone; the payload cap above bounds it here.
+      if v_soql !~* '^[ \t\r\n]*select[ \t\r\n]' then
         return false;
       end if;
     end loop;
@@ -402,7 +404,7 @@ exception when others then
 end;
 $$;
 comment on function public.switchboard_sf_read_payload_ok(jsonb) is
-  '7b.1 s11 (contract 7b section 9): whether an sf_read payload is allowed. A read is {alias, production, queries: 1 to 10, each exactly {label (1 to 60 characters, no control character, unique), soql (1 to 20,000 characters, first word SELECT)}}, at most 100,000 characters. 265''s shapes (a single read, or structured queries) are still accepted so old rows can change status; switchboard_actions_guard refuses them on a new row. Immutable; false, never an error, on any shape. switchboard_actions_sf_read_payload calls it.';
+  '7b.1 s11 (contract 7b section 9): whether an sf_read payload is allowed. A read is {alias, production, queries: 1 to 10, each exactly {label (1 to 60 characters, no control character, unique), soql (first word SELECT)}}, at most 100,000 characters. No per-query length (s15): Salesforce''s 15,000 encoded characters are the queue tool''s check. 265''s shapes (a single read, or structured queries) are still accepted so old rows can change status; switchboard_actions_guard refuses them on a new row. Immutable; false, never an error, on any shape. switchboard_actions_sf_read_payload calls it.';
 revoke all on function public.switchboard_sf_read_payload_ok(jsonb) from public, anon;
 grant execute on function public.switchboard_sf_read_payload_ok(jsonb) to authenticated, service_role;
 comment on constraint switchboard_actions_sf_read_payload on public.switchboard_actions is
@@ -607,9 +609,13 @@ begin
     if public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', '"UPDATE Gift__c"'))
        or public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,1,label}', '"Pledged"'))
        or public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,level}', '"ids"'))
-       or public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', to_jsonb('SELECT Id FROM X WHERE Name = ''' || repeat('x', 20000) || '''')))
+       or public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', to_jsonb('SELECT Id FROM X WHERE Name = ''' || repeat('x', 100000) || '''')))
        or public.switchboard_sf_read_payload_ok(c_read || '{"level": "data"}'::jsonb) then
-      raise exception 'smoke check: payload, not a SELECT, a label twice, a level on a query, 20,001 characters and a top-level key refused';
+      raise exception 'smoke check: payload, not a SELECT, a label twice, a level on a query, over 100,000 characters and a top-level key refused';
+    end if;
+    -- s15: no per-query length in the database; a 20,001-character query passes here (the queue tool refuses it).
+    if not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,soql}', to_jsonb('SELECT Id FROM X WHERE Name = ''' || repeat('x', 20000) || ''''))) then
+      raise exception 'smoke check: payload, a 20,001-character query accepted (no per-query length here)';
     end if;
     if exists (select 1 from public.switchboard_actions where kind = 'sf_read' and not public.switchboard_sf_read_payload_ok(payload)) then
       raise exception 'smoke check: payload, every stored sf_read still allowed';

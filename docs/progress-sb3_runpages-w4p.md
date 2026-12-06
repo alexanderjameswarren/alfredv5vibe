@@ -767,6 +767,34 @@ s13d finished.
   Removed: none. Labels never refuse.
 - Tests: functions 424 of 424; app 4,329 passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
 
+## s14 (sb3_runpages-w4p-s14-h9d2): the logic run pages' details for 7b.2 (read only)
+
+Answers for helper_runs-m6t (7b.2), from the code at 7f306eb, in the s14 report: the phases' step codes and words, the
+field mapping, and the manifest's step lists. Nothing changed.
+
+## s15 (sb3_runpages-w4p-s15-e3k8): Salesforce's encoded query limit (contract revision 10, section 9)
+
+Hub m12: task 1.rp1 has started; the switchboard repo's reads are in its main (00db43b), not installed, and it refuses
+level in reads and org-setup links, so s12's deploy and Switchboard's reinstall go live together. s12 is cleared.
+
+- queue_switchboard_sf_read (switchboard.ts sfReadPayload): the plain 20,000-character per-query check
+  (SF_SOQL_MAX) is replaced by SF_SOQL_ENCODED_MAX 15,000, measured as encodeURIComponent(soql).length, what the
+  helper's GET carries. Refusal: `Query "<label>" is <n> characters once encoded for the address; Salesforce's REST
+  query limit is 15,000 (contract section 9). Shorten it or split it.` A lone surrogate, which encodeURIComponent
+  can't encode, is refused as a broken character. Kept: 1 to 10 queries, the label rules, SELECT first, the payload's
+  100,000.
+- _pending_ reads migration: switchboard_sf_read_payload_ok has no per-query length now (soql only needs SELECT
+  first); the payload's 100,000 stays. The comment and the smoke check say so (a 20,001-character query passes there).
+  Test 5: p_soql_20001_ok_no_query_length, p_one_query_over_payload_refused, p_payload_95000_ok in place of the
+  20,000 and 20,001 checks.
+- mcp's description and the soql field say 15,000 once encoded, Salesforce's limit; both skills say it too
+  (salesforce-workflow and sf-diagnose 2026-12-06a).
+- Left as is: the run request's check.query (a SELECT of at most 20,000, contract section 4) is another rule;
+  switchboard_sf_read_log.query_text stays at most 20,000 (an encoded 15,000 is never longer as typed);
+  src/switchboard/ApproveFixture.jsx still shows a 20,000-character query for the page layout (outside s15's scope).
+- Tests: functions 425 of 425 (switchboard 105, runner 212, switchboard-runs 30, mcp 55, run-pages 23); app 4,329
+  passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -792,11 +820,13 @@ s13d finished.
 | s13b (to the plan guard stop) | 05:35:00 | 05:38:01 | 3m 01s |
 | s13c (to the plan guard stop) | 05:43:25 | 05:48:33 | 5m 08s |
 | s13d (to the report) | 05:55:27 | 06:02:21 | 6m 54s |
+| s14 (to the addendum) | 14:45:56 | 14:50:04 | 4m 08s |
+| s15 (to the report) | 12:12:24 | 12:17:04 | 4m 40s |
 
 ## Next step's scope
 
-s12 (sb3_runpages-w4p-s12), the database step and deploys for the reads and s13. HELD until the hub says 7b.2's reads
-are ready. In order:
+s12 (sb3_runpages-w4p-s12), the database step and deploys for the reads, s13 and s15. Cleared by the hub (m12): it goes
+live with Switchboard's reinstall of the reads (00db43b). In order:
 1. Ask Alex for gitsync, then a drift check: any migration or function change touching these tables or functions
    means re-planning.
 2. Number both migrations with claims.cmd number-migration, one at a time: reads first, then still_left_repo. Write
@@ -810,14 +840,15 @@ are ready. In order:
 4. Check the md5s live again:
    - the reads: e4dd3f25…, 759e55a3…, 7d14ad46…;
    - still_left_repo: 04c20e76…, f32ab8c9…, 34e7d701….
-5. Queue reads, then still_left_repo. Once each is applied, queue its test with --test (5, then 6).
+5. Queue reads; once applied, test 5 with --test. Then still_left_repo; once applied, test 6 with --test.
 6. Deploy switchboard-runner, mcp and switchboard-run-pages straight after the migrations. The old runner would still
    write production_full_data, and wouldn't refresh still_left.
-7. Run the app build, then ask for a Checkpoint naming the migration and function paths.
+7. Run the app build, then ask for a Checkpoint naming the migration and function paths and both skills
+   (.claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md).
 
 - create: supabase/migrations/<NNN>_sb3_runpages-w4p_reads.sql, supabase/migrations/<NNN+1>_sb3_runpages-w4p_still_left_repo.sql (numbered by claims.cmd)
 - update: supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql (their numbers in the headers), docs/progress-sb3_runpages-w4p.md
 - delete: supabase/migrations/_pending_sb3_runpages-w4p_reads.sql, supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql
 - deploy: switchboard-runner, mcp, switchboard-run-pages
-- SQL: switchboard_actions, switchboard_sf_results, switchboard_sf_read_log, switchboard_run_requests, switchboard_code_reviews, switchboard_runs, switchboard_run_links (the two numbered migrations, then tests 5 and 6 with --test)
+- SQL: switchboard_actions, switchboard_sf_results, switchboard_sf_read_log, switchboard_settings, switchboard_run_requests, switchboard_code_reviews, switchboard_runs, switchboard_run_links (the two numbered migrations, then tests 5 and 6 with --test; switchboard_settings is only named in the reads migration's comment, as the s15 scope named it)
 - Estimated run: 30m + approvals

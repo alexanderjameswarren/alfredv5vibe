@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-12-05a (reads by SELECT, labelled by contract revision 5: a grouped field returns record values; field lookups by SELECT on EntityDefinition and FieldDefinition)
+Skill version: 2026-12-06a (reads by SELECT, labelled by contract revision 5: a grouped field returns record values; field lookups by SELECT on EntityDefinition and FieldDefinition; each query at most 15,000 characters once encoded, Salesforce's limit)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -658,10 +658,18 @@ tools and `sf data` in every CLI session.
 - **A read is SELECT queries** (7b contract, section 9): pass `alias`,
   `production` and `queries`, 1 to 10, each `{label, soql}`. The label is 1 to
   60 printable characters, unique in the read, and names its result. The soql is
-  one SELECT of at most 20,000 characters: any valid SELECT, with relationship
-  fields, GROUP BY, HAVING, aggregates and subqueries. Only its first word is
-  checked; Salesforce judges the rest, query by query. The whole read is at most
-  100,000 characters. One query that breaks these rules refuses the whole read
+  one SELECT: any valid SELECT, with relationship fields, GROUP BY, HAVING,
+  aggregates and subqueries. Only its first word is checked; Salesforce judges
+  the rest, query by query.
+- **Each query is at most 15,000 characters once encoded for the address**
+  (contract section 9). That is Salesforce's limit, not Switchboard's: the
+  helper sends each query in a GET request's address through Salesforce's REST
+  query API, and Salesforce caps the request head at about 16 KB. It is counted
+  as `encodeURIComponent(soql)`, so a space or a double quote counts 3 and an é
+  counts 6; letters, digits and single quotes count 1. The queue checks it once,
+  before Alex approves, and names the query and its encoded length. Shorten a
+  long query (fewer fields, a shorter Id list) or split it across labels. The
+  whole read is at most 100,000 characters. One query that breaks these rules refuses the whole read
   before anything is read.
 - **There are no read levels.** The old levels (`objects`, `metadata`, `ids`,
   `data`), the structured filters, `group_by`, the describes and PRODUCTION FULL

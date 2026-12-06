@@ -5,7 +5,7 @@ description: "Diagnose a problem a Salesforce client reports (Team IMPACT, ActBl
 
 # Salesforce diagnosis
 
-Skill version: 2026-11-12b
+Skill version: 2026-12-06a (reads by labelled SELECT; each query at most 15,000 characters once encoded, Salesforce's limit)
 
 Use when a client reports problems in their Salesforce org and the causes aren't
 known yet. This thread is the **diagnosis and planning thread**, and it stays the
@@ -73,7 +73,11 @@ git exists (see "Drive folder" under Rules).
    gives one link per reply with `queue_switchboard_sf_read`, the queries a
    hypothesis needs as `{label, soql}`: a COUNT() or a GROUP BY count, then Ids
    with dates, and named fields only when a hypothesis needs field values. The
-   page tags each query Counts only or Returns record values.
+   page tags each query Counts only or Returns record values. Each query is at
+   most 15,000 characters once encoded for the address (`encodeURIComponent`: a
+   space or a double quote counts 3), Salesforce's REST query limit; the queue
+   refuses a longer one before Alex approves, so a long Id list goes in fewer Ids
+   per query, across several labels.
    Fetch with `get_switchboard_sf_result` when the "sf <id> done" line arrives; it
    comes back once. One live link per project code.
    - **An sf read link ends the reply**, the same as git and SQL links, and

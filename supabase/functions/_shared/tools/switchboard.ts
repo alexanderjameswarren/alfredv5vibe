@@ -587,7 +587,11 @@ export const queueSwitchboardSbSetupTool = defineTool({
 
 export const SF_QUERIES_MAX = 10;
 export const SF_LABEL_MAX = 60;
-export const SF_SOQL_MAX = 20000;
+/**
+ * 7b.1 s15 (contract section 9, revision 9): Salesforce's REST query limit. The helper sends each query in a GET's
+ * address, so it is measured as encodeURIComponent(soql), checked here only, before Alex approves.
+ */
+export const SF_SOQL_ENCODED_MAX = 15000;
 /** The payload's limit, as the database measures it (jsonb as text). */
 export const SF_READ_MAX_CHARS = 100000;
 /** Only the first word is checked (Alex, s11 Q7). */
@@ -612,8 +616,8 @@ const pgJson = (v: unknown): string => Array.isArray(v) ? `[${v.map(pgJson).join
 
 /**
  * 7b.1 s11 (contract 7b section 9): {alias, production, queries: [{label, soql}]}, 1 to 10 queries, unique labels of
- * at most 60 characters, each soql a SELECT of at most 20,000 characters, the payload at most 100,000. Each limit only
- * refuses a malformed read; what a query selects is Alex's to approve on the page.
+ * at most 60 characters, each soql a SELECT of at most 15,000 characters once encoded for the address (s15), the payload
+ * at most 100,000. Each limit only refuses a read that can't run; what a query selects is Alex's to approve on the page.
  */
 export function sfReadPayload(args: Record<string, unknown>): { payload: Record<string, unknown> } | { refused: string } {
   const r = (refused: string) => ({ refused });
@@ -644,10 +648,18 @@ export function sfReadPayload(args: Record<string, unknown>): { payload: Record<
     if (labels.has(label)) return r(`two queries are labelled "${label}"; each label must be unique.`);
     labels.add(label);
     const soql = q.soql;
-    if (typeof soql !== "string" || chars(soql) < 1 || chars(soql) > SF_SOQL_MAX) {
-      return r(`${at} (${label}) needs soql: a SELECT of 1 to ${SF_SOQL_MAX.toLocaleString("en-US")} characters.`);
-    }
+    if (typeof soql !== "string" || chars(soql) < 1) return r(`${at} (${label}) needs soql: a SELECT.`);
     if (!SELECT_FIRST.test(soql)) return r(`${at} (${label}): soql must be a SELECT (its first word).`);
+    // s15 (contract section 9): as the GET's address carries it. A lone surrogate can't be encoded, so can't be sent.
+    let encoded: number;
+    try {
+      encoded = encodeURIComponent(soql).length;
+    } catch {
+      return r(`Query "${label}" has a broken character (a lone surrogate) that can't go in the address; retype it.`);
+    }
+    if (encoded > SF_SOQL_ENCODED_MAX) {
+      return r(`Query "${label}" is ${encoded.toLocaleString("en-US")} characters once encoded for the address; Salesforce's REST query limit is ${SF_SOQL_ENCODED_MAX.toLocaleString("en-US")} (contract section 9). Shorten it or split it.`);
+    }
   }
   if (chars(pgJson(p)) > SF_READ_MAX_CHARS) {
     return r(`the read is too long (over ${SF_READ_MAX_CHARS.toLocaleString("en-US")} characters); split it into two reads.`);
