@@ -145,10 +145,18 @@ export type Deps = {
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
   /** sb3_runpages-w4p: wait between tries of a refused report's outcome; setTimeout when not given (tests fake it). */
   wait?(ms: number): Promise<void>;
-  /** 7b.1 s9 (contract 11): the user's open code reviews with a full commit and no diff yet. Read-only. */
-  codeDiffsPending?(userId: string): Promise<{ review_id: string; repo: string | null; commit: string }[]>;
+  /**
+   * 7b.1 s9 (contract 11): the user's open code reviews with a full commit and no diff yet. Read-only. s13 (item 5):
+   * each with its repo; a review recorded before repo was required, with none, is left out (s13 Q5).
+   */
+  codeDiffsPending?(userId: string): Promise<{ review_id: string; repo: string; commit: string }[]>;
   /** 7b.1 s9: switchboard_record_code_diff, with the service role. Throws when refused (its SQLSTATE as `code`). */
   recordCodeDiff?(userId: string, diff: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /**
+   * 7b.1 s13 (item 3): switchboard_refresh_still_left, with the service role, after a Check results run has finished:
+   * the logic request's still_left again, counting what it removed. Returns {refreshed, request_id, still_left}.
+   */
+  refreshStillLeft?(runId: string): Promise<Record<string, unknown>>;
 };
 
 /** The preview's stakes field, or nothing. A runner deployed before the migration never fails a preview on it. */
@@ -706,9 +714,11 @@ async function handlePending(req: Request, deps: Deps, now: number): Promise<Res
   const clear = !unreported.length && !unpickedOut.some((e) => !e.stale);
   // 7b.1 s9 (contract 11): the reviews waiting on the helper's diff, for it to send to /code-diff. They don't block
   // `clear` (nothing runs in an org); a failed read leaves them out, never failing the reinstall check.
-  let codeDiff: { review_id: string; repo: string | null; commit: string }[] = [];
+  let codeDiff: { review_id: string; repo: string; commit: string }[] = [];
   try {
-    codeDiff = deps.codeDiffsPending ? await deps.codeDiffsPending(deps.userId) : [];
+    // s13 (item 5): never one without its repo; the helper couldn't diff it.
+    codeDiff = (deps.codeDiffsPending ? await deps.codeDiffsPending(deps.userId) : [])
+      .filter((c) => typeof c.repo === "string" && c.repo.trim() !== "");
   } catch (e) {
     console.error("[switchboard-runner] code diffs read failed:", messageOf(e));
   }
@@ -1511,6 +1521,27 @@ async function sfRunRecord(
     runSummary = noted(runSummary, kept.note);
     await deps.finishRun(r.id, { summary: runSummary });
   }
+  // 7b.1 s13 (item 3): a finished Check results run records no outcome, so the logic request's still_left is computed
+  // again here, counting what it removed (the database decides whether it passed). Before the status, so a retry still
+  // finds the action consumed. A refusal is noted; a missing function is noted, not retried; anything else is retried
+  // (it only recomputes, so a repeat is safe).
+  const checkResults = phaseOf(a.payload) === "check_results";
+  let stillLeft: Record<string, unknown> | null = null;
+  if (checkResults && deps.refreshStillLeft) {
+    try {
+      stillLeft = await deps.refreshStillLeft(r.id);
+    } catch (e) {
+      const code = sqlstateOf(e);
+      if (FINAL_SQLSTATES.includes(code)) {
+        runSummary = noted(runSummary, ` (still_left refused (${code}): ${blankIds(messageOf(e)).slice(0, 100)})`);
+      } else if (OUTCOME_MISSING_CODES.includes(code)) {
+        runSummary = noted(runSummary, ` (still_left not refreshed (${code}): switchboard_refresh_still_left is missing or not granted)`);
+      } else {
+        return retry("still_left", e);
+      }
+      await deps.finishRun(r.id, { summary: runSummary });
+    }
+  }
   const dropNote = await drop();
   if (dropNote) await deps.finishRun(r.id, { summary: noted(runSummary, dropNote) });
   const status = ok ? "succeeded" : "failed";
@@ -1520,6 +1551,7 @@ async function sfRunRecord(
     ? checkLine(linkId, result.check, simulated) : sfRunLine(linkId, ok, result.pass, simulated);
   return json({ ok: true, ...ids, run_kind: kind, status, line, evidence, sample_stored: sampleStored,
                 ...(kind === "pre-check" && isPlain(result.kept_test_records) ? { kept_test_records: keptTestRecords } : {}),
+                ...(checkResults ? { still_left: stillLeft } : {}),
                 ...writeReply() });
 }
 
@@ -1638,7 +1670,6 @@ const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v ==
 export const MAX_SF_ROWS = 1000;
 const MAX_QUERY = 20000;
 const MAX_SF_ERROR = 500;
-const LEVELS = ["objects", "metadata", "ids", "data"];
 /** Emails and Salesforce record or org ids out of a reason, as the helper's blankSf does. */
 export const blankIds = (s: string): string => s
   .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
@@ -1663,12 +1694,6 @@ async function handleSfResult(req: Request, deps: Deps): Promise<Response> {
   if (!summary || summary.length > MAX_SUMMARY || /[\r\n]/.test(summary)) {
     return json({ ok: false, error: `summary must be one line of at most ${MAX_SUMMARY} characters.` }, 400);
   }
-  if (body.ok && body.rows !== undefined && !(Array.isArray(body.rows) && body.rows.every(isRow))) {
-    return json({ ok: false, error: "rows must be a list of objects." }, 400);
-  }
-  if (body.count !== undefined && body.count !== null && !(Number.isInteger(body.count) && (body.count as number) >= 0)) {
-    return json({ ok: false, error: "count must be a whole number." }, 400);
-  }
 
   const picked = await deps.findPicked(actionId, runId);
   const a = picked?.action;
@@ -1681,65 +1706,23 @@ async function handleSfResult(req: Request, deps: Deps): Promise<Response> {
   }
 
   const p = (a.payload ?? {}) as Record<string, unknown>;
-  // 265 (O46): a read of several queries sends results, one per query; a single read sends rows, as today.
-  if (Array.isArray(p.queries)) return sfResultQueries(a, p, body, summary, deps);
-  if (body.results !== undefined) return json({ ok: false, error: "a single read sends rows, not results." }, 400);
-  const log = (stage: "ran" | "failed", extra: Record<string, unknown>) => deps.logSfRead({
-    user_id: a.user_id, action_id: a.id, stage,
-    org_alias: typeof p.alias === "string" && p.alias ? p.alias.slice(0, 80) : "?",
-    level: LEVELS.includes(p.level as string) ? p.level : null,
-    object: typeof p.object === "string" ? p.object : null,
-    // d4x O4: a metadata read of several objects. Needs the migration's objects column, so deploy after it.
-    ...(Array.isArray(p.objects) ? { objects: p.objects } : {}),
-    fields: Array.isArray(p.fields) ? p.fields : null,
-    filters: Array.isArray(p.filters) ? p.filters : null,
-    // Optional for now: the helper may add the SOQL it built later.
-    query_text: typeof body.query === "string" ? body.query.slice(0, MAX_QUERY) : null,
-    ...extra,
-  });
-
-  if (!(await deps.sfReadsEnabled(a.user_id))) {
-    const error = "refused: Salesforce reads are switched off (switchboard_settings.sf_reads_enabled).";
-    await log("failed", { row_count: null, error });
-    return json({ ok: false, error }, 409);
+  // 7b.1 s11 (contract 7b section 9): every read is {alias, production, queries: [{label, soql}]}. A read still
+  // waiting in the old shape (a single read or a structured query) is refused; queue it again.
+  const queries = p.queries;
+  if (!Array.isArray(queries) || !queries.every((q) => isPlain(q) && typeof q.soql === "string")) {
+    return json({ ok: false, error: "this read was queued in the old shape, before reads became SELECT queries; queue it again." }, 409);
   }
-  if (!body.ok) {
-    const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason : summary;
-    await log("failed", { row_count: null, error: blankIds(reason.replace(/\s+/g, " ").trim()).slice(0, MAX_SF_ERROR) });
-    return json({ ok: true, action_id: a.id, stored: false });
-  }
-
-  const all = (Array.isArray(body.rows) ? body.rows : []) as Record<string, unknown>[];
-  const rows = all.slice(0, MAX_SF_ROWS);
-  const rowCount = typeof body.count === "number" ? body.count : rows.length;
-  // The stamp from the payload too, so a helper can never leave it off a production full-data read.
-  const stamped = body.production_full_data === true || (p.production === true && p.level === "data");
-  const stored = await deps.insertSfResult({
-    user_id: a.user_id, action_id: a.id, rows, row_count: rowCount, truncated: all.length > MAX_SF_ROWS,
-    production_full_data: stamped,
-  });
-  if (stored.conflict) return json({ ok: false, error: "this action already has a stored result." }, 409);
-  await log("ran", { row_count: rowCount, error: null });
-  return json({ ok: true, action_id: a.id, stored: true, row_count: rowCount, truncated: all.length > MAX_SF_ROWS });
+  return sfResultQueries(a, p, queries as Record<string, unknown>[], body, summary, deps);
 }
 
-/** The most rows a grouped count returns (O46); more is refused. */
-export const MAX_SF_GROUPS = 200;
 /** A failed query's reason: Salesforce's status and error code only, never its message text, e.g. "400 INVALID_FIELD". */
 export const SF_REASON = /^(?:[0-9]{3} )?[A-Z][A-Z0-9_]{1,79}$/;
 const RESULT_KEYS = ["index", "label", "ok", "count", "rows", "truncated", "reason", "query"];
 
-/** A grouped count's row keys, in order: each plain field, or <field>_year and <field>_month, then count. Null: not grouped. */
-export function groupKeys(groupBy: unknown): string[] | null {
-  if (!Array.isArray(groupBy)) return null;
-  return [...groupBy.flatMap((g) => typeof g === "string" ? [g]
-    : [`${(g as { field: string }).field}_year`, `${(g as { field: string }).field}_month`]), "count"];
-}
-
-/** Why a several-queries /sf-result body can't be kept, or null (O46). */
+/** Why a /sf-result body can't be kept, or null (O46; 7b.1 s11: the only shape). */
 export function sfResultsProblem(queries: Record<string, unknown>[], body: Record<string, unknown>): string | null {
   for (const k of ["level", "object", "objects", "rows", "count"]) {
-    if (body[k] !== undefined) return `a read of several queries sends ${k} per query, in results, not at the top.`;
+    if (body[k] !== undefined) return `a read sends ${k} per query, in results, not at the top.`;
   }
   const res = body.results;
   if (body.ok === false) {
@@ -1773,42 +1756,27 @@ export function sfResultsProblem(queries: Record<string, unknown>[], body: Recor
     if (!Array.isArray(x.rows) || !x.rows.every(isRow)) return `result ${i}'s rows must be a list of objects.`;
     if (!(Number.isInteger(x.count) && (x.count as number) >= 0)) return `result ${i}'s count must be a whole number.`;
     if (x.truncated !== undefined && typeof x.truncated !== "boolean") return `result ${i}'s truncated must be true or false.`;
-    const keys = groupKeys(q.group_by);
-    if (keys) {
-      const rows = x.rows as Record<string, unknown>[];
-      if (rows.length > MAX_SF_GROUPS) {
-        return `result ${i} (${q.label}) has ${rows.length} groups; a grouped count returns at most ${MAX_SF_GROUPS}.`;
-      }
-      const want = [...keys].sort().join(",");
-      if (!rows.every((row) => Object.keys(row).sort().join(",") === want && Number.isInteger(row.count) && (row.count as number) >= 0)) {
-        return `each row of result ${i} (${q.label}) must be {${keys.join(", ")}}, count a whole number.`;
-      }
-    }
   }
   return null;
 }
 
 /**
- * O46: a read of several queries. One switchboard_sf_results row per query (one insert, all or none) and one
- * switchboard_sf_read_log row per query, each with its own query text, count, error, filters (the tree as asked) and
- * group_by. The run is untouched, as for a single read. ok false: the helper refused before reading; nothing is stored.
+ * A read's results. One switchboard_sf_results row per query (one insert, all or none) and one switchboard_sf_read_log
+ * row per query, with its label, the SELECT Alex approved, its count and its error. The run is untouched; /result
+ * closes it. ok false: the helper refused before reading; nothing is stored.
  */
 async function sfResultQueries(
-  a: Picked["action"], p: Record<string, unknown>, body: Record<string, unknown>, summary: string, deps: Deps,
+  a: Picked["action"], p: Record<string, unknown>, queries: Record<string, unknown>[], body: Record<string, unknown>,
+  summary: string, deps: Deps,
 ): Promise<Response> {
-  const queries = p.queries as Record<string, unknown>[];
   const problem = sfResultsProblem(queries, body);
   if (problem) return json({ ok: false, error: problem }, 400);
   const alias = typeof p.alias === "string" && p.alias ? p.alias.slice(0, 80) : "?";
+  // The approved soql, never the helper's echo: the log says what Alex approved.
   const logRow = (q: Record<string, unknown>, stage: "ran" | "failed", extra: Record<string, unknown>) => ({
     user_id: a.user_id, action_id: a.id, stage, org_alias: alias,
-    level: LEVELS.includes(q.level as string) ? q.level : null,
-    object: typeof q.object === "string" ? q.object : null,
-    objects: Array.isArray(q.objects) ? q.objects : null,
-    fields: Array.isArray(q.fields) ? q.fields : null,
-    filters: Array.isArray(q.filters) || isPlain(q.filters) ? q.filters : null,
-    group_by: Array.isArray(q.group_by) ? q.group_by : null,
-    query_text: null, row_count: null, error: null,
+    label: typeof q.label === "string" ? q.label : null,
+    query_text: (q.soql as string).slice(0, MAX_QUERY), row_count: null, error: null,
     ...extra,
   });
 
@@ -1826,15 +1794,12 @@ async function sfResultQueries(
 
   const results = (body.results as Record<string, unknown>[]).slice().sort((x, y) => (x.index as number) - (y.index as number));
   const stored = await deps.insertSfResult(results.map((x) => {
-    const q = queries[x.index as number];
     const all = x.ok === true ? x.rows as Record<string, unknown>[] : [];
     return {
       user_id: a.user_id, action_id: a.id, query_index: x.index, label: x.label, ok: x.ok,
       reason: x.ok === true ? null : x.reason,
       rows: all.slice(0, MAX_SF_ROWS), row_count: x.ok === true ? x.count : 0,
       truncated: x.ok === true && (x.truncated === true || all.length > MAX_SF_ROWS),
-      // The stamp from the payload too, so a helper can never leave it off a production full-data query.
-      production_full_data: q.level === "data" && (p.production === true || body.production_full_data === true),
     };
   }));
   if (stored.conflict) return json({ ok: false, error: "this action already has a stored result." }, 409);
@@ -1844,10 +1809,7 @@ async function sfResultQueries(
   try {
     await deps.logSfRead(results.map((x) => {
       const q = queries[x.index as number];
-      const query_text = typeof x.query === "string" ? x.query.slice(0, MAX_QUERY) : null;
-      return x.ok === true
-        ? logRow(q, "ran", { query_text, row_count: x.count })
-        : logRow(q, "failed", { query_text, error: x.reason });
+      return x.ok === true ? logRow(q, "ran", { row_count: x.count }) : logRow(q, "failed", { error: x.reason });
     }));
   } catch (e) {
     return json({ ok: true, action_id: a.id, stored: true, queries: queries.length, ran,

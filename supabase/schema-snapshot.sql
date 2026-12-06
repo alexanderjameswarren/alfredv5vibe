@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-04 17:08, through migration 270 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-06 13:25, through migration 272 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -9291,7 +9291,7 @@ COMMENT ON FUNCTION "public"."status_guard"() IS 'Restructure P1, P4, P5. BEFORE
 CREATE OR REPLACE FUNCTION "public"."switchboard_actions_guard"() RETURNS "trigger"
     LANGUAGE "plpgsql"
     SET "search_path" TO 'public', 'pg_temp'
-    AS $$
+    AS $_$
 begin
   if tg_op = 'INSERT' then
     -- dataquery_fixes-v3n: required on a new row only, so older rows without it can still change status.
@@ -9299,6 +9299,20 @@ begin
        and (jsonb_typeof(new.payload->'org_type') is distinct from 'string'
             or new.payload->>'org_type' not in ('sandbox', 'production')) then
       raise exception 'switchboard_actions: a new sf_dataquery needs payload.org_type, exactly "sandbox" or "production", as sb prints it.'
+        using errcode = '23514';
+    end if;
+    -- 7b.1 s11 (contract 7b section 9): a new read is SELECT queries only; the levels and structured queries are gone.
+    -- The payload check judges the rest.
+    if new.kind = 'sf_read'
+       and (jsonb_typeof(new.payload->'queries') is distinct from 'array'
+            or exists (select 1 from jsonb_array_elements(new.payload->'queries') q
+                        where jsonb_typeof(q) is distinct from 'object' or not (q ? 'soql'))) then
+      raise exception 'switchboard_actions: a new sf_read is {alias, production, queries: [{label, soql}]}; the read levels and structured queries are gone (7b.1).'
+        using errcode = '23514';
+    end if;
+    -- 7b.1 s11: an org set up by link has no read level.
+    if new.kind = 'sb_setup' and coalesce(jsonb_path_exists(new.payload, '$.orgs[*].level', '{}'::jsonb, true), false) then
+      raise exception 'switchboard_actions: a new sb_setup org takes no level; the read levels are gone (7b.1).'
         using errcode = '23514';
     end if;
     new.fingerprint     := public.switchboard_fingerprint(new.payload);
@@ -9337,13 +9351,13 @@ begin
   new.updated_at := now();
   return new;
 end;
-$$;
+$_$;
 
 
 ALTER FUNCTION "public"."switchboard_actions_guard"() OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_actions_guard"() IS 'Switchboard: before insert or update on switchboard_actions. An insert gets its fingerprint and needs_click (switchboard_needs_click) and starts queued with no link, except an sf_run, which starts consumed with created_at at most now(): its run page''s consume creates it after Alex''s click (sb3_runner-r4q). A new sf_dataquery must have payload.org_type "sandbox" or "production" (dataquery_fixes-v3n). An update cannot change what will run or whether it needs a click, reopen a used link, or change picked_up_at once set, whoever makes it.';
+COMMENT ON FUNCTION "public"."switchboard_actions_guard"() IS 'Switchboard: before insert or update on switchboard_actions. An insert gets its fingerprint and needs_click (switchboard_needs_click) and starts queued with no link, except an sf_run, which starts consumed with created_at at most now(): its run page''s consume creates it after Alex''s click (sb3_runner-r4q). A new sf_dataquery must have payload.org_type "sandbox" or "production" (dataquery_fixes-v3n). A new sf_read must be SELECT queries, each with soql, and a new sb_setup org takes no level (7b.1 s11). An update cannot change what will run or whether it needs a click, reopen a used link, or change picked_up_at once set, whoever makes it.';
 
 
 
@@ -12445,6 +12459,10 @@ begin
   if jsonb_typeof(p_review->'commit_full') is distinct from 'string' or v_full !~ '^[0-9a-f]{40}$' or left(v_full, length(v_commit)) <> v_commit then
     raise exception 'switchboard_record_code_review: add commit_full: the reviewed commit, all 40 characters, starting with commit.' using errcode = '23514';
   end if;
+  -- s13 (item 5): the repo the desktop helper diffs in, as switchboard_record_code_diff takes it.
+  if jsonb_typeof(p_review->'repo') is distinct from 'string' or btrim(p_review->>'repo') = '' or length(p_review->>'repo') > 240 then
+    raise exception 'switchboard_record_code_review: add repo: the client repo''s absolute folder the desktop helper diffs in, 1 to 240 characters.' using errcode = '23514';
+  end if;
   -- The files' text comes from git at commit_full now (the desktop helper's diff), never from the review.
   if (p_review ?| array['files', 'diff', 'base_commit', 'diff_sha256', 'diff_at'])
      or jsonb_path_exists(p_review, 'lax $.** ? (exists (@.old_text) || exists (@.new_text))') then
@@ -12487,7 +12505,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") IS 'Switchboard 3: record a code review (spec 4.3) of a request''s code at one commit. Older reviews of the request at another commit are marked superseded by it. The finer checks (notes on changed lines, labels) are codeReviewProblems'', run by the queue tool (B3) before this. Returns {review_id, commit, commit_full, superseded}. s9 (7b.1 section 11): commit_full, the full 40 characters, is required; files, old_text and new_text are refused, since the desktop helper sends the diff at commit_full (switchboard_record_code_diff); notes and for_you findings are {path, line}.';
+COMMENT ON FUNCTION "public"."switchboard_record_code_review"("p_request_id" "uuid", "p_review" "jsonb") IS 'Switchboard 3: record a code review (spec 4.3) of a request''s code at one commit. Older reviews of the request at another commit are marked superseded by it. The finer checks (notes on changed lines, labels) are codeReviewProblems'', run by the queue tool (B3) before this. Returns {review_id, commit, commit_full, superseded}. s9 (7b.1 section 11): commit_full, the full 40 characters, is required; files, old_text and new_text are refused, since the desktop helper sends the diff at commit_full (switchboard_record_code_diff); notes and for_you findings are {path, line}. s13: repo, the client repo''s absolute folder the helper diffs in (1 to 240 characters), is required.';
 
 
 
@@ -13042,9 +13060,10 @@ begin
   end if;
   -- 264 (17.20's open item): a resend's outcome replaces the earlier one, but never what that earlier run left. On a
   -- logic data operation whose earlier outcome (another run of this link) still left the class or the Id file, read
-  -- the same way as below (less what removal pages confirmed gone), the new outcome keeps it: the class as class_kept
-  -- (the earlier one, or one saying so), the file as id_file left with the run's own report kept as id_file_reported.
-  -- What the new run left itself counts as before, so a resend may still record that it left more.
+  -- the same way as below (less what removal pages, and (s13) a passed Check results, confirmed gone), the new outcome
+  -- keeps it: the class as class_kept (the earlier one, or one saying so), the file as id_file left with the run's own
+  -- report kept as id_file_reported. What the new run left itself counts as before, so a resend may still record that
+  -- it left more.
   v_new := p_outcome;
   -- Cold review: these keys are the database's own, never a run's.
   if v_logic and (p_outcome ?| array['left_kept_from_run', 'id_file_reported']) then
@@ -13058,14 +13077,17 @@ begin
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
                               and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
-                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name')))))
+           -- s13 (item 3): or removed by a passed Check results (the batch's finish()).
+           and not public.switchboard_check_results_gone(d.id, 'class'),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
                               and (x.request->'removal_of'->>'request_id') = d.id::text
                               and ((x.outcome->'remove'->>'id_file') = 'deleted'
                                    or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
-                                               where g like 'dataop-ids:%'))),
+                                               where g like 'dataop-ids:%')))
+           and not public.switchboard_check_results_gone(d.id, 'id_file'),
            case when jsonb_typeof(d.outcome->'class_kept') = 'object' then d.outcome->'class_kept' end,
            -- Cold review: on a chain of resends, the run that first left it.
            coalesce(d.outcome->>'left_kept_from_run', v_row.outcome_run_id::text)
@@ -13106,7 +13128,8 @@ begin
   end if;
   -- 261 (17.16 item 7): what is still left in production, read the same way the removal page's queue reads it, kept on
   -- the outcome as still_left {class, id_file}: on a logic data operation from its own outcome, and on a removal page
-  -- for its logic run, this outcome counted. A later removal page is refused once nothing is left.
+  -- for its logic run, this outcome counted. A later removal page is refused once nothing is left. s13 (item 3): what a
+  -- passed Check results removed counts as gone, as the queue reads it (270).
   if v_logic then
     select d.outcome_run_id is not null
            and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
@@ -13116,7 +13139,8 @@ begin
                               and (x.request->'removal_of'->>'request_id') = d.id::text
                               and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
                                    -- 263: or found already gone by an earlier removal page.
-                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name')))))
+           and not public.switchboard_check_results_gone(d.id, 'class'),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
@@ -13125,6 +13149,7 @@ begin
                                    -- 263: or the Id file found already gone (its name in already_gone).
                                    or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
                                                where g like 'dataop-ids:%')))
+           and not public.switchboard_check_results_gone(d.id, 'id_file')
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = v_row.id;
     update public.switchboard_run_requests
@@ -13141,7 +13166,8 @@ begin
                               and (x.request->'removal_of'->>'request_id') = d.id::text
                               and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
                                    -- 263: or found already gone by an earlier removal page.
-                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name'))))),
+                                   or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name')))))
+           and not public.switchboard_check_results_gone(d.id, 'class'),
            d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
            and not exists (select 1 from public.switchboard_run_requests x
                             where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
@@ -13150,6 +13176,7 @@ begin
                                    -- 263: or the Id file found already gone (its name in already_gone).
                                    or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
                                                where g like 'dataop-ids:%')))
+           and not public.switchboard_check_results_gone(d.id, 'id_file')
       into v_left_cls, v_left_file
       from public.switchboard_run_requests d where d.id = v_rm_id;
     update public.switchboard_run_requests
@@ -13169,7 +13196,84 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list. 264: a resend''s outcome on a logic data operation keeps what the earlier run left (class_kept, id_file left, left_kept_from_run) until a removal page confirms it gone. 7b.1 s9: a logic run''s job is {id, started_at} (Start''s Salesforce job Id and start time, which Check results reads), with or without {batches_done, batches, errors}.';
+COMMENT ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") IS 'Switchboard 3: keep a data operation''s, undo''s, (s31) check''s or (s35) delete page''s outcome on its request (outcome, outcome_run_id, outcome_recorded_at), since the run''s own result is pruned after 30 days. Accepted only for a finished real run of the sf_run action its link approved (link.action_id), on a request whose base page is dataop, undo, check or delete_test_data, not a plain simulation; or (s26) a finished pretend run on a pretend request, whose outcome is made up; a pretend run on a real request and a real run on a pretend one are refused. p_outcome is a JSON object of at most 64 KB, stored as given; on a check (item e) it is exactly {check: {job, at_goal, at_backup, neither}}, job one of Queued, Preparing, Processing, Holding, InProgress, Completed, Failed, Aborted or none, each count a whole number of 0 or more, checked before the once-per-run return. A delete page''s outcome is shape-free, as a data operation''s; when its run''s result has ok true and pass true, the pre-check''s kept sets named in test_run_ids get deleted_by (this request''s id), in the same transaction. A pre-check''s run, a rerun, an unfinished run and a run that never started are refused. Once per run: the same run again returns already true. A later run of the same link (a resend) replaces it; a run approved through another link of the request never does. Never touches evidence, the 24-hour clock or what can be approved. Returns {recorded, already, request_id}. Service role only: called by switchboard-runner after a write''s or check''s result. 261: takes a removal page''s outcome (remove {removed, test_count, id_file}, id_file following its steps); checks a logic run''s job, input, class_kept and id_file; adds still_left {class, id_file} to both. 262: takes id_file none on an ids-input logic run that stopped before upload_ids (ok true, pass false, no job); refuses a fractional or non-number job count with its own message. 263: a removal page''s remove takes already_gone (optional: the names find_kept_class found already gone, never also in removed); id_file none with the file in already_gone when it was found gone; still_left closes on either list. 264: a resend''s outcome on a logic data operation keeps what the earlier run left (class_kept, id_file left, left_kept_from_run) until a removal page confirms it gone. 7b.1 s9: a logic run''s job is {id, started_at} (Start''s Salesforce job Id and start time, which Check results reads), with or without {batches_done, batches, errors}. 7b.1 s13: still_left counts what a passed Check results removed as gone (switchboard_check_results_gone), as the removal page''s queue does.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_run    public.switchboard_runs;
+  v_action public.switchboard_actions;
+  v_row    public.switchboard_run_requests;
+  v_left_cls boolean;
+  v_left_file boolean;
+  v_left   jsonb;
+begin
+  select * into v_run from public.switchboard_runs where id = p_run_id;
+  if v_run.id is null then
+    raise exception 'switchboard_refresh_still_left: no such run (%).', p_run_id using errcode = 'P0002';
+  end if;
+  if v_run.mode not in ('real', 'pretend') or v_run.finished_at is null then
+    raise exception 'switchboard_refresh_still_left: run % is not a finished real or pretend run. Nothing was changed.', p_run_id using errcode = '55000';
+  end if;
+  select * into v_action from public.switchboard_actions where id = v_run.action_id;
+  if v_action.id is null or v_action.kind <> 'sf_run' or v_action.user_id <> v_run.user_id
+     or (v_action.payload->>'phase') is distinct from 'check_results' then
+    raise exception 'switchboard_refresh_still_left: run % is not a Check results run. Nothing was changed.', p_run_id using errcode = '55000';
+  end if;
+  select d.* into v_row
+    from public.switchboard_run_links l
+    join public.switchboard_run_requests d on d.id = l.request_id
+   where l.id::text = v_action.payload->>'link_id' and l.user_id = v_run.user_id and d.user_id = v_run.user_id
+   for update of d;
+  if v_row.id is null or v_row.base_page <> 'dataop' or (v_row.request->'operation'->>'kind') is distinct from 'logic' then
+    raise exception 'switchboard_refresh_still_left: run % is not on a logic data operation''s link. Nothing was changed.', p_run_id using errcode = '55000';
+  end if;
+  -- Nothing to refresh: no outcome yet, or a Check results that didn't pass (it removed nothing the database counts).
+  if v_row.outcome_run_id is null or v_row.outcome is null or (v_run.result->'pass') is distinct from 'true'::jsonb then
+    return jsonb_build_object('refreshed', false, 'request_id', v_row.id, 'still_left', v_row.outcome->'still_left');
+  end if;
+  -- The same read as switchboard_record_run_outcome's still_left.
+  select d.outcome_run_id is not null
+         and (coalesce(jsonb_typeof(d.outcome->'class_kept') = 'object', false)
+              or (coalesce((d.request->'temp_code'->'delete_after') = 'false'::jsonb, false) and coalesce((d.outcome ? 'job'), false)))
+         and not exists (select 1 from public.switchboard_run_requests x
+                          where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
+                            and (x.request->'removal_of'->>'request_id') = d.id::text
+                            and ((jsonb_typeof(x.outcome->'remove'->'removed') = 'array' and ((x.outcome->'remove'->'removed') ? (d.request->'operation'->'class'->>'name')))
+                                 or (jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' and ((x.outcome->'remove'->'already_gone') ? (d.request->'operation'->'class'->>'name')))))
+         and not public.switchboard_check_results_gone(d.id, 'class'),
+         d.outcome_run_id is not null and coalesce((d.outcome->>'id_file') = 'left', false)
+         and not exists (select 1 from public.switchboard_run_requests x
+                          where x.user_id = d.user_id and x.base_page = 'remove_temp_code'
+                            and (x.request->'removal_of'->>'request_id') = d.id::text
+                            and ((x.outcome->'remove'->>'id_file') = 'deleted'
+                                 or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(x.outcome->'remove'->'already_gone') = 'array' then x.outcome->'remove'->'already_gone' else '[]'::jsonb end) g
+                                             where g like 'dataop-ids:%')))
+         and not public.switchboard_check_results_gone(d.id, 'id_file')
+    into v_left_cls, v_left_file
+    from public.switchboard_run_requests d where d.id = v_row.id;
+  v_left := jsonb_build_object('class', coalesce(v_left_cls, false), 'id_file', coalesce(v_left_file, false));
+  update public.switchboard_run_requests
+     set outcome = outcome || jsonb_build_object('still_left', v_left), updated_at = now()
+   where id = v_row.id;
+  -- Its removal pages' still_left follows, as record_run_outcome keeps both rows saying the same.
+  update public.switchboard_run_requests
+     set outcome = outcome || jsonb_build_object('still_left', v_left), updated_at = now()
+   where user_id = v_row.user_id and base_page = 'remove_temp_code' and outcome is not null
+     and (request->'removal_of'->>'request_id') = v_row.id::text;
+  return jsonb_build_object('refreshed', true, 'request_id', v_row.id, 'still_left', v_left);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") IS '7b.1 s13 (item 3): after a Check results run (an sf_run with payload phase check_results) has finished, recompute the logic request''s outcome.still_left, counting what a passed Check results removed as gone, and its removal pages'' with it. Returns {refreshed, request_id, still_left}; refreshed false, nothing changed, when the request has no outcome yet or the run didn''t pass. Service role only (switchboard-runner).';
 
 
 
@@ -13933,6 +14037,7 @@ declare
   v_q       jsonb;
   v_labels  text[] := '{}';
   v_label   text;
+  v_soql    text;
   v_f       jsonb;
   v_nodes   jsonb[];
   v_depths  integer[];
@@ -13950,6 +14055,53 @@ begin
   if p_payload is null or jsonb_typeof(p_payload) is distinct from 'object' then
     return false;
   end if;
+
+  -- 7b.1 s11 (contract 7b section 9): a read whose queries carry soql is the SELECT shape, checked whole here.
+  if jsonb_typeof(p_payload->'queries') = 'array'
+     and exists (select 1 from jsonb_array_elements(p_payload->'queries') q where jsonb_typeof(q) = 'object' and q ? 'soql') then
+    if length(p_payload::text) > 100000 then
+      return false;
+    end if;
+    if (p_payload - array['alias', 'production', 'queries']) <> '{}'::jsonb then
+      return false;
+    end if;
+    if jsonb_typeof(p_payload->'alias') is distinct from 'string'
+       or (p_payload->>'alias') !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$' then
+      return false;
+    end if;
+    if jsonb_typeof(p_payload->'production') is distinct from 'boolean' then
+      return false;
+    end if;
+    if jsonb_array_length(p_payload->'queries') not between 1 and 10 then
+      return false;
+    end if;
+    for v_q in select q from jsonb_array_elements(p_payload->'queries') q loop
+      if jsonb_typeof(v_q) is distinct from 'object' then
+        return false;
+      end if;
+      if (v_q - array['label', 'soql']) <> '{}'::jsonb then
+        return false;
+      end if;
+      if jsonb_typeof(v_q->'label') is distinct from 'string' or jsonb_typeof(v_q->'soql') is distinct from 'string' then
+        return false;
+      end if;
+      v_label := v_q->>'label';
+      if v_label !~ '^[^[:cntrl:]]{1,60}$' or btrim(v_label) = '' or v_label = any(v_labels) then
+        return false;
+      end if;
+      v_labels := v_labels || v_label;
+      v_soql := v_q->>'soql';
+      -- Only the first word is checked (s11 Q7); Salesforce judges the syntax, query by query. s15: its encoded length
+      -- (15,000) is the queue tool's check alone; the payload cap above bounds it here.
+      if v_soql !~* '^[ \t\r\n]*select[ \t\r\n]' then
+        return false;
+      end if;
+    end loop;
+    return true;
+  end if;
+
+  -- 265's shapes, its body unchanged from here: accepted so an old row's status can still change. The guard refuses
+  -- them on a new row (7b.1 s11).
   -- O42: 32,000 characters, the single read's 8,000 raised with it.
   if length(p_payload::text) > 32000 then
     return false;
@@ -14228,7 +14380,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") IS '265 (O42 to O44): whether an sf_read payload is allowed: today''s single read exactly as 240 checked it, or {alias, production, queries: 1 to 10, each a single read''s keys without alias and production, plus label and, on a count, group_by}, its filters a flat list or a tree with not in and like. At most 32,000 characters. Immutable; false, never an error, on any shape. switchboard_actions_sf_read_payload calls it.';
+COMMENT ON FUNCTION "public"."switchboard_sf_read_payload_ok"("p_payload" "jsonb") IS '7b.1 s11 (contract 7b section 9): whether an sf_read payload is allowed. A read is {alias, production, queries: 1 to 10, each exactly {label (1 to 60 characters, no control character, unique), soql (first word SELECT)}}, at most 100,000 characters. No per-query length (s15): Salesforce''s 15,000 encoded characters are the queue tool''s check. 265''s shapes (a single read, or structured queries) are still accepted so old rows can change status; switchboard_actions_guard refuses them on a new row. Immutable; false, never an error, on any shape. switchboard_actions_sf_read_payload calls it.';
 
 
 
@@ -14296,49 +14448,39 @@ CREATE OR REPLACE FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "
     SET "search_path" TO 'public', 'pg_temp'
     AS $$
 declare
-  v_user  uuid := auth.uid();
-  v_multi boolean;
-  v_n     integer;
-  v_out   jsonb;
+  v_user uuid := auth.uid();
+  v_n    integer;
+  v_out  jsonb;
 begin
   if v_user is null then
     raise exception 'switchboard_take_sf_result: no signed-in user.' using errcode = '28000';
   end if;
   -- The sweep first, in case the cron job has stopped: nothing expired survives a take.
   delete from public.switchboard_sf_results where expires_at <= now();
-  -- 265 (O48): an action with queries gets every query's result at once; a single read keeps today's shape.
-  select coalesce(a.payload ? 'queries', false),
-         case when jsonb_typeof(a.payload -> 'queries') = 'array' then jsonb_array_length(a.payload -> 'queries') end
-    into v_multi, v_n
+  select case when jsonb_typeof(a.payload -> 'queries') = 'array' then jsonb_array_length(a.payload -> 'queries') end
+    into v_n
     from public.switchboard_actions a where a.id = p_action_id and a.user_id = v_user;
-  if coalesce(v_multi, false) then
-    -- All at once: nothing is taken, or deleted, until every query has stored its row.
-    if (select count(*) from public.switchboard_sf_results
-         where action_id = p_action_id and user_id = v_user and expires_at > now()) is distinct from v_n then
-      return null;
-    end if;
-    with taken as (
-      delete from public.switchboard_sf_results
-       where action_id = p_action_id and user_id = v_user and expires_at > now()
-      returning query_index, label, ok, row_count, rows, truncated, production_full_data, reason)
-    select case when count(*) = 0 then null
-                else jsonb_build_object('action_id', p_action_id, 'results',
-                       jsonb_agg(jsonb_build_object('index', query_index, 'label', label, 'ok', ok, 'count', row_count, 'rows', rows,
-                                                    'truncated', truncated, 'production_full_data', production_full_data)
-                                 || case when ok then '{}'::jsonb else jsonb_build_object('reason', reason) end
-                                 order by query_index)) end
-      into v_out
-      from taken;
-  else
-    with taken as (
-      delete from public.switchboard_sf_results
-       where action_id = p_action_id and user_id = v_user and expires_at > now()
-      returning action_id, query_index, rows, row_count, truncated, production_full_data, created_at, expires_at)
-    select jsonb_build_object('action_id', action_id, 'rows', rows, 'row_count', row_count, 'truncated', truncated,
-                              'production_full_data', production_full_data, 'created_at', created_at, 'expires_at', expires_at)
-      into v_out
-      from taken where query_index = 0;
+  -- No queries (not the caller's, unknown, or an old single read): nothing to take.
+  if v_n is null then
+    return null;
   end if;
+  -- All at once: nothing is taken, or deleted, until every query has stored its row.
+  if (select count(*) from public.switchboard_sf_results
+       where action_id = p_action_id and user_id = v_user and expires_at > now()) is distinct from v_n then
+    return null;
+  end if;
+  with taken as (
+    delete from public.switchboard_sf_results
+     where action_id = p_action_id and user_id = v_user and expires_at > now()
+    returning query_index, label, ok, row_count, rows, truncated, reason)
+  select case when count(*) = 0 then null
+              else jsonb_build_object('action_id', p_action_id, 'results',
+                     jsonb_agg(jsonb_build_object('index', query_index, 'label', label, 'ok', ok, 'count', row_count, 'rows', rows,
+                                                  'truncated', truncated)
+                               || case when ok then '{}'::jsonb else jsonb_build_object('reason', reason) end
+                               order by query_index)) end
+    into v_out
+    from taken;
   return v_out;
 end;
 $$;
@@ -14347,7 +14489,7 @@ $$;
 ALTER FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") IS 'Switchboard: return the rows of the signed-in caller''s sf_read p_action_id and delete them in the same statement, so they come back once; null when there are none, they were taken, or they expired. Every expired result, anyone''s, is deleted first. Called by the Salesforce read fetch tool (spec 10). 265 (O48): for an action with queries, {action_id, results: [{index, label, ok, count, rows, truncated, production_full_data, reason when not ok}]} ordered by index, every query''s row taken at once, and null (nothing deleted) until every query has stored its row; a single read keeps today''s shape.';
+COMMENT ON FUNCTION "public"."switchboard_take_sf_result"("p_action_id" "uuid") IS 'Switchboard: return the results of the signed-in caller''s sf_read p_action_id and delete them in the same statement, so they come back once: {action_id, results: [{index, label, ok, count, rows, truncated, reason when not ok}]} ordered by index. Null (nothing deleted) until every query has stored its row, and when they were taken or expired. Every expired result, anyone''s, is deleted first. Called by the Salesforce read fetch tool. 7b.1 s11: no production_full_data and no single-read shape.';
 
 
 
@@ -23916,7 +24058,7 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_actions" (
     CONSTRAINT "switchboard_actions_project_format" CHECK (("project_code" ~ '^[a-z0-9_-]{1,40}$'::"text")),
     CONSTRAINT "switchboard_actions_sb_setup_payload" CHECK ((("kind" <> 'sb_setup'::"text") OR ((COALESCE(("payload" ->> 'command'::"text"), ''::"text") = ANY (ARRAY['client start'::"text", 'org add'::"text"])) AND (COALESCE(("payload" ->> 'client'::"text"), ''::"text") ~ '^[a-z0-9][a-z0-9_-]{0,40}$'::"text") AND COALESCE((("payload" - ARRAY['command'::"text", 'client'::"text", 'repo'::"text", 'adopt'::"text", 'from_sandbox'::"text", 'folder'::"text", 'project'::"text", 'name'::"text", 'sandboxes'::"text", 'integration_ok'::"text", 'orgs'::"text"]) = '{}'::"jsonb"), false) AND
 CASE
-    WHEN COALESCE(("jsonb_typeof"(("payload" -> 'orgs'::"text")) = 'array'::"text"), false) THEN ((("jsonb_array_length"(("payload" -> 'orgs'::"text")) >= 1) AND ("jsonb_array_length"(("payload" -> 'orgs'::"text")) <= 10)) AND ("jsonb_array_length"(("payload" -> 'orgs'::"text")) = "jsonb_array_length"("jsonb_path_query_array"("payload", '$."orgs"[*]?((@."alias" like_regex "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" && (((@."type" == "developer" || @."type" == "developer_pro") || @."type" == "partial") || @."type" == "full")) && (@."level" == "objects" || @."level" == "metadata"))'::"jsonpath"))))
+    WHEN COALESCE(("jsonb_typeof"(("payload" -> 'orgs'::"text")) = 'array'::"text"), false) THEN ((("jsonb_array_length"(("payload" -> 'orgs'::"text")) >= 1) AND ("jsonb_array_length"(("payload" -> 'orgs'::"text")) <= 10)) AND ("jsonb_array_length"(("payload" -> 'orgs'::"text")) = "jsonb_array_length"("jsonb_path_query_array"("payload", '$."orgs"[*]?((@."alias" like_regex "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" && (((@."type" == "developer" || @."type" == "developer_pro") || @."type" == "partial") || @."type" == "full")) && ((!(exists (@."level")) || @."level" == "objects") || @."level" == "metadata"))'::"jsonpath"))))
     ELSE false
 END AND (NOT COALESCE("jsonb_path_exists"("payload", '$."orgs"[*].keyvalue()?(!(((((@."key" == "alias" || @."key" == "type") || @."key" == "level") || @."key" == "login") || @."key" == "cli_deploy") || @."key" == "shared"))'::"jsonpath", '{}'::"jsonb", true), true))))),
     CONSTRAINT "switchboard_actions_sf_check_payload" CHECK ((("kind" <> 'sf_check'::"text") OR ((COALESCE(("payload" ->> 'check'::"text"), ''::"text") = ANY (ARRAY['org-verify'::"text", 'limits'::"text", 'metadata-types'::"text", 'metadata'::"text", 'retrieve-preview'::"text", 'deploy-preview'::"text"])) AND COALESCE(("jsonb_typeof"(("payload" -> 'alias'::"text")) = 'string'::"text"), false) AND COALESCE((("payload" ->> 'alias'::"text") ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$'::"text"), false) AND
@@ -24031,6 +24173,10 @@ COMMENT ON COLUMN "public"."switchboard_actions"."picked_up_at" IS 'When the hel
 
 
 
+COMMENT ON CONSTRAINT "switchboard_actions_sb_setup_payload" ON "public"."switchboard_actions" IS 'sb_setup payload (spec 11.5, 220): command, client, the keys sb takes, and 1 to 10 sandbox orgs. 7b.1 s11: an org''s level is optional (objects or metadata if present) so stored rows still pass; switchboard_actions_guard refuses it on a new row.';
+
+
+
 COMMENT ON CONSTRAINT "switchboard_actions_sf_dataop_click" ON "public"."switchboard_actions" IS 'An sf_dataop (a production data run) always needs Alex''s click by link (switchboard spec D1), whoever queued it.';
 
 
@@ -24055,7 +24201,7 @@ COMMENT ON CONSTRAINT "switchboard_actions_sf_datawrite_payload" ON "public"."sw
 
 
 
-COMMENT ON CONSTRAINT "switchboard_actions_sf_read_payload" ON "public"."switchboard_actions" IS 'sf_read payload (spec 10, 265): switchboard_sf_read_payload_ok. A single read: alias, production, level, object (or objects, 1 to 20, at metadata only), count or fields with limit, filters; or {alias, production, queries} (1 to 10, each labelled; group_by on a count; filters a flat list or a tree). Never SOQL. At ids only Id, CreatedDate and LastModifiedDate come back; ids filters may name any field, and the desktop helper limits them to those three unless the org''s contractAllowsClaude is on (switchboard_prod-w3k spec 7).';
+COMMENT ON CONSTRAINT "switchboard_actions_sf_read_payload" ON "public"."switchboard_actions" IS 'sf_read payload: switchboard_sf_read_payload_ok. A read is {alias, production, queries: [{label, soql}]}, each soql a SELECT (7b.1 s11); 265''s shapes are accepted only so old rows can change status, and the guard refuses them on insert.';
 
 
 
@@ -24691,11 +24837,13 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_read_log" (
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "objects" "jsonb",
     "group_by" "jsonb",
+    "label" "text",
     CONSTRAINT "switchboard_sf_read_log_alias_length" CHECK ((("length"("org_alias") >= 1) AND ("length"("org_alias") <= 80))),
     CONSTRAINT "switchboard_sf_read_log_count" CHECK ((("row_count" IS NULL) OR ("row_count" >= 0))),
     CONSTRAINT "switchboard_sf_read_log_fields_array" CHECK ((("fields" IS NULL) OR ("jsonb_typeof"("fields") = 'array'::"text"))),
     CONSTRAINT "switchboard_sf_read_log_filters_shape" CHECK ((("filters" IS NULL) OR ("jsonb_typeof"("filters") = ANY (ARRAY['array'::"text", 'object'::"text"])))),
     CONSTRAINT "switchboard_sf_read_log_group_by_array" CHECK ((("group_by" IS NULL) OR ("jsonb_typeof"("group_by") = 'array'::"text"))),
+    CONSTRAINT "switchboard_sf_read_log_label" CHECK ((("label" IS NULL) OR ((("length"("label") >= 1) AND ("length"("label") <= 60)) AND ("label" !~ '[[:cntrl:]]'::"text")))),
     CONSTRAINT "switchboard_sf_read_log_level" CHECK ((("level" IS NULL) OR ("level" = ANY (ARRAY['objects'::"text", 'metadata'::"text", 'ids'::"text", 'data'::"text"])))),
     CONSTRAINT "switchboard_sf_read_log_objects_array" CHECK ((("objects" IS NULL) OR ("jsonb_typeof"("objects") = 'array'::"text"))),
     CONSTRAINT "switchboard_sf_read_log_query_length" CHECK ((("query_text" IS NULL) OR ("length"("query_text") <= 20000))),
@@ -24730,7 +24878,7 @@ COMMENT ON COLUMN "public"."switchboard_sf_read_log"."org_alias" IS 'The org ali
 
 
 
-COMMENT ON COLUMN "public"."switchboard_sf_read_log"."level" IS 'objects, metadata, ids or data, as asked.';
+COMMENT ON COLUMN "public"."switchboard_sf_read_log"."level" IS 'The read level asked, on rows from before 7b.1 s11; null since (the levels are gone). Kept for history.';
 
 
 
@@ -24770,6 +24918,10 @@ COMMENT ON COLUMN "public"."switchboard_sf_read_log"."group_by" IS 'The group_by
 
 
 
+COMMENT ON COLUMN "public"."switchboard_sf_read_log"."label" IS 'The query''s label (7b.1 s11), with query_text its approved SELECT; null on a queued or refused row, which covers the whole read, and on rows from before s11. Never rows.';
+
+
+
 CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_results" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "user_id" "uuid" DEFAULT "auth"."uid"() NOT NULL,
@@ -24777,7 +24929,6 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_sf_results" (
     "rows" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
     "row_count" integer NOT NULL,
     "truncated" boolean DEFAULT false NOT NULL,
-    "production_full_data" boolean DEFAULT false NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "expires_at" timestamp with time zone DEFAULT ("now"() + '00:10:00'::interval) NOT NULL,
     "query_index" integer DEFAULT 0 NOT NULL,
@@ -24826,10 +24977,6 @@ COMMENT ON COLUMN "public"."switchboard_sf_results"."row_count" IS 'Rows returne
 
 
 COMMENT ON COLUMN "public"."switchboard_sf_results"."truncated" IS 'True when the row cap cut the answer.';
-
-
-
-COMMENT ON COLUMN "public"."switchboard_sf_results"."production_full_data" IS 'True when the helper stamped the result PRODUCTION FULL DATA: level data on an org Salesforce says is production.';
 
 
 
@@ -33575,6 +33722,11 @@ GRANT ALL ON FUNCTION "public"."switchboard_record_run_evidence"("p_run_id" "uui
 
 REVOKE ALL ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid", "p_outcome" "jsonb") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") TO "service_role";
 
 
 

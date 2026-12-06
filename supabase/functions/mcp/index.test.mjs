@@ -217,13 +217,20 @@ test("switchboard s86pa: sf_check issues its link; sb_setup asks first and state
   assert.match(sb.cfg.description, /FIRST ASK ALEX THE QUESTIONS IN THE CHAT/);
   assert.match(sb.cfg.description, /never production/);
   assert.match(sb.cfg.description, /exactly one org/);
-  assert.match(sb.cfg.description, /--org-setup <alias>:type=..,level=..,login=..,cli-deploy=..,shared=../);
+  assert.match(sb.cfg.description, /--org-setup <alias>:type=..,login=..,cli-deploy=..,shared=../);
   assert.ok(!Object.keys(sb.cfg.inputSchema).some((k) => /contract/i.test(k)));
+  // 7b.1 s11: no read level, and no vault or domain settings by link.
+  assert.doesNotMatch(sb.cfg.description, /level=|objects or metadata/);
+  assert.match(sb.cfg.description, /there is no read level/);
+  assert.match(sb.cfg.description, /the link sends no vault, domain or production settings/);
+  const src = readFileSync(join(HERE, "index.ts"), "utf-8");
+  const sbBlock = src.slice(src.indexOf('"queue_switchboard_sb_setup"'), src.indexOf("queueSwitchboardSbSetupTool, args"));
+  assert.doesNotMatch(sbBlock, /\n\s+level: z\./);
 });
 
 test("switchboard s86aa: sb_setup says which settings each command requires", () => {
   const sb = registered.find((r) => r.name === "queue_switchboard_sb_setup");
-  assert.match(sb.cfg.description, /every org needs alias, type, level, login, cli_deploy and shared/);
+  assert.match(sb.cfg.description, /every org needs alias, type, login, cli_deploy and shared/);
   assert.match(sb.cfg.description, /org add: client and exactly one org; sandboxes and integration_ok are optional/);
   assert.match(sb.cfg.description, /name \(the panel's display name, at most 60 characters\), sandboxes \(all or a list\) and integration_ok/);
   assert.match(sb.cfg.description, /ask Alex for all of them at once/);
@@ -411,6 +418,11 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   const rv = registered.find((r) => r.name === "record_switchboard_code_review");
   assert.deepEqual(Object.keys(rv.cfg.inputSchema).sort(), ["request_id", "review"]);
   assert.match(rv.cfg.description, /never send status, acks or answers/);
+  // s13 (item 5): repo is required; (item 3): still_left counts Check results, never "may name what it removed".
+  assert.match(rv.cfg.description, /repo \(required: the client repo's absolute folder the desktop helper diffs in, 1 to 240 characters\)/);
+  const qr = registered.find((r) => r.name === "queue_switchboard_run_request");
+  assert.match(qr.cfg.description, /the runner recomputes outcome\.still_left once Check results finishes, so still_left counts it too/);
+  assert.doesNotMatch(qr.cfg.description, /may name what Check results already removed/);
 });
 
 test("dataop_link-k7d: queue_switchboard_sf_dataquery takes sb's arguments, says only the click runs it and where counts are", () => {
@@ -457,23 +469,25 @@ test("7b.1 C3: the old data run link tools are gone; issue_switchboard_link stil
   assert.ok(il.cfg.description.includes("An sf_dataop or sf_datawrite action is refused whatever the fingerprint: those links are retired; a data run goes through queue_switchboard_run_request and issue_switchboard_run_link."));
 });
 
-test("switchboard s89e: the Salesforce read tools say ask the least, never SOQL, rows once, never to a CLI", () => {
+test("7b.1 s11: the Salesforce read tools take SELECT queries, ask the least, rows once, never to a CLI", () => {
   const q = registered.find((r) => r.name === "queue_switchboard_sf_read");
-  assert.deepEqual(Object.keys(q.cfg.inputSchema).sort(),
-    ["alias", "chat_url", "count", "fields", "filters", "level", "limit", "object", "objects", "production", "queries"]);
-  assert.match(q.cfg.description, /ASK THE LEAST THAT ANSWERS THE QUESTION: a count first/);
-  // 265 (O42 to O48): several queries under one click.
-  assert.match(q.cfg.description, /SEVERAL QUERIES UNDER ONE CLICK: put the queries a hypothesis needs in one read/);
-  assert.match(q.cfg.description, /not in \(1 to 100 values\) and like/);
-  assert.match(q.cfg.description, /at most 200 groups/);
+  assert.deepEqual(Object.keys(q.cfg.inputSchema).sort(), ["alias", "chat_url", "production", "queries"]);
+  assert.match(q.cfg.description, /ASK THE LEAST THAT ANSWERS THE QUESTION: a COUNT\(\)/);
+  // s15 (contract section 9): Salesforce's limit, encoded; the plain 20,000 rule is gone.
+  assert.match(q.cfg.description, /each \{label, soql\}, label 1 to 60 printable characters and unique, soql one SELECT of at most 15,000 characters once encoded for the address \(encodeURIComponent.*\), Salesforce's REST query limit \(contract section 9\), checked here before Alex approves/);
+  assert.doesNotMatch(q.cfg.description, /20,000/);
+  assert.match(q.cfg.description, /The whole read is at most 100,000 characters/);
+  assert.match(q.cfg.description, /Counts only, or Returns record values/);
+  assert.match(q.cfg.description, /the kill switch \(sf_reads_enabled\), a budget of 20 reads per 10 minutes and 200 a day/);
+  assert.match(q.cfg.description, /at most 1,000 rows per query/);
   assert.match(q.cfg.description, /sf <action id> done: N of M queries/);
-  assert.match(q.cfg.description, /Never SOQL text/);
-  assert.match(q.cfg.description, /PRODUCTION FULL DATA/);
+  assert.doesNotMatch(q.cfg.description, /Never SOQL|PRODUCTION FULL DATA|level|group_by|filters/);
   assert.match(q.cfg.description, /NEVER pass rows to a CLI prompt/);
   const g = registered.find((r) => r.name === "get_switchboard_sf_result");
   assert.deepEqual(Object.keys(g.cfg.inputSchema), ["action_id"]);
   assert.match(g.cfg.description, /ROWS COME BACK ONCE AND ARE DELETED/);
   assert.match(g.cfg.description, /every query's result at once/);
+  assert.doesNotMatch(g.cfg.description, /stamp|production_full_data|PRODUCTION FULL DATA/);
   assert.match(g.cfg.description, /don't repeat raw rows, and never put them in a CLI prompt/);
 });
 

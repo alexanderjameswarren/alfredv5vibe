@@ -682,6 +682,7 @@ const diffOf = (files, commit = FULL) => ({ repo: 'r', commit, base_commit: '0'.
 
 describe('code review problems', () => {
   const cr = (over = {}) => ({
+    repo: 'C:\\Users\\Alex\\projects\\actblue\\example',
     commit: 'a1b2c3d4e5f6',
     commit_full: FULL,
     findings: { fixed_by_cli: [{ id: 'f1', text: 'Removed a debug line.' }], for_you: [{ id: 'y1', text: 'Check the batch size.', path: 'force-app/classes/GiftFix.cls', line: 2 }] },
@@ -696,6 +697,13 @@ describe('code review problems', () => {
     expect(codeReviewProblems(cr({ commit_full: undefined }))).toEqual([expect.stringMatching(/^Add commit_full/)]);
     expect(codeReviewProblems(cr({ commit_full: 'f'.repeat(40) }))).toEqual([expect.stringMatching(/^Add commit_full/)]);
     expect(codeReviewProblems(cr({ commit: 'a1b2c' })).join(' ')).toMatch(/^Add commit:/);
+  });
+  test('s13 (item 5): repo is required, 1 to 240 characters; an answered review without one is still shown', () => {
+    const ADD_REPO = [expect.stringMatching(/^Add repo: the client repo's absolute folder/)];
+    for (const repo of [undefined, null, '', '   ', 7, 'x'.repeat(241)]) expect(codeReviewProblems(cr({ repo }))).toEqual(ADD_REPO);
+    expect(codeReviewProblems(cr({ repo: 'x'.repeat(240) }))).toEqual([]);
+    expect(codeReviewProblems(cr({ repo: undefined, status: 'open' }))).toEqual(ADD_REPO);
+    for (const status of ['reviewed', 'changes_required', 'superseded']) expect(codeReviewProblems(cr({ repo: undefined, status }))).toEqual([]);
   });
   test('files, old_text and new_text are refused: the text comes from the diff', () => {
     expect(codeReviewProblems(cr({ files: [] }))).toEqual([expect.stringMatching(/^Leave out files, old_text and new_text/)]);
@@ -791,7 +799,7 @@ describe('RunShell (look.js)', () => {
 describe('A6: a note sits on the change it explains', () => {
   const MOD = 'diff --git a/A.cls b/A.cls\n--- a/A.cls\n+++ b/A.cls\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n';
   const review = (note) => ({
-    commit: 'abc1234', commit_full: `abc1234${'0'.repeat(33)}`,
+    repo: 'r', commit: 'abc1234', commit_full: `abc1234${'0'.repeat(33)}`,
     findings: { fixed_by_cli: [], for_you: [] }, notes: [{ path: 'A.cls', problem_label: 'P1', text: 'Why b changed.', ...note }],
     diff: diffOf([{ path: 'A.cls', status: 'modified', patch: MOD }], `abc1234${'0'.repeat(33)}`),
   });

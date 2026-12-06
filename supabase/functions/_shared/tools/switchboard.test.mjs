@@ -740,7 +740,7 @@ function helperDb({ queue = ok({ action_id: ACTION_ID }), link = ok(LINK) } = {}
 }
 const queueSf = (args, db = helperDb()) => m.queueSwitchboardSfCheckTool.handler(args, { db });
 const queueSb = (args, db = helperDb()) => m.queueSwitchboardSbSetupTool.handler(args, { db });
-const ORG = { alias: "acme-dev", type: "developer", level: "objects", login: "integration", cli_deploy: true, shared: false };
+const ORG = { alias: "acme-dev", type: "developer", login: "integration", cli_deploy: true, shared: false };
 const ORG_ADD = { project_code: "p-a1", command: "org add", client: "acme", orgs: [ORG] };
 const START = { sandboxes: "all", integration_ok: false, name: "Acme" };
 
@@ -807,7 +807,7 @@ test("sb_setup: org add is queued with kind sb_setup, then its link is issued", 
 test("sb_setup: client start with several orgs, each becoming an --org-setup", async () => {
   const db = helperDb();
   await queueSb({ project_code: "p-a1", command: "client start", client: "acme", repo: "https://github.com/a/b.git", name: "Acme",
-    sandboxes: "all", integration_ok: true, orgs: [ORG, { ...ORG, alias: "acme-uat", type: "partial", level: "metadata", shared: true }] }, db);
+    sandboxes: "all", integration_ok: true, orgs: [ORG, { ...ORG, alias: "acme-uat", type: "partial", shared: true }] }, db);
   assert.equal(db.calls[0][1].p_payload.orgs.length, 2);
   assert.match(db.calls[0][1].p_headline, /SB CLIENT START acme: SETS UP THE CLIENT WITH 2 SANDBOXES/);
 });
@@ -839,16 +839,41 @@ test("sb_setup: Alex's D2 limits are refused in the tool, before anything is que
   for (const [args, why] of [
     [{ ...ORG_ADD, orgs: [{ ...ORG, type: "production" }] }, /production is never set up by link/],
     [{ ...ORG_ADD, orgs: [{ ...ORG, type: "scratch" }] }, /must be a sandbox/],
-    [{ ...ORG_ADD, orgs: [{ ...ORG, level: "ids" }] }, /objects or metadata only/],
-    [{ ...ORG_ADD, orgs: [{ ...ORG, level: "data" }] }, /objects or metadata only/],
-    [{ ...ORG_ADD, orgs: [{ ...ORG, contract_ok: true }] }, /never set by link/],
-    [{ ...ORG_ADD, orgs: [{ ...ORG, "contract-ok": false }] }, /never set by link/],
-    [{ ...ORG_ADD, contract_ok: true }, /never set by link/],
     [{ ...ORG_ADD, orgs: [{ ...ORG, production_allowed: true }] }, /never set by link/],
+    [{ ...ORG_ADD, production_allowed: true }, /never set by link/],
   ]) {
     const db = helperDb();
     await assert.rejects(queueSb(args, db), why, JSON.stringify(args));
     assert.equal(db.calls.length, 0);
+  }
+});
+
+test("7b.1 s11: an org's read level is gone; any level, old or new, is refused and nothing is queued", async () => {
+  for (const level of ["objects", "metadata", "ids", "data"]) {
+    const db = helperDb();
+    await assert.rejects(queueSb({ ...ORG_ADD, orgs: [{ ...ORG, level }] }, db), /`level` is gone; the read levels were removed/, level);
+    assert.equal(db.calls.length, 0);
+  }
+  const db = helperDb();
+  await queueSb(ORG_ADD, db);
+  assert.equal("level" in db.calls[0][1].p_payload.orgs[0], false);
+});
+
+test("7b.1 s11 (Q8): the org-setup link sends no vault or domain settings; each is refused, nothing queued", async () => {
+  const vaultish = ["vault", "vaulted", "teller", "pin", "domain", "my_domain", "login_url", "instance_url", "prod_auth",
+    "contract_ok", "contract_allows_claude", "contractAllowsClaude", "productionFullData", "production_full_data"];
+  for (const k of vaultish) {
+    for (const args of [{ ...ORG_ADD, orgs: [{ ...ORG, [k]: true }] }, { ...ORG_ADD, [k]: true }]) {
+      const db = helperDb();
+      await assert.rejects(queueSb(args, db), /refused/, `${k} ${JSON.stringify(args)}`);
+      assert.equal(db.calls.length, 0);
+    }
+  }
+  const db = helperDb();
+  await queueSb({ command: "client start", client: "acme", adopt: "C:/x", ...START, orgs: [ORG, { ...ORG, alias: "acme-uat" }] }, db);
+  const sent = JSON.stringify(db.calls[0][1].p_payload);
+  for (const word of ["vault", "teller", "domain", "prod_auth", "level", "contract", "production_full"]) {
+    assert.equal(sent.toLowerCase().includes(word.toLowerCase()), false, word);
   }
 });
 
@@ -886,7 +911,7 @@ test("sb_setup s86aa: a full client start or org add queues", async () => {
 test("sb_setup s86aa: each missing setting alone is refused by name, nothing queued", async () => {
   const cases = [
     ...["sandboxes", "integration_ok", "name"].map((k) => [{ ...FULL_START, [k]: undefined }, k]),
-    ...["login", "cli_deploy", "shared", "type", "level"].flatMap((k) => [
+    ...["login", "cli_deploy", "shared", "type"].flatMap((k) => [
       [{ ...FULL_START, orgs: [{ ...ORG, [k]: undefined }] }, `acme-dev ${k}`],
       [{ ...ORG_ADD, orgs: [{ ...ORG, [k]: undefined }] }, `acme-dev ${k}`],
     ]),
@@ -905,16 +930,17 @@ test("sb_setup s86aa: each missing setting alone is refused by name, nothing que
 
 test("sb_setup s86aa: everything missing is one refusal listing all of it", async () => {
   const db = helperDb();
-  const start = { command: "client start", client: "common-defense", adopt: "C:/x", orgs: [{ alias: "cd-dev", type: "developer", level: "objects" }, { alias: "cd-uat" }] };
+  const start = { command: "client start", client: "common-defense", adopt: "C:/x", orgs: [{ alias: "cd-dev", type: "developer" }, { alias: "cd-uat" }] };
   const err = await queueSb(start, db).catch((e) => e);
   assert.equal(db.calls.length, 0);
   const keys = ["sandboxes", "integration_ok", "name", "cd-dev login", "cd-dev cli_deploy", "cd-dev shared",
-    "cd-uat type", "cd-uat level", "cd-uat login", "cd-uat cli_deploy", "cd-uat shared"];
+    "cd-uat type", "cd-uat login", "cd-uat cli_deploy", "cd-uat shared"];
   assert.match(err.message, new RegExp(`${keys.length} settings missing.*all of them at once`));
   assert.match(err.message, /Nothing was queued/);
   for (const k of keys) assert.ok(err.message.includes(`\n- ${k}: `), k);
+  assert.doesNotMatch(err.message, /level/);
   const org = await queueSb({ command: "org add", client: "acme", orgs: [{ alias: "a1" }] }, helperDb()).catch((e) => e);
-  assert.match(org.message, /5 settings missing/);
+  assert.match(org.message, /4 settings missing/);
   assert.doesNotMatch(org.message, /sandboxes|integration_ok|- name/);
 });
 
@@ -1044,9 +1070,18 @@ const readQueueDb = ({ enabled = true, tenMin = 0, day = 0, settings, queue, lin
     switchboard_issue_link: link ?? ok(READ_LINK),
   },
 });
-const COUNT_READ = { alias: "ab-dev", production: false, level: "ids", object: "Contact", count: true };
-const PROD_READ = { alias: "cd-prod", production: true, level: "data", object: "Contribution__c", fields: ["Id", "Status__c"], limit: 50,
-  filters: [{ field: "Status__c", op: "=", value: "Failed" }, { field: "CreatedDate", op: ">=", value: "2026-11-01T00:00:00Z" }] };
+// 7b.1 s11 (contract 7b section 9): a read is {alias, production, queries: [{label, soql}]}.
+const Q_COUNT = { label: "Failed gifts", soql: "SELECT COUNT() FROM Contribution__c WHERE Status__c = 'Failed'" };
+const Q_VALUES = { label: "Failed gift values", soql: "SELECT Id, Name, Account.Name, Amount__c FROM Contribution__c WHERE Status__c = 'Failed' OR Id IN (SELECT Contribution__c FROM Allocation__c) LIMIT 50" };
+const Q_GROUPED = { label: "By stage", soql: "SELECT Status__c, COUNT(Id) n FROM Contribution__c GROUP BY Status__c HAVING COUNT(Id) > 1" };
+const COUNT_READ = { alias: "ab-dev", production: false, queries: [Q_COUNT] };
+const PROD_READ = { alias: "cd-prod", production: true, queries: [Q_COUNT, Q_VALUES, Q_GROUPED] };
+const read = (queries, over = {}) => ({ alias: "ab-dev", production: false, queries, ...over });
+/** s15: a SELECT exactly `n` characters long once encoded for the address (y is never encoded). */
+const padTo = (n) => {
+  const [head, tail] = ["SELECT Id FROM Contact WHERE Name = '", "'"];
+  return `${head}${"y".repeat(n - encodeURIComponent(head + tail).length)}${tail}`;
+};
 const queueRead = (args, db = readQueueDb()) => m.queueSwitchboardSfReadTool.handler(args, { db }).then((out) => ({ out, db }));
 const logged = (db) => db.inserted.filter(([t]) => t === "switchboard_sf_read_log").map(([, row]) => row);
 
@@ -1055,66 +1090,98 @@ test("sf_read: tiers", () => {
   assert.equal(m.getSwitchboardSfResultTool.tier, 1);
 });
 
-test("sf_read: every accepted shape", () => {
+test("7b.1 s11: every accepted shape: any SELECT, relationship fields, subqueries, GROUP BY, HAVING, aggregates", () => {
   for (const p of [
-    { alias: "ab-dev", production: false, level: "objects" },
-    { alias: "ab-dev", production: false, level: "metadata", object: "Account" },
-    COUNT_READ,
-    { ...COUNT_READ, filters: [{ field: "CreatedDate", op: ">=", value: "2026-11-01T00:00:00Z" }] },
-    { alias: "cd-prod", production: true, level: "ids", object: "Contact", fields: ["Id", "CreatedDate", "LastModifiedDate"], limit: 200,
-      filters: [{ field: "Id", op: "in", value: ["003000000000001", "003000000000002"] }] },
-    // An ids filter on any field: the helper applies the contract's filter limit (spec §7, switchboard_prod-w3k).
-    { ...COUNT_READ, filters: [{ field: "Email", op: "=", value: "x" }] },
-    { alias: "cd-prod", production: true, level: "ids", object: "Contact", fields: ["Id"], limit: 50,
-      filters: [{ field: "Recurring_Status__c", op: "in", value: ["Active", "Paused"] }] },
-    PROD_READ,
-    { ...PROD_READ, filters: [{ field: "Refunded__c", op: "!=", value: true }, { field: "Notes__c", op: "=", value: null }] },
+    COUNT_READ, PROD_READ,
+    read([{ label: "lower", soql: "select Id from Contact" }]),
+    read([{ label: "Leading space", soql: " \n\tSELECT Id FROM Contact" }]),
+    read([{ label: "Parent-child", soql: "SELECT Id, (SELECT Id FROM Contacts) FROM Account" }]),
+    read([{ label: "Typeof", soql: "SELECT TYPEOF What WHEN Account THEN Name END FROM Task" }]),
+    read([{ label: "Semicolon left to Salesforce", soql: "SELECT Id FROM Contact;" }]),
+    read(Array.from({ length: 10 }, (_, i) => ({ label: `Q${i}`, soql: "SELECT COUNT() FROM Contact" }))),
+    // s15: exactly 15,000 once encoded for the address.
+    read([{ label: "x".repeat(60), soql: padTo(15000) }]),
   ]) {
-    assert.deepEqual(m.sfReadPayload({ ...p, chat_url: "x" }), { payload: p }, JSON.stringify(p));
+    assert.deepEqual(m.sfReadPayload({ ...p, chat_url: "x" }), { payload: p }, JSON.stringify(p).slice(0, 200));
   }
 });
 
-test("sf_read: refused shapes say why, and never take SOQL text", () => {
+test("7b.1 s11: refused shapes say why; the old levels and structured keys are named as gone", () => {
   const bad = [
-    [{ ...PROD_READ, soql: "SELECT Id FROM Account" }, /Never SOQL text/],
-    [{ ...COUNT_READ, query: "x" }, /does not take query/],
+    [{ alias: "ab-dev", production: false, level: "objects" }, /takes only alias, production and queries.*does not take level.*levels and structured queries are gone/],
+    [{ ...COUNT_READ, level: "data" }, /does not take level/],
+    [{ ...COUNT_READ, soql: "SELECT Id FROM Account" }, /takes only alias, production and queries.*does not take soql/],
     [{ ...COUNT_READ, production: undefined }, /`production` must be true or false/],
     [{ ...COUNT_READ, alias: "-x" }, /`alias`/],
-    [{ ...COUNT_READ, level: "all" }, /`level` must be one of/],
-    [{ alias: "a", production: false, level: "objects", object: "Account" }, /takes no object/],
-    [{ alias: "a", production: false, level: "metadata", object: "Account", count: true }, /describes one object and takes no count/],
-    [{ ...COUNT_READ, object: "Account.Owner" }, /no dots/],
-    [{ ...COUNT_READ, count: false }, /`count` must be true/],
-    [{ ...COUNT_READ, fields: ["Id"] }, /a count takes no fields/],
-    [{ ...PROD_READ, fields: [] }, /`fields` must list 1 to 50/],
-    [{ ...PROD_READ, fields: ["Account.Name"] }, /`fields`/],
-    [{ ...PROD_READ, limit: 5000 }, /`limit`/],
-    [{ ...PROD_READ, limit: 1.5 }, /`limit`/],
-    [{ ...PROD_READ, filters: [] }, /1 to 10 filters/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "like", value: "A%" }] }, /`op` must be one of/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "=", value: "A", or: true }] }, /does not take or/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "=" }] }, /needs a value/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "=", value: { a: 1 } }] }, /one plain value/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "in", value: [] }] }, /1 to 100 plain values/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "in", value: [{ a: 1 }] }] }, /1 to 100 plain values/],
-    [{ alias: "a", production: false, level: "ids", object: "Contact", fields: ["Id", "Email"], limit: 5 },
-      /ids returns only Id, CreatedDate, LastModifiedDate; Email needs level data/],
-    [{ alias: "a", production: false, level: "ids", object: "Contact", fields: ["Name"], limit: 5,
-       filters: [{ field: "Email", op: "=", value: "x" }] }, /Name needs level data/],
+    [read([]), /1 to 10 queries/],
+    [read("SELECT Id FROM Contact"), /1 to 10 queries/],
+    [read(Array.from({ length: 11 }, (_, i) => ({ label: `Q${i}`, soql: "SELECT Id FROM Contact" }))), /1 to 10 queries/],
+    [read(["SELECT Id FROM Contact"]), /query 1 must be \{label, soql\}/],
+    [read([{ label: "A", level: "data", object: "Contact", count: true }]), /query 1 takes only label and soql, not level, object, count.*write the query as a SELECT/],
+    [read([{ label: "A", soql: "SELECT Id FROM Contact", filters: [] }]), /not filters/],
+    [read([{ soql: "SELECT Id FROM Contact" }]), /query 1 needs a label/],
+    [read([{ label: "", soql: "SELECT Id FROM Contact" }]), /needs a label/],
+    [read([{ label: "   ", soql: "SELECT Id FROM Contact" }]), /needs a label/],
+    [read([{ label: "a\tb", soql: "SELECT Id FROM Contact" }]), /needs a label/],
+    [read([{ label: "x".repeat(61), soql: "SELECT Id FROM Contact" }]), /needs a label: 1 to 60/],
+    [read([Q_COUNT, { ...Q_VALUES, label: Q_COUNT.label }]), /two queries are labelled "Failed gifts"/],
+    [read([{ label: "A" }]), /query 1 \(A\) needs soql: a SELECT\./],
+    [read([{ label: "A", soql: "" }]), /needs soql/],
+    [read([{ label: "A", soql: 5 }]), /needs soql/],
+    // s15: 15,001 once encoded.
+    [read([{ label: "A", soql: padTo(15001) }]), /^Query "A" is 15,001 characters once encoded/],
+    [read([Q_COUNT, { label: "B", soql: "DELETE FROM Contact" }]), /^query 2 \(B\): soql must be a SELECT/],
+    [read([{ label: "A", soql: "SELECTId FROM Contact" }]), /must be a SELECT/],
+    [read([{ label: "A", soql: "-- SELECT\nSELECT Id FROM Contact" }]), /must be a SELECT/],
+    [read([{ label: "A", soql: "FIND {x} RETURNING Contact" }]), /must be a SELECT/],
   ];
   for (const [p, why] of bad) {
     const r = m.sfReadPayload(p);
-    assert.ok("refused" in r, JSON.stringify(p));
-    assert.match(r.refused, why, JSON.stringify(p));
+    assert.ok("refused" in r, JSON.stringify(p).slice(0, 200));
+    assert.match(r.refused, why, JSON.stringify(p).slice(0, 200));
   }
 });
 
-test("sf_read: headlines name org, level and object; production full data leads", () => {
-  assert.equal(m.sfReadHeadline(PROD_READ), "PRODUCTION FULL DATA: SF READ DATA ON PRODUCTION cd-prod: 2 FIELDS OF Contribution__c, UP TO 50 ROWS, READ ONLY");
-  assert.equal(m.sfReadHeadline(COUNT_READ), "SF READ IDS ON SANDBOX ab-dev: A COUNT OF Contact, READ ONLY");
-  assert.equal(m.sfReadHeadline({ ...COUNT_READ, production: true }), "SF READ IDS ON PRODUCTION ab-dev: A COUNT OF Contact, READ ONLY");
-  assert.equal(m.sfReadHeadline({ alias: "a", production: false, level: "objects" }), "SF READ OBJECTS ON SANDBOX a: THE OBJECT LIST, READ ONLY");
-  assert.equal(m.sfReadHeadline({ alias: "a", production: false, level: "metadata", object: "Account" }), "SF READ METADATA ON SANDBOX a: THE DESCRIBE OF Account, READ ONLY");
+test("7b.1 s11: the payload limit is 100,000 characters as the database counts them", () => {
+  const q = (i, n) => ({ label: `Q${i}`, soql: `SELECT Id FROM Contact WHERE Name = '${"y".repeat(n)}'` });
+  assert.equal(m.SF_READ_MAX_CHARS, 100000);
+  // s15: each query under 15,000 encoded, so only the payload cap can refuse.
+  const near = read(Array.from({ length: 7 }, (_, i) => q(i, 14000)));
+  assert.ok(JSON.stringify(near).length > 98000);
+  assert.ok("payload" in m.sfReadPayload(near), "seven long queries, about 98,500 characters");
+  const over = read(Array.from({ length: 7 }, (_, i) => q(i, 14400)));
+  assert.ok(over.queries.every((x) => encodeURIComponent(x.soql).length < 15000));
+  assert.match(m.sfReadPayload(over).refused ?? "", /too long \(over 100,000 characters\); split it into two reads/);
+});
+
+test("7b.1 s15 (contract section 9): each query is at most 15,000 characters once encoded for the address", () => {
+  assert.equal(m.SF_SOQL_ENCODED_MAX, 15000);
+  assert.equal(m.SF_SOQL_MAX, undefined, "the plain 20,000 rule is gone");
+  const ok = (soql) => "payload" in m.sfReadPayload(read([{ label: "A", soql }]));
+  const why = (soql) => m.sfReadPayload(read([{ label: "Big one", soql }])).refused ?? "";
+  assert.equal(encodeURIComponent(padTo(14999)).length, 14999);
+  assert.ok(ok(padTo(14999)), "just under");
+  assert.ok(ok(padTo(15000)), "exactly 15,000");
+  assert.equal(why(padTo(15001)),
+    "Query \"Big one\" is 15,001 characters once encoded for the address; Salesforce's REST query limit is 15,000 (contract section 9). Shorten it or split it.");
+  // Under 15,000 as typed, over once encoded: a space is %20, an é is %C3%A9, a double quote %22.
+  for (const pad of [" ", "é", "\""]) {
+    const soql = `SELECT Id FROM Contact WHERE Name = '${pad.repeat(5000)}'`;
+    assert.ok(soql.length < 15000 && encodeURIComponent(soql).length > 15000, pad);
+    assert.match(why(soql), /^Query "Big one" is [\d,]+ characters once encoded for the address; Salesforce's REST query limit is 15,000/, pad);
+  }
+  // A single quote is not encoded, so 14,900 of them still pass.
+  assert.ok(ok(`SELECT Id FROM Contact WHERE Name = '${"'".repeat(14900)}'`));
+  assert.match(why("SELECT Id FROM Contact WHERE Name = '\ud800'"), /broken character/);
+});
+
+test("7b.1 s11 (Q6): the headline is SF READ ON <alias> (PRODUCTION|SANDBOX): N QUERIES, and never PRODUCTION FULL DATA", () => {
+  assert.equal(m.sfReadHeadline(PROD_READ), "SF READ ON cd-prod (PRODUCTION): 3 QUERIES");
+  assert.equal(m.sfReadHeadline(COUNT_READ), "SF READ ON ab-dev (SANDBOX): 1 QUERY");
+  assert.equal(m.sfReadHeadline({ ...COUNT_READ, production: true }), "SF READ ON ab-dev (PRODUCTION): 1 QUERY");
+  for (const name of ["SF_LEVELS", "SF_OBJECTS_MAX", "SF_GROUPS_MAX", "SF_CONDITIONS_MAX", "SF_FILTER_DEPTH_MAX", "sfFiltersProblem", "sfGroupByProblem"]) {
+    assert.equal(m[name], undefined, name);
+  }
 });
 
 test("sf_read queue: queues through switchboard_queue_helper with no code, issues the link, logs queued", async () => {
@@ -1125,14 +1192,14 @@ test("sf_read queue: queues through switchboard_queue_helper with no code, issue
   assert.deepEqual(db.calls.find((c) => c[1] === "switchboard_issue_link")[2], { p_action_id: ACTION_ID });
   assert.equal(out.url, READ_LINK.url);
   assert.equal(out.action_id, ACTION_ID);
-  assert.match(out.headline, /^PRODUCTION FULL DATA: /);
+  assert.equal(out.headline, "SF READ ON cd-prod (PRODUCTION): 3 QUERIES");
   assert.match(out.next, /get_switchboard_sf_result/);
+  assert.match(out.next, /done: N of 3 queries/);
+  assert.match(out.next, /each query in full and whether it returns record values/);
   const rows = logged(db);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].stage, "queued");
-  assert.equal(rows[0].action_id, ACTION_ID);
-  assert.equal(rows[0].org_alias, "cd-prod");
-  assert.deepEqual(rows[0].filters, PROD_READ.filters);
+  assert.equal(rows.length, 1, "one queue attempt, one budget count");
+  // 7b.1 s11: the queued row names the org only; level, object, fields and filters are no longer written.
+  assert.deepEqual(rows[0], { stage: "queued", org_alias: "cd-prod", action_id: ACTION_ID });
 });
 
 test("sf_read queue: the budget counts queue attempts only, in both windows", async () => {
@@ -1159,13 +1226,13 @@ test("sf_read queue: the kill switch, or no settings row, refuses and logs; noth
 
 test("sf_read queue: a bad payload is refused and logged, with what was asked, before any read of the settings", async () => {
   const db = readQueueDb();
-  await assert.rejects(queueRead({ ...PROD_READ, soql: "SELECT Id FROM Account" }, db), /refused: an sf_read does not take soql/);
+  await assert.rejects(queueRead({ ...PROD_READ, soql: "SELECT Id FROM Account" }, db), /refused: an sf_read takes only alias, production and queries/);
   assert.equal(db.calls.some((c) => c[0] === "switchboard_settings"), false);
   const row = logged(db)[0];
   assert.equal(row.stage, "refused");
   assert.equal(row.org_alias, "cd-prod");
   const noAlias = readQueueDb();
-  await assert.rejects(queueRead({ level: "objects", production: false }, noAlias), /`alias`/);
+  await assert.rejects(queueRead({ production: false, queries: [Q_COUNT] }, noAlias), /`alias`/);
   assert.equal(logged(noAlias)[0].org_alias, "?");
 });
 
@@ -1178,154 +1245,31 @@ test("sf_read queue: a queue or link refusal is passed on", async () => {
 const takeDb = ({ take = ok(null), action = ok({ id: ACTION_ID, kind: "sf_read", status: "succeeded" }), run = ok({ summary: "s", finished_at: "t" }) } = {}) =>
   seqDb({ tables: { switchboard_actions: [action], switchboard_runs: [run] }, rpc: { switchboard_take_sf_result: take } });
 const take = (db, id = ACTION_ID) => m.getSwitchboardSfResultTool.handler({ action_id: id }, { db });
-const TAKEN = { action_id: ACTION_ID, rows: [{ Id: "a0B1", Status__c: "Failed" }], row_count: 1, truncated: false, production_full_data: true };
 
-test("sf result: takes once through switchboard_take_sf_result; a stamped result says PRODUCTION FULL DATA first", async () => {
-  const db = takeDb({ take: ok(TAKEN) });
-  const out = await take(db);
-  assert.deepEqual(db.calls, [["rpc", "switchboard_take_sf_result", { p_action_id: ACTION_ID }]]);
-  assert.equal(Object.keys(out)[0], "stamp");
-  assert.equal(out.stamp, "PRODUCTION FULL DATA");
-  assert.deepEqual(out.rows, TAKEN.rows);
-  assert.equal(out.row_count, 1);
-  assert.equal(out.truncated, false);
-  assert.match(out.note, /deleted from Alfred.*Summarise them/);
-  const plain = await take(takeDb({ take: ok({ ...TAKEN, production_full_data: false }) }));
-  assert.equal(plain.stamp, undefined);
-});
-
-// --- 265 (O42 to O44, O47, O48): several queries in one read ---
-
-const Q_DATA = { label: "Failed gifts", level: "data", object: "Contribution__c", fields: ["Id", "Status__c"], limit: 50,
-  filters: { all: [{ field: "Status__c", op: "not in", value: ["Paid", "Refunded"] },
-    { any: [{ field: "Name", op: "like", value: { starts: "TEST" } }, { not: { field: "Amount__c", op: ">", value: 100 } }] }] } };
-const Q_MONTH = { label: "By month", level: "ids", object: "Contribution__c", count: true, group_by: [{ field: "CreatedDate", by: "month" }] };
-const Q_STAGE = { label: "By stage", level: "data", object: "Contribution__c", count: true, group_by: ["Status__c", { field: "LastModifiedDate", by: "month" }] };
-const MULTI = { alias: "cd-prod", production: true, queries: [Q_DATA, Q_MONTH, Q_STAGE] };
-const multi = (queries, over = {}) => ({ alias: "ab-dev", production: false, queries, ...over });
-const COND = { field: "Status__c", op: "=", value: "x" };
-
-test("sf_read, several queries: accepted shapes", () => {
-  for (const p of [
-    MULTI,
-    multi([{ label: "Objects", level: "objects" }, { label: "Describe", level: "metadata", objects: ["Account", "Contact"] }]),
-    multi([{ ...COUNT_READ, alias: undefined, production: undefined, label: "Flat", filters: [COND] }].map(({ alias: _a, production: _p, ...q }) => q)),
-    multi([{ label: "Ids by email", level: "ids", object: "Contact", count: true, filters: { field: "Email", op: "=", value: "x" } }]),
-    multi([{ label: "Twenty", level: "data", object: "Contact", count: true, filters: { all: Array(20).fill(COND) } }]),
-    multi([{ label: "Two levels", level: "data", object: "Contact", count: true, filters: { all: [{ any: [{ not: COND }] }] } }]),
-    multi(Array.from({ length: 10 }, (_, i) => ({ label: `Q${i}`, level: "ids", object: "Contact", count: true }))),
-    multi([{ label: "x".repeat(60), level: "objects" }]),
-    multi([{ label: "Contains", level: "data", object: "Contact", count: true, filters: [{ field: "Name", op: "like", value: { contains: "x".repeat(100) } }] }]),
-  ]) {
-    assert.deepEqual(m.sfReadPayload({ ...p, chat_url: "x" }), { payload: p }, JSON.stringify(p));
-  }
-});
-
-test("sf_read, several queries: refused shapes say which query and why", () => {
-  const data = (over) => ({ label: "Q", level: "data", object: "Contact", count: true, ...over });
-  const bad = [
-    [{ ...MULTI, level: "data" }, /takes only alias, production and queries; level belongs in each query/],
-    [multi([]), /1 to 10 queries/],
-    [multi(Array.from({ length: 11 }, (_, i) => ({ label: `Q${i}`, level: "objects" }))), /1 to 10 queries/],
-    [multi([{ level: "objects" }]), /query 1 needs a label/],
-    [multi([{ label: "", level: "objects" }]), /needs a label/],
-    [multi([{ label: "   ", level: "objects" }]), /needs a label/],
-    [multi([{ label: "a\tb", level: "objects" }]), /needs a label/],
-    [multi([{ label: "x".repeat(61), level: "objects" }]), /needs a label/],
-    [multi([{ label: "A", level: "objects" }, { label: "A", level: "objects" }]), /two queries are labelled "A"/],
-    [multi([{ label: "A", level: "objects", soql: "x" }]), /query 1 does not take soql.*Never SOQL text/],
-    [multi([{ label: "A", level: "objects", alias: "x" }]), /does not take alias/],
-    [multi([{ label: "A", level: "objects" }, { label: "B", level: "ids", object: "Contact", fields: ["Email"], limit: 5 }]), /^query 2 \(B\): ids returns only/],
-    [multi([{ label: "A", level: "metadata", object: "Contact", filters: [COND] }]), /filters are for levels ids and data/],
-    [multi([data({ filters: [] })]), /1 to 10 filters/],
-    [multi([data({ filters: Array(11).fill(COND) })]), /1 to 10 filters/],
-    [multi([data({ filters: { all: Array(21).fill(COND) } })]), /at most 20 conditions/],
-    [multi([data({ filters: { all: [{ any: [{ not: { all: [COND] } }] }] } })]), /at most 2 levels/],
-    [multi([data({ filters: { all: [] } })]), /all needs a list/],
-    [multi([data({ filters: { all: [COND], any: [COND] } })]), /takes all, any or not on its own/],
-    [multi([data({ filters: { not: [COND] } })]), /each node of `filters`/],
-    [multi([data({ filters: "x" })]), /`filters` must be a list/],
-    [multi([data({ filters: [{ field: "Name", op: "not in", value: [] }] })]), /not in on Name needs a list of 1 to 100/],
-    [multi([data({ filters: [{ field: "Name", op: "like", value: "A%" }] })]), /like on Name needs exactly one of/],
-    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "A", ends: "B" } }] })]), /exactly one of/],
-    [multi([data({ filters: [{ field: "Name", op: "like", value: { matches: "A" } }] })]), /exactly one of/],
-    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "" } }] })]), /1 to 100 characters/],
-    [multi([data({ filters: [{ field: "Name", op: "like", value: { starts: "x".repeat(101) } }] })]), /1 to 100 characters/],
-    [multi([data({ filters: [{ field: "Name", op: "~", value: "x" }] })]), /one of =, !=, <, <=, >, >=, in, not in or like/],
-    [multi([{ label: "Q", level: "data", object: "Contact", fields: ["Id"], limit: 5, group_by: ["Status__c"] }]), /`group_by` is for a count/],
-    [multi([data({ group_by: [] })]), /one or two entries/],
-    [multi([data({ group_by: ["A", "B", "C"] })]), /one or two entries/],
-    [multi([data({ group_by: ["A", "A"] })]), /A is in `group_by` twice/],
-    [multi([data({ group_by: [{ field: "CreatedDate", by: "week" }] })]), /field name or \{field, by: "month"\}/],
-    [multi([data({ group_by: ["Account.Name"] })]), /one API name/],
-    [multi([data({ level: "ids", group_by: ["Status__c"] })]), /needs level data/],
-    [multi([data({ level: "ids", group_by: [{ field: "CloseDate", by: "month" }] })]), /at level ids, `group_by` takes only/],
-    [multi([{ label: "Q", level: "metadata", object: "Contact", group_by: ["Name"] }]), /group_by` is for a count|takes no/],
-    [multi([data({ filters: { all: Array(20).fill({ field: "Name", op: "in", value: Array(100).fill("x".repeat(20)) }) } })]), /too long/],
-    // A single read keeps today's rules: none of the new shapes.
-    [{ ...PROD_READ, filters: { all: [COND] } }, /`filters` must list 1 to 10/],
-    [{ ...PROD_READ, filters: [{ field: "Name", op: "not in", value: ["x"] }] }, /`op` must be one of = != < <= > >= in/],
-    [{ ...COUNT_READ, group_by: ["Name"] }, /does not take group_by/],
-    [{ ...COUNT_READ, label: "x" }, /does not take label/],
-  ];
-  for (const [p, why] of bad) {
-    const r = m.sfReadPayload(p);
-    assert.ok("refused" in r, JSON.stringify(p).slice(0, 200));
-    assert.match(r.refused, why, JSON.stringify(p).slice(0, 200));
-  }
-});
-
-test("sf_read, several queries: the limit is 32,000 characters as the database counts them, single reads too", () => {
-  const pad = (n) => ({ ...PROD_READ, filters: [{ field: "Name", op: "in", value: Array(100).fill("x".repeat(n)) }] });
-  assert.ok("payload" in m.sfReadPayload(pad(250)), "about 25,000 characters, over the old 8,000");
-  assert.ok("refused" in m.sfReadPayload(pad(330)));
-  // Postgres prints 1e-300 as 0.000…1 (302 characters), so a short-looking payload can be long to the database.
-  const tiny = { ...PROD_READ, filters: Array(2).fill({ field: "Amount__c", op: "in", value: Array(100).fill(1e-300) }) };
-  assert.ok(JSON.stringify(tiny).length < 2000);
-  assert.match(m.sfReadPayload(tiny).refused ?? "", /too long/);
-  assert.ok("payload" in m.sfReadPayload({ ...PROD_READ, filters: [{ field: "Amount__c", op: "in", value: Array(100).fill(1e-7) }] }));
-});
-
-test("sf_read, several queries: the headline counts them, names the first three, and leads with production full data", () => {
-  assert.equal(m.sfReadHeadline(MULTI),
-    'PRODUCTION FULL DATA: SF READ OF 3 QUERIES ON PRODUCTION cd-prod: "Failed gifts", "By month", "By stage", READ ONLY');
-  assert.equal(m.sfReadHeadline(multi([Q_MONTH])), 'SF READ OF 1 QUERY ON SANDBOX ab-dev: "By month", READ ONLY');
-  assert.equal(m.sfReadHeadline({ ...MULTI, production: false }).startsWith("SF READ OF 3"), true);
-  assert.equal(m.sfReadHeadline({ ...MULTI, queries: [Q_MONTH, Q_MONTH, Q_MONTH, Q_MONTH, Q_MONTH].map((q, i) => ({ ...q, label: `L${i}` })) }),
-    'SF READ OF 5 QUERIES ON PRODUCTION cd-prod: "L0", "L1", "L2" AND 2 MORE, READ ONLY');
-});
-
-test("sf_read queue, several queries: queued whole, logged once as one call, and next names the line", async () => {
-  const { out, db } = await queueRead(MULTI);
-  const q = db.calls.find((c) => c[0] === "rpc" && c[1] === "switchboard_queue_helper")[2];
-  assert.deepEqual(q.p_payload, MULTI);
-  assert.equal(q.p_headline, m.sfReadHeadline(MULTI));
-  assert.match(out.next, /done: N of 3 queries/);
-  assert.match(out.next, /every query's result comes back at once/);
-  const rows = logged(db);
-  assert.equal(rows.length, 1, "one queue attempt, one budget count");
-  assert.deepEqual([rows[0].stage, rows[0].level, rows[0].object, rows[0].filters], ["queued", null, null, null]);
+test("sf_read queue: one bad query refuses the whole read before anything is queued", async () => {
   const refused = readQueueDb();
-  await assert.rejects(queueRead(multi([{ label: "A", level: "objects" }, { label: "A", level: "objects" }]), refused), /refused: two queries/);
-  assert.equal(refused.calls.some((c) => c[1] === "switchboard_queue_helper"), false, "one bad query refuses the whole read before anything runs");
+  await assert.rejects(queueRead(read([Q_COUNT, { ...Q_COUNT }]), refused), /refused: two queries/);
+  assert.equal(refused.calls.some((c) => c[1] === "switchboard_queue_helper"), false);
 });
 
-test("sf result, several queries: every query's result at once, in order, then gone", async () => {
+test("sf result: every query's result at once, in order, then gone; no PRODUCTION FULL DATA stamp (7b.1 s11)", async () => {
   const results = [
-    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ Id: "a0B1" }], truncated: false, production_full_data: true },
-    { index: 1, label: "By month", ok: true, count: 7, rows: [{ CreatedDate_year: 2026, CreatedDate_month: 11, count: 7 }], truncated: false, production_full_data: false },
-    { index: 2, label: "By stage", ok: false, count: 0, rows: [], truncated: false, production_full_data: true, reason: "400 INVALID_FIELD" },
+    { index: 0, label: "Failed gifts", ok: true, count: 1, rows: [{ expr0: 1 }], truncated: false },
+    { index: 1, label: "Failed gift values", ok: true, count: 1, rows: [{ Id: "a0B1", Name: "G-1" }], truncated: false },
+    { index: 2, label: "By stage", ok: false, count: 0, rows: [], truncated: false, reason: "400 INVALID_FIELD" },
   ];
   const db = takeDb({ take: ok({ action_id: ACTION_ID, results }) });
   const out = await take(db);
   assert.deepEqual(db.calls, [["rpc", "switchboard_take_sf_result", { p_action_id: ACTION_ID }]]);
-  assert.equal(Object.keys(out)[0], "stamp");
+  assert.equal("stamp" in out, false);
   assert.equal(out.action_id, ACTION_ID);
   assert.deepEqual(out.results, results);
   assert.equal("reason" in out.results[0], false);
   assert.match(out.note, /deleted from Alfred.*by label/);
-  const sandbox = await take(takeDb({ take: ok({ action_id: ACTION_ID, results: results.map((x) => ({ ...x, production_full_data: false })) }) }));
-  assert.equal(sandbox.stamp, undefined);
+  // An older take that still sends production_full_data: it is not passed on.
+  const old = await take(takeDb({ take: ok({ action_id: ACTION_ID, results: results.map((x) => ({ ...x, production_full_data: true })) }) }));
+  assert.equal(old.results.some((x) => "production_full_data" in x), false);
+  assert.equal("stamp" in old, false);
 });
 
 test("sf result: with nothing to take, says not finished, failed, cancelled or gone", async () => {
@@ -1351,42 +1295,6 @@ test("sf result: a bad id, an unknown action, another kind or a database error i
   await assert.rejects(take(takeDb({ take: { data: null, error: { message: "down" } } })), /taking the result/);
 });
 
-// --- dataops_alfred-d4x: the sf_read objects list (queue_switchboard_sf_dataop removed by 7b.1 C3) -----------------
-
-const OBJS = Array.from({ length: 20 }, (_, i) => `Obj${i + 1}__c`);
-const META = { alias: "cd-prod", production: true, level: "metadata" };
-
-test("sf_read objects: 1 to 20 names at metadata are accepted, and the headline names them", () => {
-  for (const objects of [["Contact"], OBJS]) assert.deepEqual(m.sfReadPayload({ ...META, objects }), { payload: { ...META, objects } });
-  assert.equal(m.sfReadHeadline({ ...META, objects: ["Contact", "Account"] }),
-    "SF READ METADATA ON PRODUCTION cd-prod: THE DESCRIBE OF 2 OBJECTS: Contact, Account, READ ONLY");
-  assert.equal(m.sfReadHeadline({ ...META, objects: OBJS }),
-    "SF READ METADATA ON PRODUCTION cd-prod: THE DESCRIBE OF 20 OBJECTS: Obj1__c, Obj2__c, Obj3__c, Obj4__c, Obj5__c AND 15 MORE, READ ONLY");
-});
-
-test("sf_read objects: 21, empty, dotted, doubled, with object, or at another level is refused", () => {
-  for (const [p, why] of [
-    [{ ...META, objects: [...OBJS, "Contact"] }, /1 to 20 API names/],
-    [{ ...META, objects: [] }, /1 to 20 API names/],
-    [{ ...META, objects: ["Account.Name"] }, /1 to 20 API names/],
-    [{ ...META, objects: ["Contact", "contact"] }, /listed twice/],
-    [{ ...META, objects: ["Contact"], object: "Account" }, /not both/],
-    [{ ...META, objects: ["Contact"], count: true }, /takes no count/],
-    [{ alias: "cd-prod", production: true, level: "ids", objects: ["Contact"], count: true }, /level metadata only/],
-    [{ alias: "cd-prod", production: true, level: "objects", objects: ["Contact"] }, /takes no objects/],
-  ]) {
-    const r = m.sfReadPayload(p);
-    assert.ok("refused" in r, JSON.stringify(p));
-    assert.match(r.refused, why, JSON.stringify(p));
-  }
-});
-
-test("sf_read objects: the log row keeps the list", async () => {
-  const { db } = await queueRead({ ...META, objects: ["Contact", "Account"] });
-  const row = logged(db).find((r) => r.stage === "queued");
-  assert.deepEqual(row.objects, ["Contact", "Account"]);
-  assert.equal(row.object, null);
-});
 
 const RETIRED = "The old data run links (sf_dataop, sf_datawrite) are retired: queue a data run with " +
   "queue_switchboard_run_request (the pre-check, then its data operation on the same request; the runner runs it as an " +

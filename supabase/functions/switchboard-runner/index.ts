@@ -71,12 +71,12 @@ import {
 //                  FAIL at the rehearsal); it goes on the run row and switchboard_record_kept_test_records (259) records
 //                  it before the evidence (refusals noted, a missing function noted). A delete_test_data page is a
 //                  write: its succeeded run must send write, whose outcome marks the pre-check's kept sets deleted.
-//   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary, level, object, production_full_data, count,
-//                  rows, query? } or { ..., ok: false, reason } -> { stored }. An sf_read's rows, before its /result (s89e):
-//                  into switchboard_sf_results for at most 10 minutes, plus a switchboard_sf_read_log row. The run is untouched.
-//                  265 (O46): a read of several queries sends { action_id, run_id, ok, summary, production_full_data,
-//                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] }: one result row and one log row
-//                  per query; a grouped count's rows at most 200; reason only Salesforce's status and error code. Its
+//   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary,
+//                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] } or { ..., ok: false, reason }
+//                  -> { stored }. An sf_read's rows, before its /result (s89e): into switchboard_sf_results for at most
+//                  10 minutes, one row per query, plus one switchboard_sf_read_log row per query with its label and the
+//                  approved SELECT. The run is untouched. 7b.1 s11: every read is SELECT queries; no level, no
+//                  production_full_data, no single-read shape. reason is only Salesforce's status and error code. Its
 //                  /result reply adds line "sf <id> done: N of M queries" or "sf <id> failed".
 //
 // The pickup key is SWITCHBOARD_PICKUP_KEY: never logged, never in an error, separate from the queue key.
@@ -190,7 +190,9 @@ function deps(): Deps {
       const rows = must(await db.from("switchboard_code_reviews").select("id, commit_full, review")
         .eq("user_id", userId).eq("status", "open").is("diff", null).not("commit_full", "is", null)
         .order("created_at").limit(50)) as { id: string; commit_full: string; review: Record<string, unknown> | null }[];
-      return rows.map((r) => ({ review_id: r.id, repo: typeof r.review?.repo === "string" ? r.review.repo : null, commit: r.commit_full }));
+      // s13 (item 5): a review recorded with no repo (before it was required) is left out; the helper couldn't diff it.
+      return rows.filter((r) => typeof r.review?.repo === "string" && (r.review.repo as string).trim() !== "")
+        .map((r) => ({ review_id: r.id, repo: r.review!.repo as string, commit: r.commit_full }));
     },
     recordCodeDiff: async (userId, diff) =>
       coded(await db.rpc("switchboard_record_code_diff", { p_user: userId, p_diff: diff })) as Record<string, unknown>,
@@ -297,6 +299,9 @@ function deps(): Deps {
     // s36b (O18): 259's kept TEST records, read from the run row alone.
     recordKeptTestRecords: async (runId) =>
       coded(await db.rpc("switchboard_record_kept_test_records", { p_run_id: runId })) as Record<string, unknown>,
+    // 7b.1 s13 (item 3): still_left again after a Check results run.
+    refreshStillLeft: async (runId) =>
+      coded(await db.rpc("switchboard_refresh_still_left", { p_run_id: runId })) as Record<string, unknown>,
   };
 }
 

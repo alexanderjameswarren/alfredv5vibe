@@ -454,12 +454,14 @@ test('git: a finish with no_prod_deploy says approving confirms nothing went to 
 
 const SB = { ok: true, kind: 'sb_setup', action_id: 's1', headline: 'SB ORG ADD acme-dev FOR CLIENT acme', fingerprint: 'fps',
   project_code: 'switchboard2-h8r',
-  payload: { command: 'org add', client: 'acme', orgs: [{ alias: 'acme-dev', type: 'developer', level: 'objects', login: 'admin', cli_deploy: true }] } };
+  payload: { command: 'org add', client: 'acme', orgs: [{ alias: 'acme-dev', type: 'developer', login: 'admin', cli_deploy: true }] } };
 
 test('sb setup: the answers, the files it writes and the login warning; Approve sends it, marked sb_setup', async () => {
   runner({ preview: reply(SB), approve: reply({ ok: true, action_id: 's1', sent: true }) });
   const { container } = open();
-  expect(await screen.findByText(/Org acme-dev: type developer, level objects, login admin, CLI may deploy: yes/)).toBeInTheDocument();
+  expect(await screen.findByText(/Org acme-dev: type developer, login admin, CLI may deploy: yes/)).toBeInTheDocument();
+  // 7b.1 s11: no read level on the org line, even if an old payload still carries one.
+  expect(screen.queryByText(/level/i)).toBeNull();
   expect(screen.getByText(/client data may reach claude: no/i)).toBeInTheDocument();
   expect(screen.getByTestId('approve-sb-writes')).toHaveTextContent('Approving writes: orgs.json.');
   expect(screen.getByTestId('approve-sb-writes')).toHaveTextContent(/salesforce login may open/i);
@@ -483,10 +485,11 @@ test('sb setup: client start lists its source, orgs and every file it writes', (
   const { sbLines, sbFiles } = jest.requireActual('./ApprovePage');
   const p = { command: 'client start', client: 'acme', repo: 'https://github.com/a/b.git', project: 'acme-x1', name: 'Acme',
     sandboxes: ['acme-dev'], integration_ok: false,
-    orgs: [{ alias: 'acme-dev', type: 'developer', level: 'metadata' }, { alias: 'acme-uat', type: 'partial', level: 'objects', shared: true }] };
+    orgs: [{ alias: 'acme-dev', type: 'developer', level: 'metadata' }, { alias: 'acme-uat', type: 'partial', shared: true }] };
   const w = sbLines(p).join(' ');
   expect(w).toMatch(/sb client start for client acme.*Clones https:\/\/github.com\/a\/b.git.*Project: acme-x1.*Panel name: Acme/);
-  expect(w).toMatch(/Sandboxes that may run: acme-dev.*integration user: no.*Org acme-dev: type developer, level metadata\..*Org acme-uat: type partial, level objects, shared: yes/);
+  expect(w).toMatch(/Sandboxes that may run: acme-dev.*integration user: no.*Org acme-dev: type developer\..*Org acme-uat: type partial, shared: yes/);
+  expect(w).not.toMatch(/level/);
   expect(sbFiles(p)).toEqual(['repos.json', 'orgs.json', 'projects.json', "the repo's .git/info/exclude"]);
   expect(sbFiles({ ...p, project: undefined })).not.toContain('projects.json');
 });
@@ -624,28 +627,43 @@ test('no page has the Approve heading: a sql test, a real sql run, a git link', 
 
 // --- s89e: Salesforce reads (spec 10) ---
 
-const READ_PROD = { alias: 'cd-prod', production: true, level: 'data', object: 'Contribution__c', fields: ['Id', 'Status__c'], limit: 50,
-  filters: [{ field: 'Status__c', op: '=', value: 'Failed' }, { field: 'Amount__c', op: 'in', value: [5, 10] }] };
+// 7b.1 s11 (contract 7b section 9): a read is {alias, production, queries: [{label, soql}]}.
+const READ_PROD = { alias: 'cd-prod', production: true, queries: [
+  { label: 'Failed gifts', soql: "SELECT Id, Status__c, Amount__c FROM Contribution__c WHERE Status__c = 'Failed' LIMIT 50" },
+  { label: 'Gifts by month', soql: 'SELECT CALENDAR_MONTH(CreatedDate) m, COUNT(Id) n FROM Contribution__c GROUP BY CALENDAR_MONTH(CreatedDate)' },
+  { label: 'Duplicate API ids', soql: 'SELECT actblue__APIID__c, COUNT(Id) FROM Opportunity WHERE actblue__APIID__c != null GROUP BY actblue__APIID__c HAVING COUNT(Id) > 1' },
+] };
 const SFR = { ok: true, kind: 'sf_read', action_id: 'r1', fingerprint: 'fpr', project_code: 'sf-cd-prod', payload: READ_PROD,
-  headline: 'PRODUCTION FULL DATA: SF READ DATA ON PRODUCTION cd-prod: 2 FIELDS OF Contribution__c, UP TO 50 ROWS, READ ONLY' };
-const SFR_COUNT = { ...SFR, action_id: 'r2', headline: 'SF READ IDS ON SANDBOX ab-dev: A COUNT OF Contact, READ ONLY',
-  payload: { alias: 'ab-dev', production: false, level: 'ids', object: 'Contact', count: true } };
+  headline: 'SF READ ON cd-prod (PRODUCTION): 3 QUERIES' };
+const SFR_SANDBOX = { ...SFR, action_id: 'r2', headline: 'SF READ ON ab-dev (SANDBOX): 1 QUERY',
+  payload: { alias: 'ab-dev', production: false, queries: [{ label: 'Contacts', soql: 'SELECT COUNT() FROM Contact' }] } };
 
-test('sf read: org, production, level, object, fields, filters and limit; red bar and PRODUCTION FULL DATA banner', async () => {
+test('sf read: the org once, each query numbered with its label, its tag and its SELECT in full; no full-data banner', async () => {
   runner({ preview: reply(SFR), approve: reply({ ok: true, action_id: 'r1', sent: true }) });
   const { container } = open();
-  const lines = await screen.findByTestId('approve-sf-read');
-  expect(lines).toHaveTextContent('Reads PRODUCTION org cd-prod, read only: GET requests, nothing written.');
-  expect(lines).toHaveTextContent('Level: data.');
-  expect(lines).toHaveTextContent('Object: Contribution__c.');
-  expect(lines).toHaveTextContent('Fields: Id, Status__c.');
-  expect(lines).toHaveTextContent('Limit: up to 50 rows.');
-  expect(lines).toHaveTextContent('Filter 1: Status__c = "Failed"');
-  expect(lines).toHaveTextContent('Filter 2: Amount__c in [5,10]');
+  const org = await screen.findByTestId('approve-sf-read-org');
+  expect(org).toHaveTextContent('Production, read only');
+  expect(org).toHaveTextContent('Org cd-prod');
+  expect(org).toHaveClass('bg-orange-400');
+  expect(screen.getByText('SF READ ON cd-prod (PRODUCTION): 3 QUERIES')).toBeInTheDocument();
+  expect(screen.queryByTestId('approve-production-full-data')).toBeNull();
+  expect(screen.queryByText(/production full data/i)).toBeNull();
+  expect(screen.queryByText(/level/i)).toBeNull();
+  const all = screen.getByTestId('approve-sf-read-queries');
+  expect(all).toHaveTextContent('3 queries, read only: GET requests, nothing written.');
+  expect(all).toHaveTextContent('Each query returns at most 1,000 rows.');
+  expect(all.querySelectorAll('ol > li')).toHaveLength(3);
+  expect(screen.getByTestId('approve-sf-query-1')).toHaveTextContent('Failed gifts');
+  expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveTextContent('Returns record values: Status__c, Amount__c');
+  expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveClass('text-red-700');
+  expect(screen.getByTestId('approve-sf-query-1-soql').textContent).toBe(READ_PROD.queries[0].soql);
+  expect(screen.getByTestId('approve-sf-query-1-soql')).toHaveClass('font-mono');
+  // s13 (contract revision 5): a grouped field returns its values, the IWH example included.
+  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Returns record values: CALENDAR_MONTH(CreatedDate)');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Returns record values: actblue__APIID__c');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveClass('text-red-700');
+  expect(screen.getByTestId('approve-sf-query-3-soql').textContent).toBe(READ_PROD.queries[2].soql);
   expect(screen.getByTestId('run-approval-required')).toHaveTextContent('Approval required');
-  const banner = screen.getByTestId('approve-production-full-data');
-  expect(banner).toHaveTextContent(/production full data/i);
-  expect(banner).toHaveClass('bg-red-700', 'uppercase');
   expect(screen.getByText(/An sf read has no dry run/)).toBeInTheDocument();
   expect(container.querySelector('[data-switchboard-kind]')).toHaveAttribute('data-switchboard-kind', 'sf_read');
   expect(called('dry-run')).toHaveLength(0);
@@ -655,107 +673,38 @@ test('sf read: org, production, level, object, fields, filters and limit; red ba
   expect(screen.getByText('sf r1')).toBeInTheDocument();
 });
 
-test('sf read: a sandbox count has the red bar but no full-data banner, and says count only', async () => {
-  runner({ preview: reply(SFR_COUNT) });
-  open();
-  const lines = await screen.findByTestId('approve-sf-read');
-  expect(lines).toHaveTextContent('Reads sandbox org ab-dev');
-  expect(lines).toHaveTextContent('A count only: no rows.');
-  expect(lines).toHaveTextContent('Filters: none.');
-  expect(screen.getByTestId('run-approval-required')).toBeInTheDocument();
-  expect(screen.queryByTestId('approve-production-full-data')).toBeNull();
-});
-
-test('sf read: production ids is not full data; Don\'t run gives the sf cancelled line', async () => {
-  runner({ preview: reply({ ...SFR_COUNT, payload: { ...SFR_COUNT.payload, production: true } }), cancel: reply({ ok: true, cancelled: true, reason: '' }) });
-  open();
-  await screen.findByTestId('approve-sf-read');
-  expect(screen.queryByTestId('approve-production-full-data')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /don't run/i }));
-  expect(await screen.findByText('sf r2 cancelled')).toBeInTheDocument();
-});
-
-test('sf read: lines for the object list and a describe', () => {
-  const { sfReadLines, isProductionFullData } = jest.requireActual('./ApprovePage');
-  expect(sfReadLines({ alias: 'a', production: false, level: 'objects' })).toContain("The org's object list.");
-  const d = sfReadLines({ alias: 'a', production: false, level: 'metadata', object: 'Account' });
-  expect(d).toContain('Object: Account.');
-  expect(d).toContain("The object's describe: its fields and types, no records.");
-  expect(d.some((l) => l.startsWith('Filter'))).toBe(false);
-  expect(isProductionFullData(READ_PROD)).toBe(true);
-  for (const p of [null, { production: true, level: 'ids' }, { production: false, level: 'data' }, { production: 'true', level: 'data' }]) {
-    expect(isProductionFullData(p)).toBe(false);
-  }
-});
-
-// --- 265 (O47): several queries in one read ---
-
-const READ_MULTI = { alias: 'cd-prod', production: true, queries: [
-  { label: 'Failed gifts', level: 'data', object: 'Contribution__c', fields: ['Id', 'Status__c'], limit: 50,
-    filters: { all: [{ field: 'Status__c', op: 'not in', value: ['Paid', 'Refunded'] },
-      { any: [{ field: 'Name', op: 'like', value: { starts: 'TEST' } }, { not: { field: 'Amount__c', op: '>', value: 100 } }] }] } },
-  { label: 'Gifts by month', level: 'ids', object: 'Contribution__c', count: true, group_by: [{ field: 'CreatedDate', by: 'month' }] },
-  { label: 'By stage and month', level: 'data', object: 'Contribution__c', count: true,
-    group_by: ['Status__c', { field: 'LastModifiedDate', by: 'month' }], filters: [{ field: 'Amount__c', op: '>=', value: 5 }] },
-] };
-const SFR_MULTI = { ...SFR, action_id: 'r3', payload: READ_MULTI,
-  headline: 'PRODUCTION FULL DATA: SF READ OF 3 QUERIES ON PRODUCTION cd-prod: "Failed gifts", "Gifts by month", "By stage and month", READ ONLY' };
-
-test('sf read, several queries: the org once, one full-data banner, each query numbered with its label, level, object, what and filters', async () => {
-  runner({ preview: reply(SFR_MULTI), approve: reply({ ok: true, action_id: 'r3', sent: true }) });
-  open();
-  const org = await screen.findByTestId('approve-sf-read-org');
-  expect(org).toHaveTextContent('Production, read only');
-  expect(org).toHaveTextContent('Org cd-prod');
-  expect(org).toHaveClass('bg-orange-400');
-  expect(screen.getAllByTestId('approve-production-full-data')).toHaveLength(1);
-  expect(screen.queryByTestId('approve-sf-read')).toBeNull();
-  const all = screen.getByTestId('approve-sf-read-queries');
-  expect(all).toHaveTextContent('3 queries, read only: GET requests, nothing written.');
-  expect(all.querySelectorAll('ol > li')).toHaveLength(3);
-  const q1 = screen.getByTestId('approve-sf-query-1');
-  expect(q1).toHaveTextContent('Failed gifts');
-  expect(q1).toHaveTextContent('Level data, Contribution__c: Id, Status__c, up to 50 rows.');
-  expect(q1).toHaveTextContent('Filters: Status__c not in ("Paid", "Refunded") and (Name starts with "TEST" or not Amount__c > 100).');
-  const q2 = screen.getByTestId('approve-sf-query-2');
-  expect(q2).toHaveTextContent('Gifts by month');
-  expect(q2).toHaveTextContent('Level ids, Contribution__c: count by CreatedDate by month.');
-  expect(q2).toHaveTextContent('Filters: none.');
-  const q3 = screen.getByTestId('approve-sf-query-3');
-  expect(q3).toHaveTextContent('Level data, Contribution__c: count by Status__c, LastModifiedDate by month.');
-  expect(q3).toHaveTextContent('Filters: Amount__c >= 5.');
-  expect(screen.getByText(/An sf read has no dry run/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /^approve and run$/i }));
-  expect(await screen.findByText('Sent to the desktop helper')).toBeInTheDocument();
-  expect(screen.getByText('sf r3')).toBeInTheDocument();
-});
-
-test('sf read, several queries: a sandbox read has the sky-blue banner and no full-data banner', async () => {
-  runner({ preview: reply({ ...SFR_MULTI, payload: { ...READ_MULTI, alias: 'ab-dev', production: false } }) });
+test('sf read: a sandbox read has the sky-blue banner; Don\'t run gives the sf cancelled line', async () => {
+  runner({ preview: reply(SFR_SANDBOX), cancel: reply({ ok: true, cancelled: true, reason: '' }) });
   open();
   const org = await screen.findByTestId('approve-sf-read-org');
   expect(org).toHaveTextContent('Sandbox, read only');
   expect(org).toHaveTextContent('Org ab-dev');
   expect(org).toHaveClass('bg-sky-700');
   expect(org).not.toHaveTextContent(/production/i);
-  expect(screen.queryByTestId('approve-production-full-data')).toBeNull();
+  expect(screen.getByTestId('approve-sf-read-queries')).toHaveTextContent('1 query, read only');
+  expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveTextContent('Counts only');
+  fireEvent.click(screen.getByRole('button', { name: /don't run/i }));
+  expect(await screen.findByText('sf r2 cancelled')).toBeInTheDocument();
 });
 
-test('sf read, several queries: production with no data query has no full-data banner; a single read shows no org banner', async () => {
-  const { isProductionFullData, filterWords, sfQueryLines } = jest.requireActual('./ApprovePage');
-  expect(isProductionFullData({ ...READ_MULTI, queries: [READ_MULTI.queries[1]] })).toBe(false);
-  expect(isProductionFullData(READ_MULTI)).toBe(true);
-  expect(isProductionFullData({ ...READ_MULTI, production: false })).toBe(false);
-  expect(filterWords([{ field: 'A', op: '=', value: 1 }, { field: 'B', op: 'like', value: { ends: 'x' } }])).toBe('A = 1 and B ends with "x"');
-  expect(filterWords({ not: { any: [{ field: 'A', op: 'in', value: ['x'] }, { field: 'B', op: 'like', value: { contains: 'y' } }] } }))
-    .toBe('not (A in ("x") or B contains "y")');
-  expect(sfQueryLines({ label: 'L', level: 'objects' })).toEqual(["Level objects: the org's object list."]);
-  expect(sfQueryLines({ label: 'L', level: 'metadata', objects: ['A', 'B'] })).toEqual(['Level metadata, 2 objects: A, B: the describe, no records.']);
-  runner({ preview: reply(SFR) });
+test('sf read: a read queued in the old shape says it will be refused and to queue it again', async () => {
+  const old = { alias: 'cd-prod', production: true, level: 'data', object: 'Contribution__c', fields: ['Id'], limit: 5 };
+  runner({ preview: reply({ ...SFR, payload: old }) });
   open();
-  await screen.findByTestId('approve-sf-read');
-  expect(screen.queryByTestId('approve-sf-read-org')).toBeNull();
+  expect(await screen.findByTestId('approve-sf-read-old')).toHaveTextContent(/old shape.*ask Claude to queue it again/);
   expect(screen.queryByTestId('approve-sf-read-queries')).toBeNull();
+  const { isSelectRead } = jest.requireActual('./ApprovePage');
+  expect(isSelectRead(READ_PROD)).toBe(true);
+  for (const p of [null, old, { queries: [] }, { queries: [{ label: 'x', level: 'ids', object: 'Contact', count: true }] }]) {
+    expect(isSelectRead(p)).toBe(false);
+  }
+});
+
+test('sf read: the old level helpers are gone', () => {
+  const mod = jest.requireActual('./ApprovePage');
+  for (const name of ['isProductionFullData', 'isSfReadQueries', 'filterWords', 'groupWords', 'sfQueryLines', 'sfReadLines']) {
+    expect(mod[name]).toBeUndefined();
+  }
 });
 
 // --- 7b.1 C3: sf_dataop and sf_datawrite are retired ---
@@ -954,19 +903,12 @@ test('the other kinds have no read-only banner and no dataquery panel', async ()
   for (const preview of [SFR, { ...PREVIEW, kind: 'git', payload: { command: 'gitsync' } }]) {
     runner({ preview: reply(preview) });
     const { unmount } = open();
-    await screen.findByTestId(preview.kind === 'sf_read' ? 'approve-sf-read' : 'approve-git');
+    await screen.findByTestId(preview.kind === 'sf_read' ? 'approve-sf-read-queries' : 'approve-git');
     expect(screen.queryByTestId('approve-production-read')).toBeNull();
     expect(screen.queryByTestId('approve-sandbox-read')).toBeNull();
     expect(screen.queryByTestId('approve-dataquery')).toBeNull();
     unmount();
   }
-});
-
-test('sf read: a metadata read of several objects lists them', () => {
-  const { sfReadLines } = jest.requireActual('./ApprovePage');
-  const lines = sfReadLines({ alias: 'cd-prod', production: true, level: 'metadata', objects: ['Contact', 'Account'] });
-  expect(lines).toContain('Objects (2): Contact, Account.');
-  expect(lines.some((l) => l.startsWith('Object:'))).toBe(false);
 });
 
 // sb3_pages-h6v C1 (s19): today's page takes look.js's look and drops the "Approve" heading, with no behaviour change.

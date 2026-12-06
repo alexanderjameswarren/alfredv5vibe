@@ -396,8 +396,16 @@ describe('s40 (O31 to O40): a logic run and the removal of its kept class', () =
     expect(rw).toHaveTextContent('Writes in example-prod: removes the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12; it changes no record');
     expect(rw).not.toHaveTextContent(/Gift__c records/);
     const count = screen.getAllByTestId('run-step').find((s) => s.dataset.code === 'type_count');
-    expect(count).toHaveTextContent('You type the count of what it will remove, at most 3 (the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file');
+    expect(count).toHaveTextContent('You type how many of them are still in production, at most 3 (the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file');
     expect(count).not.toHaveTextContent('?');
+  });
+  test('s13 (item 1): the removal page names its first two steps in plain words, never their codes', async () => {
+    await settle('pretend-remove-temp-code');
+    const step = (code) => screen.getAllByTestId('run-step').find((s) => s.dataset.code === code);
+    expect(step('find_kept_class')).toHaveTextContent('Check production for the class GiftStageFixBatch, its test class GiftStageFixBatchTest and the Id file');
+    expect(step('find_kept_class')).toHaveTextContent('and list any that are already gone.');
+    expect(step('validate_removal')).toHaveTextContent('Check that removing the class GiftStageFixBatch and its test class GiftStageFixBatchTest would succeed in production, running the named tests. Nothing is removed yet.');
+    expect(document.body.textContent).not.toMatch(/Find kept class|Validate removal|find_kept_class/);
   });
 
   test('s41d: a removal whose delete_id_file failed reads "finished: PASS, Id file left", with the left-file line', async () => {

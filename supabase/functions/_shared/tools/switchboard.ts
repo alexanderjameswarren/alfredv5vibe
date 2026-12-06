@@ -373,10 +373,12 @@ const METADATA_TYPE = /^[A-Za-z]{1,80}$/;
 const SB_KEYS = ["command", "client", "repo", "adopt", "from_sandbox", "folder", "project", "name", "sandboxes", "integration_ok", "orgs"];
 // Strictly inside C:\Users\Alex\projects\, as the payload check in the database holds it; ".." is refused separately.
 export const SB_FOLDER = /^c:\\users\\alex\\projects(\\[^\\/:*?"<>|\x00-\x1f]+)+$/i;
-const SB_ORG_KEYS = ["alias", "type", "level", "login", "cli_deploy", "shared"];
+// 7b.1 s11 (contract 7b section 9): the read level is gone from org setup. The link sends no vault or domain
+// settings either: vaulted adds stay in the terminal (prod_auth), so those keys are unknown here and refused.
+const SB_ORG_KEYS = ["alias", "type", "login", "cli_deploy", "shared"];
 const SB_TYPES = ["developer", "developer_pro", "partial", "full"];
 // Alex's D2: none of these is ever set by link. Named so the refusal says why, not just "unknown key".
-const TERMINAL_ONLY = /^(contract|contract_ok|contract-ok|contract_allows_claude|contractallowsclaude|production_allowed|productionallowed|ids|data)$/i;
+const TERMINAL_ONLY = /^(production_allowed|productionallowed)$/i;
 const CLIENT = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const plainArg = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 300 && !/^[-\s]|[\r\n"]/.test(v);
 const isBool = (v: unknown) => typeof v === "boolean";
@@ -410,7 +412,6 @@ const SB_START_NEEDS: [string, string][] = [
 const SB_ORG_NEEDS: [string, string][] = [
   ["alias", "the org's alias"],
   ["type", "the sandbox type: developer, developer_pro, partial or full"],
-  ["level", "the access level: objects or metadata"],
   ["login", "how sf logs in: integration or admin"],
   ["cli_deploy", "whether the CLI may deploy to it (true or false)"],
   ["shared", "whether other developers use this org (true or false)"],
@@ -459,12 +460,12 @@ export function sbSetupPayload(args: Record<string, unknown>): { payload: Record
     const name = typeof o.alias === "string" ? o.alias : "an org";
     const term = Object.keys(o).filter((k) => TERMINAL_ONLY.test(k));
     if (term.length) return r(`${name}: ${term.join(", ")} is never set by link; it stays with Alex in the terminal.`);
+    if (o.level !== undefined) return r(`${name}: \`level\` is gone; the read levels were removed (contract 7b section 9). Leave it out.`);
     const bad = Object.keys(o).filter((k) => !SB_ORG_KEYS.includes(k));
     if (bad.length) return r(`${name}: an org does not take ${bad.join(", ")} by link.`);
     if (typeof o.alias !== "string" || !SF_ALIAS.test(o.alias)) return r(`${JSON.stringify(o.alias ?? null)} is not an org alias.`);
     if (o.type === "production") return r(`${name}: production is never set up by link; Alex adds it in the terminal.`);
     if (!SB_TYPES.includes(o.type as string)) return r(`${name}: \`type\` must be a sandbox: ${SB_TYPES.join(", ")}.`);
-    if (!["objects", "metadata"].includes(o.level as string)) return r(`${name}: \`level\` by link is objects or metadata only; ids and data stay in the terminal.`);
     if (o.login !== undefined && !["integration", "admin"].includes(o.login as string)) return r(`${name}: \`login\` must be integration or admin.`);
     for (const k of ["cli_deploy", "shared"]) if (o[k] !== undefined && !isBool(o[k])) return r(`${name}: \`${k}\` must be true or false.`);
   }
@@ -578,31 +579,25 @@ export const queueSwitchboardSbSetupTool = defineTool({
 });
 
 // ---------------------------------------------------------------------------
-// queue_switchboard_sf_read and get_switchboard_sf_result (§10, s89e). The payload as 233's check holds it, checked
-// here first so a refusal says why; the helper checks it again against orgs.json and Salesforce.
+// queue_switchboard_sf_read and get_switchboard_sf_result (§10, s89e). 7b.1 s11 (contract 7b section 9): a read is
+// {alias, production, queries: [{label, soql}]}, checked here first so a refusal says why, then by the database's
+// switchboard_sf_read_payload_ok; the helper checks the org against orgs.json and Salesforce. Any valid SELECT:
+// Salesforce judges the syntax, per query. The read levels, describes and structured queries are gone.
 // ---------------------------------------------------------------------------
 
-export const SF_LEVELS = ["objects", "metadata", "ids", "data"];
-const SF_NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
-const SF_OPS = ["=", "!=", "<", "<=", ">", ">="];
-const IDS_FIELDS = ["Id", "CreatedDate", "LastModifiedDate"];
-const SF_READ_KEYS = ["alias", "production", "level", "object", "objects", "count", "fields", "limit", "filters"];
-/** d4x: a metadata read may describe up to this many objects in one link, as the helper (salesforce/read/plan.mjs) allows. */
-export const SF_OBJECTS_MAX = 20;
-const isScalar = (v: unknown) => v === null || ["string", "number", "boolean"].includes(typeof v);
-
-// 265 (O42 to O44): several queries in one read, each labelled, with a filter tree, not in, like and group_by.
-const SF_QUERY_KEYS = ["level", "object", "objects", "count", "fields", "limit", "filters", "label", "group_by"];
 export const SF_QUERIES_MAX = 10;
-export const SF_CONDITIONS_MAX = 20;
-/** How many levels of all, any and not may sit below the top node. */
-export const SF_FILTER_DEPTH_MAX = 2;
-/** The most rows a grouped count returns (the runner refuses more). */
-export const SF_GROUPS_MAX = 200;
+export const SF_LABEL_MAX = 60;
+/**
+ * 7b.1 s15 (contract section 9, revision 9): Salesforce's REST query limit. The helper sends each query in a GET's
+ * address, so it is measured as encodeURIComponent(soql), checked here only, before Alex approves.
+ */
+export const SF_SOQL_ENCODED_MAX = 15000;
 /** The payload's limit, as the database measures it (jsonb as text). */
-export const SF_READ_MAX_CHARS = 32000;
-const SF_LIKE = ["starts", "contains", "ends"];
-const MONTH_FIELDS = ["CreatedDate", "LastModifiedDate"];
+export const SF_READ_MAX_CHARS = 100000;
+/** Only the first word is checked (Alex, s11 Q7). */
+const SELECT_FIRST = /^[ \t\r\n]*SELECT[ \t\r\n]/i;
+/** Keys of the read shape before s11, named so a refusal says they are gone. */
+const SF_READ_GONE = ["level", "object", "objects", "count", "fields", "limit", "filters", "group_by"];
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** A number as Postgres prints a jsonb numeric: never an exponent (1e-7 is 0.0000001, 1e21 is 22 digits). */
@@ -618,227 +613,64 @@ function pgNumber(v: number): string {
 const pgJson = (v: unknown): string => Array.isArray(v) ? `[${v.map(pgJson).join(", ")}]`
   : isObj(v) ? `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${pgJson(x)}`).join(", ")}}`
   : typeof v === "number" ? pgNumber(v) : JSON.stringify(v);
-const soqlHint = (keys: string[]) => keys.some((k) => /soql|query/i.test(k) && k !== "queries") ? " Never SOQL text: name the object, fields and filters." : "";
 
-/** Why one filter condition can't be read, or null. extended: a query's filters, which add not in and like. */
-function conditionProblem(f: unknown, extended: boolean): string | null {
-  if (!isObj(f)) return "each filter must be {field, op, value}.";
-  const bad = Object.keys(f).filter((k) => !["field", "op", "value"].includes(k));
-  if (bad.length) return `a filter does not take ${bad.join(", ")}.`;
-  if (typeof f.field !== "string" || !SF_NAME.test(f.field)) return "a filter's `field` must be one API name (no dots).";
-  if (!("value" in f)) return `the filter on ${f.field} needs a value.`;
-  if (f.op === "in" || (extended && f.op === "not in")) {
-    if (!Array.isArray(f.value) || f.value.length < 1 || f.value.length > 100 || !f.value.every(isScalar)) {
-      return `${f.op} on ${f.field} needs a list of 1 to 100 plain values.`;
-    }
-  } else if (extended && f.op === "like") {
-    const v = f.value;
-    const keys = isObj(v) ? Object.keys(v) : [];
-    const text = keys.length === 1 && SF_LIKE.includes(keys[0]) ? (v as Record<string, unknown>)[keys[0]] : undefined;
-    if (typeof text !== "string" || chars(text) < 1 || chars(text) > 100) {
-      return `like on ${f.field} needs exactly one of {starts: text}, {contains: text} or {ends: text}, the text 1 to 100 characters.`;
-    }
-  } else if (!SF_OPS.includes(f.op as string)) {
-    return extended ? `a filter's \`op\` must be one of ${SF_OPS.join(", ")}, in, not in or like.`
-      : `a filter's \`op\` must be one of ${[...SF_OPS, "in"].join(" ")}.`;
-  } else if (!isScalar(f.value)) {
-    return `the filter on ${f.field} needs one plain value: text, a number, true, false or null.`;
-  }
-  return null;
-}
-
-/** A query's filters: today's flat list, or one node of a tree (O43). Why not, or null. */
-export function sfFiltersProblem(filters: unknown): string | null {
-  if (Array.isArray(filters)) {
-    if (filters.length < 1 || filters.length > 10) return "`filters` as a list takes 1 to 10 filters; use {all: [...]} for more.";
-    for (const f of filters) {
-      const p = conditionProblem(f, true);
-      if (p) return p;
-    }
-    return null;
-  }
-  if (!isObj(filters)) return "`filters` must be a list of filters, or one node: {field, op, value}, {all: [...]}, {any: [...]} or {not: node}.";
-  let conditions = 0;
-  const walk = (n: unknown, depth: number): string | null => {
-    if (!isObj(n)) return "each node of `filters` must be {field, op, value}, {all: [...]}, {any: [...]} or {not: node}.";
-    if ("all" in n || "any" in n || "not" in n) {
-      if (depth > SF_FILTER_DEPTH_MAX) return `\`filters\` nests all, any and not at most ${SF_FILTER_DEPTH_MAX} levels below the top.`;
-      const keys = Object.keys(n);
-      if (keys.length !== 1) return `a node of \`filters\` takes all, any or not on its own, not ${keys.join(", ")}.`;
-      if (keys[0] === "not") return walk(n.not, depth + 1);
-      const list = n[keys[0]];
-      if (!Array.isArray(list) || list.length < 1) return `${keys[0]} needs a list of at least one node.`;
-      for (const c of list) {
-        const p = walk(c, depth + 1);
-        if (p) return p;
-      }
-      return null;
-    }
-    conditions += 1;
-    if (conditions > SF_CONDITIONS_MAX) return `\`filters\` holds at most ${SF_CONDITIONS_MAX} conditions in all.`;
-    return conditionProblem(n, true);
-  };
-  return walk(filters, 0);
-}
-
-/** A count's group_by (O44). Why not, or null. */
-export function sfGroupByProblem(q: Record<string, unknown>): string | null {
-  if (q.count !== true) return "`group_by` is for a count: pass count: true.";
-  if (q.level !== "ids" && q.level !== "data") return "`group_by` is for levels ids and data.";
-  const g = q.group_by;
-  if (!Array.isArray(g) || g.length < 1 || g.length > 2) return "`group_by` lists one or two entries, each a field name or {field, by: \"month\"}.";
-  const seen = new Set<string>();
-  let plain = false;
-  for (const e of g) {
-    let field: string;
-    if (typeof e === "string") {
-      if (!SF_NAME.test(e)) return "a `group_by` field must be one API name (no dots).";
-      field = e;
-      plain = true;
-    } else if (isObj(e)) {
-      const keys = Object.keys(e).sort().join(",");
-      if (keys !== "by,field" || typeof e.field !== "string" || !SF_NAME.test(e.field) || e.by !== "month") {
-        return "a `group_by` entry is a field name or {field, by: \"month\"}.";
-      }
-      field = e.field;
-      if (q.level === "ids" && !MONTH_FIELDS.includes(field)) {
-        return `at level ids, \`group_by\` takes only {field: "CreatedDate" or "LastModifiedDate", by: "month"}.`;
-      }
-    } else {
-      return "a `group_by` entry is a field name or {field, by: \"month\"}.";
-    }
-    if (seen.has(field)) return `${field} is in \`group_by\` twice.`;
-    seen.add(field);
-  }
-  return plain && q.level !== "data" ? "`group_by` on a field (not by month) needs level data." : null;
-}
-
-/** {alias, production, queries} (O42): each query is checked by today's rules for its level, then its own additions. */
-function sfReadQueries(p: Record<string, unknown>): { payload: Record<string, unknown> } | { refused: string } {
+/**
+ * 7b.1 s11 (contract 7b section 9): {alias, production, queries: [{label, soql}]}, 1 to 10 queries, unique labels of
+ * at most 60 characters, each soql a SELECT of at most 15,000 characters once encoded for the address (s15), the payload
+ * at most 100,000. Each limit only refuses a read that can't run; what a query selects is Alex's to approve on the page.
+ */
+export function sfReadPayload(args: Record<string, unknown>): { payload: Record<string, unknown> } | { refused: string } {
   const r = (refused: string) => ({ refused });
+  const p = payloadOf(args);
   const extra = Object.keys(p).filter((k) => !["alias", "production", "queries"].includes(k));
   if (extra.length) {
-    return r(`an sf_read with queries takes only alias, production and queries; ${extra.join(", ")} belong${extra.length === 1 ? "s" : ""} in each query.${soqlHint(extra)}`);
+    const gone = extra.filter((k) => SF_READ_GONE.includes(k));
+    return r(`an sf_read takes only alias, production and queries ([{label, soql}]); it does not take ${extra.join(", ")}.` +
+      (gone.length ? " The read levels and structured queries are gone (contract 7b section 9): write each query as a SELECT." : ""));
   }
   if (typeof p.alias !== "string" || !SF_ALIAS.test(p.alias)) return r("`alias` must be an org alias (letters, digits, _ . -).");
   if (!isBool(p.production)) return r("`production` must be true or false: whether the org is production. The helper refuses a wrong answer.");
   const qs = p.queries;
-  if (!Array.isArray(qs) || qs.length < 1 || qs.length > SF_QUERIES_MAX) return r(`\`queries\` must list 1 to ${SF_QUERIES_MAX} queries.`);
+  if (!Array.isArray(qs) || qs.length < 1 || qs.length > SF_QUERIES_MAX) return r(`\`queries\` must list 1 to ${SF_QUERIES_MAX} queries, each {label, soql}.`);
   const labels = new Set<string>();
   for (const [i, q] of qs.entries()) {
     const at = `query ${i + 1}`;
-    if (!isObj(q)) return r(`${at} must be an object.`);
-    const bad = Object.keys(q).filter((k) => !SF_QUERY_KEYS.includes(k));
-    if (bad.length) return r(`${at} does not take ${bad.join(", ")}.${soqlHint(bad)}`);
+    if (!isObj(q)) return r(`${at} must be {label, soql}.`);
+    const bad = Object.keys(q).filter((k) => !["label", "soql"].includes(k));
+    if (bad.length) {
+      return r(`${at} takes only label and soql, not ${bad.join(", ")}.` +
+        (bad.some((k) => SF_READ_GONE.includes(k)) ? " The read levels and structured queries are gone: write the query as a SELECT." : ""));
+    }
     const label = q.label;
-    if (typeof label !== "string" || chars(label) < 1 || chars(label) > 60 || CONTROL.test(label) || !label.trim()) {
-      return r(`${at} needs a label: 1 to 60 printable characters.`);
+    if (typeof label !== "string" || chars(label) < 1 || chars(label) > SF_LABEL_MAX || CONTROL.test(label) || !label.trim()) {
+      return r(`${at} needs a label: 1 to ${SF_LABEL_MAX} printable characters.`);
     }
     if (labels.has(label)) return r(`two queries are labelled "${label}"; each label must be unique.`);
     labels.add(label);
-    const named = `${at} (${label})`;
-    const { label: _l, group_by: _g, filters, ...rest } = q;
-    const one = sfReadLevel({ alias: p.alias, production: p.production, ...rest });
-    if (one) return r(`${named}: ${one}`);
-    if (filters !== undefined) {
-      if (q.level !== "ids" && q.level !== "data") return r(`${named}: filters are for levels ids and data.`);
-      const fp = sfFiltersProblem(filters);
-      if (fp) return r(`${named}: ${fp}`);
+    const soql = q.soql;
+    if (typeof soql !== "string" || chars(soql) < 1) return r(`${at} (${label}) needs soql: a SELECT.`);
+    if (!SELECT_FIRST.test(soql)) return r(`${at} (${label}): soql must be a SELECT (its first word).`);
+    // s15 (contract section 9): as the GET's address carries it. A lone surrogate can't be encoded, so can't be sent.
+    let encoded: number;
+    try {
+      encoded = encodeURIComponent(soql).length;
+    } catch {
+      return r(`Query "${label}" has a broken character (a lone surrogate) that can't go in the address; retype it.`);
     }
-    if (q.group_by !== undefined) {
-      const gp = sfGroupByProblem(q);
-      if (gp) return r(`${named}: ${gp}`);
+    if (encoded > SF_SOQL_ENCODED_MAX) {
+      return r(`Query "${label}" is ${encoded.toLocaleString("en-US")} characters once encoded for the address; Salesforce's REST query limit is ${SF_SOQL_ENCODED_MAX.toLocaleString("en-US")} (contract section 9). Shorten it or split it.`);
     }
   }
-  if (chars(pgJson(p)) > SF_READ_MAX_CHARS) return r(`the read is too long (over ${SF_READ_MAX_CHARS.toLocaleString("en-US")} characters); trim the filters or split it.`);
+  if (chars(pgJson(p)) > SF_READ_MAX_CHARS) {
+    return r(`the read is too long (over ${SF_READ_MAX_CHARS.toLocaleString("en-US")} characters); split it into two reads.`);
+  }
   return { payload: p };
 }
 
-export function sfReadPayload(args: Record<string, unknown>): { payload: Record<string, unknown> } | { refused: string } {
-  const r = (refused: string) => ({ refused });
-  const p = payloadOf(args);
-  if ("queries" in p) return sfReadQueries(p);
-  const extra = Object.keys(p).filter((k) => !SF_READ_KEYS.includes(k));
-  if (extra.length) {
-    return r(`an sf_read does not take ${extra.join(", ")}.${extra.some((k) => /soql|query/i.test(k)) ? " Never SOQL text: name the object, fields and filters." : ""}`);
-  }
-  if (typeof p.alias !== "string" || !SF_ALIAS.test(p.alias)) return r("`alias` must be an org alias (letters, digits, _ . -).");
-  if (!isBool(p.production)) return r("`production` must be true or false: whether the org is production. The helper refuses a wrong answer.");
-  const problem = sfReadLevel(p);
-  if (problem) return r(problem);
-  if (chars(pgJson(p)) > SF_READ_MAX_CHARS) return r("the read is too long; trim the filters.");
-  return { payload: p };
-}
-
-/** Today's rules for one read from its level on (alias and production already checked). Why not, or null. */
-function sfReadLevel(p: Record<string, unknown>): string | null {
-  const r = (refused: string) => refused;
-  if (!SF_LEVELS.includes(p.level as string)) return r(`\`level\` must be one of ${SF_LEVELS.join(", ")}.`);
-  const level = p.level as string;
-  const has = (k: string) => p[k] !== undefined;
-  if (level === "objects") {
-    const not = ["object", "objects", "count", "fields", "limit", "filters"].filter(has);
-    return not.length ? r(`objects lists the org's objects and takes no ${not.join(", ")}.`) : null;
-  }
-  // d4x: one production read link for every object a preflight needs.
-  if (has("objects")) {
-    if (level !== "metadata") return r("`objects` (a list) is for level metadata only; other levels take one `object`.");
-    if (has("object")) return r("give `object` or `objects`, not both.");
-    const list = p.objects;
-    if (!Array.isArray(list) || list.length < 1 || list.length > SF_OBJECTS_MAX || !list.every((o) => typeof o === "string" && SF_NAME.test(o))) {
-      return r(`\`objects\` must list 1 to ${SF_OBJECTS_MAX} API names (no dots).`);
-    }
-    if (new Set(list.map((o) => (o as string).toLowerCase())).size !== list.length) return r("an object is listed twice in `objects`.");
-    const not = ["count", "fields", "limit", "filters"].filter(has);
-    return not.length ? r(`metadata describes objects and takes no ${not.join(", ")}.`) : null;
-  }
-  if (typeof p.object !== "string" || !SF_NAME.test(p.object)) return r("`object` must be one API name, e.g. Contact or Donation__c (no dots).");
-  if (level === "metadata") {
-    const not = ["count", "fields", "limit", "filters"].filter(has);
-    return not.length ? r(`metadata describes one object and takes no ${not.join(", ")}.`) : null;
-  }
-  if (has("count")) {
-    if (p.count !== true) return r("`count` must be true, or left out.");
-    if (has("fields") || has("limit")) return r("a count takes no fields or limit.");
-  } else {
-    if (!Array.isArray(p.fields) || p.fields.length < 1 || p.fields.length > 50 || !p.fields.every((f) => typeof f === "string" && SF_NAME.test(f))) {
-      return r("`fields` must list 1 to 50 API names (no dots), or pass count: true.");
-    }
-    if (!Number.isInteger(p.limit) || (p.limit as number) < 1 || (p.limit as number) > 1000) return r("`limit` must be a whole number from 1 to 1000.");
-  }
-  if (has("filters")) {
-    if (!Array.isArray(p.filters) || p.filters.length < 1 || p.filters.length > 10) return r("`filters` must list 1 to 10 filters, or be left out.");
-    for (const f of p.filters as unknown[]) {
-      const problem = conditionProblem(f, false);
-      if (problem) return r(problem);
-    }
-  }
-  // ids returns only the three fields. Filters may name any field: the helper (salesforce/read/plan.mjs) limits them
-  // to the three unless the org's contractAllowsClaude is on, which only it knows (spec §7, switchboard_prod-w3k).
-  if (level === "ids") {
-    const other = ((p.fields as string[] | undefined) ?? []).filter((n) => !IDS_FIELDS.includes(n));
-    if (other.length) return r(`ids returns only ${IDS_FIELDS.join(", ")}; ${[...new Set(other)].join(", ")} needs level data.`);
-  }
-  return null;
-}
-
+/** 7b.1 s11 (Alex, s11 Q6): "SF READ ON <alias> (PRODUCTION|SANDBOX): N QUERIES". The page labels each query. */
 export function sfReadHeadline(p: Record<string, unknown>): string {
-  const where = `${p.production === true ? "PRODUCTION" : "SANDBOX"} ${p.alias}`;
-  if (Array.isArray(p.queries)) {
-    const qs = p.queries as Record<string, unknown>[];
-    const full = p.production === true && qs.some((q) => q.level === "data");
-    const named = qs.slice(0, 3).map((q) => `"${String(q.label).slice(0, 40)}"`).join(", ");
-    return `${full ? "PRODUCTION FULL DATA: " : ""}SF READ OF ${qs.length} QUER${qs.length === 1 ? "Y" : "IES"} ON ${where}: ` +
-      `${named}${qs.length > 3 ? ` AND ${qs.length - 3} MORE` : ""}, READ ONLY`;
-  }
-  const full = p.production === true && p.level === "data";
-  const many = Array.isArray(p.objects) ? (p.objects as string[]) : null;
-  const what = p.level === "objects" ? "THE OBJECT LIST"
-    : many ? `THE DESCRIBE OF ${many.length} OBJECT${many.length === 1 ? "" : "S"}: ${many.slice(0, 5).join(", ")}${many.length > 5 ? ` AND ${many.length - 5} MORE` : ""}`
-    : p.level === "metadata" ? `THE DESCRIBE OF ${p.object}`
-    : p.count === true ? `A COUNT OF ${p.object}`
-    : `${(p.fields as string[]).length} FIELD${(p.fields as string[]).length === 1 ? "" : "S"} OF ${p.object}, UP TO ${p.limit} ROWS`;
-  return `${full ? "PRODUCTION FULL DATA: " : ""}SF READ ${String(p.level).toUpperCase()} ON ${where}: ${what}, READ ONLY`;
+  const n = Array.isArray(p.queries) ? p.queries.length : 0;
+  return `SF READ ON ${p.alias} (${p.production === true ? "PRODUCTION" : "SANDBOX"}): ${n} ${n === 1 ? "QUERY" : "QUERIES"}`;
 }
 
 // The same numbers as get_sql_read's BUDGETS (below), counted from the Salesforce log.
@@ -854,15 +686,10 @@ export const queueSwitchboardSfReadTool = defineTool({
   handler: async (args: Record<string, unknown>, ctx) => {
     const tool = "queue_switchboard_sf_read";
     const p = payloadOf(args);
-    // The log row for this attempt, from what was asked, kept within the log's own checks. Never rows.
+    // The log row for this attempt, kept within the log's own checks. Never rows. 7b.1 s11: no level, object, fields
+    // or filters any more (those columns keep the older rows); each query's SOQL is logged by the runner, per query.
     const logRow = (stage: "queued" | "refused", extra: Record<string, unknown>) => ({
       stage, org_alias: typeof p.alias === "string" && p.alias.trim() ? p.alias.trim().slice(0, 80) : "?",
-      level: SF_LEVELS.includes(p.level as string) ? p.level : null,
-      object: typeof p.object === "string" ? p.object.slice(0, 80) : null,
-      // d4x O4: needs the migration's objects column, so this tool deploys after it.
-      ...(Array.isArray(p.objects) ? { objects: p.objects.slice(0, SF_OBJECTS_MAX + 1) } : {}),
-      fields: Array.isArray(p.fields) ? p.fields : null,
-      filters: Array.isArray(p.filters) ? p.filters : null,
       ...extra,
     });
     const log = async (stage: "queued" | "refused", extra: Record<string, unknown>) => {
@@ -903,14 +730,14 @@ export const queueSwitchboardSfReadTool = defineTool({
       if (REFUSALS.has(error.code ?? "")) throw fail(tool, `queued as ${actionId}, but no link: ${error.message}`);
       throw dbError(tool, `issuing the link for ${actionId}`, error);
     }
-    const many = Array.isArray(checked.payload.queries) ? (checked.payload.queries as unknown[]).length : 0;
+    const many = (checked.payload.queries as unknown[]).length;
     return {
       ...(data as Record<string, unknown>), action_id: actionId, headline, payload: checked.payload,
       ...(logError ? { log_error: logError } : {}),
-      next: "Give Alex the url whole; it lasts 30 minutes. Nothing runs until he clicks Approve; then the desktop helper checks the org " +
-        `against orgs.json and Salesforce and reads. The result line (sf ${actionId} ${many ? `done: N of ${many} queries` : "done"} or failed) ` +
-        `arrives in this chat by itself; then call get_switchboard_sf_result with this action_id, once: ` +
-        `${many ? "every query's result comes back at once, " : "the rows come back once "}and ${many ? "they are" : "are"} deleted, and gone 10 minutes after the read.`,
+      next: "Give Alex the url whole; it lasts 30 minutes. The page shows each query in full and whether it returns record values. " +
+        "Nothing runs until he clicks Approve; then the desktop helper checks the org against orgs.json and Salesforce and reads. " +
+        `The result line (sf ${actionId} done: N of ${many} queries, or failed) arrives in this chat by itself; then call ` +
+        "get_switchboard_sf_result with this action_id, once: every query's result comes back at once and is deleted, and is gone 10 minutes after the read.",
     };
   },
 });
@@ -1100,26 +927,17 @@ export const getSwitchboardSfResultTool = defineTool({
     const { data, error } = await ctx.db.rpc("switchboard_take_sf_result", { p_action_id: actionId });
     if (error) throw dbError(tool, "taking the result", error);
     const got = data as Record<string, unknown> | null;
-    // 265 (O48): a read of several queries comes back all at once, ordered by index; 265's take adds action_id and,
-    // per result, production_full_data, both kept.
-    if (got && Array.isArray(got.results)) {
-      const results = got.results as Record<string, unknown>[];
-      const full = results.some((x) => x.production_full_data === true);
+    // Every query's result comes back at once, ordered by index (265, O48). 7b.1 s11 (contract 7b section 9): no
+    // PRODUCTION FULL DATA stamp; the take no longer returns production_full_data.
+    if (got) {
+      const results = (Array.isArray(got.results) ? got.results : []) as Record<string, unknown>[];
       return {
-        ...(full ? { stamp: "PRODUCTION FULL DATA" } : {}),
         action_id: got.action_id ?? actionId,
         results: results.map((x) => ({
           index: x.index, label: x.label, ok: x.ok === true, count: x.count, rows: x.rows, truncated: x.truncated === true,
-          production_full_data: x.production_full_data === true, ...(x.ok === true ? {} : { reason: x.reason }),
+          ...(x.ok === true ? {} : { reason: x.reason }),
         })),
         note: "These results are now deleted from Alfred and won't come back. Summarise them by label; don't repeat raw rows, and never put them in a CLI prompt.",
-      };
-    }
-    if (got) {
-      return {
-        ...(got.production_full_data === true ? { stamp: "PRODUCTION FULL DATA" } : {}),
-        action_id: actionId, row_count: got.row_count, truncated: got.truncated === true, rows: got.rows,
-        note: "These rows are now deleted from Alfred and won't come back. Summarise them; don't repeat raw rows, and never put them in a CLI prompt.",
       };
     }
     // Nothing to take: say which.

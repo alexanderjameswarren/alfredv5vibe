@@ -58,7 +58,7 @@ const SIM_TEXTS = {
   automation_unchanged: () => 'Confirm the triggers and flows are the same as when the pre-check read them. If they differ, the run stops with nothing changed.',
   // 7b.1 s9 (Alex's slip c): a removal page has no record count; its count is what it removes, found by find_kept_class.
   type_count: (r) => (r.page === 'remove_temp_code'
-    ? `You type the count of what it will remove, at most ${removalParts(r).length} (${andList(removalParts(r))}), less any find_kept_class found already gone, in the terminal; anything else stops with nothing changed.`
+    ? `You type how many of them are still in production, at most ${removalParts(r).length} (${andList(removalParts(r))}), in the terminal. The first step lists any already gone; any other number stops with nothing changed.`
     : `You type the count, ${num(r.counts?.total ?? r.counts?.undo_up_to ?? r.counts?.expected)}, in the terminal; anything else stops with nothing changed.`),
   // s52: a delete's data operation in a delete's words (W6a's undo, a delete, is the module's example).
   write: (r) => (r.operation?.kind === 'delete'
@@ -72,6 +72,9 @@ const SIM_TEXTS = {
       ? 'Read the batch job by its Id (status, batches, errors), then read back what the Writes row declares.'
       : 'Read each record back and confirm the goal, and that nothing else changed.'),
   save_results: () => "Save the run's results to your PC and to Alfred. It also saves results.json on your PC.",
+  // 7b.1 s13 (item 1): a removal page's first two steps in plain words, not their codes.
+  find_kept_class: (r) => `Check production for ${andList(removalParts(r)) || 'what this run removes'}, and list any that are already gone.`,
+  validate_removal: (r) => `Check that removing the class ${r.operation?.class?.name ?? '?'} and its test class ${r.operation?.class?.test_class ?? '?'} would succeed in production, running the named tests. Nothing is removed yet.`,
   // s57 (data runs' s52d, the start marker): a removal page's two clean-up steps, in the module's words. Elsewhere
   // (a logic data operation's delete_id_file, a delete page's confirm_gone) they keep the code's words.
   delete_id_file: (r) => (r.page === 'remove_temp_code'
@@ -978,7 +981,7 @@ export const SCENARIOS = {
         ...s,
         request: { ...s.request, pretend: { scenario: 'remove_class_already_gone' } },
         run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 18 * MIN), status: 'succeeded', ok: true, pass: true,
-          summary: 'find_kept_class found nothing left in production: the class, its test class and the Id file were already gone.' },
+          summary: 'Nothing was left in production: the class, its test class and the Id file were already gone.' },
         // s43b (263): nothing removed; what was found gone in already_gone; the Id file none, its name there.
         outcome: { remove: { removed: [], already_gone: ['GiftStageFixBatch', 'GiftStageFixBatchTest', 'dataop-ids:GiftStageFixBatch:demo_gift_campaign-x1y-s4-ab12'], test_count: 0, id_file: 'none' },
           still_left: { class: false, id_file: false } },

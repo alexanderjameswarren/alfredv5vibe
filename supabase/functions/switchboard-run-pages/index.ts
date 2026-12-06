@@ -45,11 +45,14 @@ function deps(): Deps {
       if (!row) return false;
       // Only while open and unchanged since read (updated_at): of two answers at once, the second changes nothing, so
       // no answer is lost. Earlier ticks are kept, with this visit's on top.
-      const updated = must(await db.from("switchboard_code_reviews")
+      const res = await db.from("switchboard_code_reviews")
         .update({ status, acks: { ...(row.acks ?? {}), ...acks }, answers: [...(row.answers ?? []), answer],
                   answered_at: answer.at, updated_at: new Date().toISOString() })
         .eq("id", reviewId).eq("user_id", userId).eq("status", "open").eq("updated_at", row.updated_at)
-        .select("id")) as { id: string }[] | null;
+        .select("id");
+      // 7b.1 s13 (item 4): the diff raced the click; the page gets plain words, not the constraint's.
+      if (res.error?.code === "23514" && /reviewed_has_diff/.test(res.error.message)) return "no_diff";
+      const updated = must(res) as { id: string }[] | null;
       return Boolean(updated?.length);
     },
   };

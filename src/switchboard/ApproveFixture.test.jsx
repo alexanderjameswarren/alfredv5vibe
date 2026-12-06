@@ -106,6 +106,27 @@ test('an unknown kind says there is no fixture for it', async () => {
   expect(screen.getByText(/\/approve-fixture\/sf_dataquery/)).toBeInTheDocument();
 });
 
+// 7b.1 s11: the sf_read fixture, SELECT queries with their tags.
+test('dev server: /approve-fixture/sf_read shows each query in full with its tag, and nothing is fetched', async () => {
+  appAt('/approve-fixture/sf_read');
+  const org = await screen.findByTestId('approve-sf-read-org');
+  expect(org).toHaveTextContent(/production, read only/i);
+  expect(screen.getByText('SF READ ON demo-prod (PRODUCTION): 4 QUERIES')).toBeInTheDocument();
+  expect(screen.getByTestId('approve-sf-query-1-tag')).toHaveTextContent('Counts only');
+  expect(screen.getByTestId('approve-sf-query-2-tag')).toHaveTextContent('Returns record values: actblue__APIID__c');
+  expect(screen.getByTestId('approve-sf-query-3-tag')).toHaveTextContent('Returns record values: CALENDAR_MONTH(CreatedDate)');
+  expect(screen.getByTestId('approve-sf-query-4-tag')).toHaveTextContent('Returns record values: Name, Amount__c, Contact__r.Email');
+  expect(screen.getByTestId('approve-sf-query-4-soql').textContent).toContain('\nFROM Demo_Plan__c\n');
+  expect(screen.queryByText(/production full data/i)).toBeNull();
+  fireEvent.change(screen.getByTestId('approve-fixture-read'), { target: { value: 'sandbox' } });
+  expect(await screen.findByText('SF READ ON demo-sandbox (SANDBOX): 1 QUERY')).toBeInTheDocument();
+  expect(screen.getByTestId('approve-sf-read-org')).toHaveClass('bg-sky-700');
+  fireEvent.change(screen.getByTestId('approve-fixture-read'), { target: { value: 'ten' } });
+  await waitFor(() => expect(screen.getByTestId('approve-sf-query-10-soql').textContent).toHaveLength(20000));
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(supabase.auth.getSession).not.toHaveBeenCalled();
+});
+
 test('7b.1 C3: sf_dataop and sf_datawrite have no fixture now', async () => {
   for (const kind of ['sf_dataop', 'sf_datawrite']) {
     const { unmount } = appAt(`/approve-fixture/${kind}`);

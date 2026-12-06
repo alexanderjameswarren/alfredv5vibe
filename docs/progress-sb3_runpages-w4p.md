@@ -14,8 +14,8 @@ Build thread under the Switchboard 3.0 Project. alfred-v5 only; the switchboard 
 | s7 | run pages: SOQL in full, per-row file, check mode, rehearsal set-up, logic declaration and scope, option B retype, Check results (consume_run_link's p_mode, drafted in the _pending_ request file) | 4 turns | | done, not committed (s7 stopped at the plan guard for switchboard_runs; s7b finished it); SQL drafted, not queued |
 | s8 | code review page (helper diff, full commit), /rerun refuses logic, C3 (retired kinds out of every layer), migration draft | 4 turns | | done as run tags s9 and s9b, not committed; SQL drafted, not queued |
 | s9 | database step (run tag s10): request and review/C3 migrations, tests 2 and 4; deploy mcp, switchboard-run-pages, switchboard-runner | 3 turns + approvals | db:fn:switchboard_queue_run_request, db:fn:switchboard_correct_run_request, db:fn:switchboard_consume_run_link, db:fn:switchboard_retry_run, db:fn:switchboard_run_preview, db:fn:switchboard_issue_link, db:fn:switchboard_record_code_review, db:fn:switchboard_record_code_diff, db:fn:switchboard_record_run_outcome, db:table:switchboard_code_reviews, db:table:switchboard_run_requests, db:deploy | |
-| s10 | reads by link: {label, soql} queries, labels, the sb_setup level removal (tool, ApprovePage, runner, skills), migration draft; built and committed, not deployed | 3 turns | | |
-| s11 | database step: reads migration and test 3; deploy mcp, switchboard-runner; held for the hub | 2 turns + approvals | db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_take_sf_result, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log, db:table:switchboard_actions, db:deploy | |
+| s10 | reads by link: {label, soql} queries, labels, the sb_setup level removal (tool, ApprovePage, runner, skills), migration draft; built and committed, not deployed | 3 turns | | done as run tags s11 (plan) and s11b (build), not committed; SQL written, not queued |
+| s11 | database step (run tag s12): reads migration and test 5; deploy mcp, switchboard-runner; held for the hub | 2 turns + approvals | db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_actions_guard, db:fn:switchboard_take_sf_result, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log, db:table:switchboard_actions, db:deploy | held until the hub says 7b.2's reads are ready |
 | s12 | follow-ups: the hub's answers on names, test runs, review fixes | 1 turn | | |
 | s13 | follow-ups: end-to-end with 7b.2 once it lands (pages, reads, review diff) | 1 turn | | |
 | s14 | close: skills and docs settled, Finish | 1 turn | | |
@@ -377,6 +377,468 @@ Done:
 - Queued test 4 (--test): 1e80abd7-5849-405e-aee7-a3cb3c1ee52e.
 - All db: claims and db:deploy still held. The Checkpoint is next.
 
+## s11 (sb3_runpages-w4p-s11-r7m2): plan for reads by link (contract section 9)
+
+The Checkpoint (b532464) released every db: claim and db:deploy; this thread holds 45 file claims and no db: item.
+Deploy hold (section 12): s11b builds, and the work is committed in the worktree. The migration is not applied and
+nothing is deployed until the hub says 7b.2's helper side of reads is ready (s12).
+
+### Where the read shape and the levels live today
+
+- MCP tool, supabase/functions/_shared/tools/switchboard.ts:
+  - sfReadPayload, sfReadQueries and sfReadLevel: the level grammar, structured filters and group_by, and the 32,000
+    cap.
+  - sfReadHeadline: "PRODUCTION FULL DATA:".
+  - queue_switchboard_sf_read: kill switch and budget, kept.
+  - get_switchboard_sf_result: stamp and production_full_data.
+  - sbSetupPayload: SB_ORG_KEYS and SB_ORG_NEEDS level, the objects-or-metadata rule, and TERMINAL_ONLY's
+    contract-flag and ids/data names.
+- MCP descriptions and zod schemas, supabase/functions/mcp/index.ts (about lines 3775 to 3900): queue_switchboard_sf_read
+  (level, filters, group_by, PRODUCTION FULL DATA, "never SOQL"), get_switchboard_sf_result, and
+  queue_switchboard_sb_setup's org level.
+- Runner, supabase/functions/switchboard-runner/core.ts:
+  - sfResult (single read) and the queries path (O46): LEVELS, the level and object log columns, and
+    production_full_data stamping.
+  - index.ts: the /sf-result comments.
+  - The sf_read kind and the result fetch stay.
+- Approve page, src/switchboard/ApprovePage.jsx: sfReadLines, SfReadQueries, filterWords, groupWords,
+  isProductionFullData and its banner, the "access level against orgs.json" line, and the sb setup org line's
+  "level ...". The banner's style is in src/switchboard/runs/look.js. ApproveFixture.jsx has no read sample today.
+- Database:
+  - switchboard_sf_read_payload_ok (265) behind the constraint switchboard_actions_sf_read_payload.
+  - The constraint switchboard_actions_sb_setup_payload: every org needs level objects or metadata.
+  - switchboard_sf_results.production_full_data (233).
+  - switchboard_take_sf_result (265) returns it.
+  - switchboard_sf_read_log.level, with the check switchboard_sf_read_log_level, plus object, fields, filters,
+    objects and group_by.
+  - The guard (248) has no sf_read rule.
+  - switchboard_settings.sf_reads_enabled is the kill switch, kept.
+  - No level column or setting exists anywhere else.
+- Skills:
+  - salesforce-workflow, the reads section (about lines 655 to 700): levels, orgs.json, structured queries, the banner.
+  - sf-diagnose: lines 39, 70-71, 118, 168 and 176-177 (read levels, the banner, "lowest level first").
+  - cli-workflow: only names get_switchboard_sf_result; unchanged.
+- sf_dataquery: untouched.
+
+### Files (s11b)
+
+- create:
+  - src/switchboard/readLabel.js and readLabel.test.js: the "Counts only" or "Returns record values: <fields>" label
+    from a SELECT list.
+  - supabase/migrations/_pending_sb3_runpages-w4p_reads.sql
+  - supabase/tests/sb3_runpages-w4p/5_reads_test.sql
+- update:
+  - supabase/functions/_shared/tools/switchboard.ts and switchboard.test.mjs
+  - supabase/functions/mcp/index.ts and index.test.mjs
+  - supabase/functions/switchboard-runner/core.ts, core.test.mjs and index.ts
+  - src/switchboard/ApprovePage.jsx and ApprovePage.test.jsx
+  - src/switchboard/ApproveFixture.jsx and ApproveFixture.test.jsx (read samples: counts only, record values, a long
+    query)
+  - src/switchboard/runs/look.js (drop the banner style if nothing else uses it)
+  - .claude/skills/salesforce-workflow/SKILL.md
+  - .claude/skills/sf-diagnose/SKILL.md (not claimed yet; free)
+  - docs/progress-sb3_runpages-w4p.md
+- delete: nothing.
+
+### Database (the migration, numbered at s12's database step, after gitsync; probably 271)
+
+1. switchboard_sf_read_payload_ok(jsonb): the new shape is {alias, production, queries: [{label, soql}]}:
+   - alias as today; production a boolean;
+   - queries 1 to 10, each exactly {label, soql};
+   - label 1 to 60 characters, no control character, unique in the read;
+   - soql a string of 1 to 20,000 characters starting with SELECT (after blank space, any case);
+   - the payload at most 100,000 characters.
+   It still accepts 265's shapes for rows already stored (see Q1).
+2. switchboard_actions_guard (from 248): on insert, an sf_read must be the new shape, and an sb_setup org must not
+   carry level (Q1).
+3. switchboard_actions_sb_setup_payload: drop and add it again, with level optional (objects or metadata, so old
+   rows pass on their status updates); the guard refuses it on new rows.
+4. switchboard_take_sf_result: replaced (same signature and grants).
+   - It always returns {action_id, results: [{index, label, ok, count, rows, truncated, reason?}]}.
+   - It no longer returns production_full_data.
+   - Take-once, the 10-minute expiry and "null until every query has stored its row" are unchanged.
+5. switchboard_sf_results: drop production_full_data (after 4; the rows live 10 minutes, so no history is lost).
+6. switchboard_sf_read_log: add label (text, 1 to 60, nullable). query_text carries the approved SOQL. level, object,
+   fields, filters, objects and group_by are kept for old rows and no longer written (Q2).
+7. The comments on switchboard_actions.payload, the constraints and the columns; a smoke check that undoes itself;
+   conformance. No new table, view or function, so no new grant.
+- db: items to claim at s12: db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_actions_guard,
+  db:fn:switchboard_take_sf_result, db:table:switchboard_actions, db:table:switchboard_sf_results,
+  db:table:switchboard_sf_read_log, db:deploy, and the migration number from number-migration. All checked free
+  today.
+
+### Limits
+
+- Added, each refusing only a malformed read:
+  - queries must be exactly {label, soql};
+  - soql must be a string starting with SELECT, at most 20,000 characters;
+  - the payload at most 100,000 characters (up from 32,000);
+  - the sb_setup guard refuses level on a new org.
+- Kept:
+  - alias format; production a boolean;
+  - 1 to 10 queries; unique labels of at most 60 characters;
+  - the kill switch (sf_reads_enabled);
+  - the budget (20 reads per 10 minutes, 200 a day, one read = one count);
+  - results expire after 10 minutes and come back once;
+  - the 1,000-row cap per query, which truncates and flags; it never refuses (Q3).
+- Removed:
+  - the level enum and the per-level rules: objects lists, metadata describes, ids returns only Id/CreatedDate/
+    LastModifiedDate, data;
+  - "never SOQL text";
+  - the structured fields, filters, count, limit and group_by grammar: the depth of 2, the 20 conditions, the
+    100-item in list, like's starts/contains/ends, group_by's 1 or 2 entries and its month-only rule at ids;
+  - the single-read shape;
+  - the 32,000 cap;
+  - PRODUCTION FULL DATA (headline, banner, result stamp, column);
+  - sb_setup's required level (objects or metadata), and the "ids and data stay in the terminal" refusal;
+  - TERMINAL_ONLY's contract-flag names, now just unknown keys.
+
+### The label (page only, readLabel.js)
+
+- It parses the top-level SELECT list: commas outside brackets and quotes, up to the first top-level FROM.
+- "Counts only" when every item is COUNT(), an aggregate (COUNT, COUNT_DISTINCT, SUM, AVG, MIN, MAX, with or without
+  an alias), Id, CreatedDate or LastModifiedDate.
+- Otherwise "Returns record values: " and the other items as written.
+- A subquery, TYPEOF or FIELDS(...) is a record value.
+- Never a refusal: if the list can't be parsed, "Returns record values: (could not read the field list)".
+
+### Tests
+
+- Unit:
+  - switchboard.test.mjs: the new payload rules and every refusal sentence, the old shapes refused, the headline,
+    sf_result's shape with no stamp, sb setup without level and refusing level.
+  - index.test.mjs: the schemas and descriptions.
+  - core.test.mjs: /sf-result per query, the log row's label and query_text, no production_full_data, and the kill
+    switch.
+  - ApprovePage.test.jsx: each query shown in full with its label; no banner; the sb setup line without level.
+  - readLabel.test.js: counts, aggregates with aliases, GROUP BY fields, relationship fields, subqueries, FIELDS(ALL),
+    a FROM inside a string.
+  - ApproveFixture.test.jsx.
+- SQL: 5_reads_test.sql (--test at s12). It checks:
+  - the new shape accepted, each malformed one refused;
+  - an old shape refused on insert but an old row's status update still passing;
+  - sb_setup with level refused on insert;
+  - take_sf_result's shape with production_full_data gone; the label column; conformance.
+
+### Questions for Alex (s11)
+
+- Q1. Old rows: Postgres checks a CHECK constraint on every update of a row, so an sf_read or sb_setup row stored
+  in the old shape would fail its next status change (expiry, consume) if the constraint accepted only the new
+  shape. Plan: the constraints keep accepting the old shapes, and the guard refuses them on insert (as 244 did for
+  org_type). OK?
+- Q2. The read log keeps its old columns (level, object, fields, filters, objects, group_by) for history and stops
+  writing them, and gains label. Or should they be dropped?
+- Q3. The kill switch, the budget and the 1,000-row cap per query stay. Section 9 doesn't remove them, and the
+  "Kept" list doesn't name them either. I see no conflict. Confirm?
+- Q4. Section 9 has no describe or object list: the metadata and objects levels go. Diagnosis can still query
+  EntityDefinition and FieldDefinition with SOQL, and sf_check's metadata check stays. Is losing the describe
+  read intended?
+- Q5. The label rule taken literally makes a GROUP BY field in the SELECT list ("SELECT Status__c, COUNT(Id) ...
+  GROUP BY Status__c") "Returns record values: Status__c", and makes SUM(Amount) "Counts only". OK?
+- Q6. The label lives on the page only. The tool's headline becomes "SF READ ON <alias> (PRODUCTION|SANDBOX):
+  N QUERIES, READ ONLY". OK, or should the tool's reply carry each label too?
+- Q7. "Each query a SELECT" is checked only as text that starts with SELECT. A semicolon or bad syntax is left to
+  Salesforce, which reports per query (ok false with its reason). OK?
+- Q8. The sb_setup link sends no vault or domain settings today (no such keys in SB_KEYS or the constraint), so
+  that part of section 9 needs no change here. Confirm.
+
+Alex's answers: Q1 yes; Q2 keep the old columns, add label; Q3 confirmed; Q4 yes (a read is SELECT queries only;
+flagged to the hub); Q5 follow the contract's IWH verification example: a field also in the GROUP BY is Counts only,
+and so are aggregates, Id, CreatedDate and LastModifiedDate (flagged to the hub); Q6 yes, headline "SF READ ON
+<alias> (PRODUCTION|SANDBOX): N QUERIES"; Q7 yes; Q8 confirmed, with a test that proves it.
+
+## s11b (sb3_runpages-w4p-s11b-k5w9): reads build, done, not committed, not deployed
+
+- The tool (switchboard.ts): sf_read takes {alias, production, queries: [{label, soql}]} only; sb_setup refuses an
+  org's level, and every vault, domain and production key (a test proves the link sends none).
+- mcp/index.ts: the read, result and sb_setup descriptions and schemas match.
+- The runner (core.ts, index.ts comments): /sf-result has one path. Each query gets one result row and one log row
+  with its label and the approved SELECT. No level and no production_full_data. A read in an old shape is refused
+  (409, "queue it again").
+- readLabel.js: Counts only, or Returns record values: <fields> (Q5, with the IWH example named as the reason).
+- ApprovePage: each query is numbered with its label, its tag and its SELECT in full (monospace). The org banner is
+  kept. There is no PRODUCTION FULL DATA banner and no level on the sb_setup org line. A read in an old shape says
+  to queue it again.
+- ApproveFixture has an sf_read fixture. look.js loses RED_BANNER.
+- The salesforce-workflow and sf-diagnose skills are rewritten for SELECT reads.
+- The migration, _pending_sb3_runpages-w4p_reads.sql:
+  - an md5 guard on the three live bodies (265's payload check and take, 248's guard);
+  - the payload check (new shape, plus 265's shapes for old rows);
+  - the guard (old read shapes and an sb_setup level refused on insert);
+  - the sb_setup check with level optional;
+  - take without production_full_data;
+  - the column dropped and the log's label added;
+  - a smoke check that undoes itself, then conformance.
+- Test 5 (supabase/tests/sb3_runpages-w4p/5_reads_test.sql): written, not queued.
+- Measured live on 2026-12-04, read-only:
+  - two sf_read rows in the old shape are still link_issued;
+  - six sb_setup rows carry a level.
+  Both stay valid under the new checks.
+- Tests:
+  - functions: 421 of 421 (switchboard-runs 30, switchboard 104, mcp 55, run-pages core 22, runner core 210);
+  - app: 4,323 passed, 7 skipped;
+  - scripts: 77 of 77;
+  - `CI=true npm run build` passed.
+
+## s13 (sb3_runpages-w4p-s13-t4n6): plan for five small fixes, after the hub's m12 (contract revision 5)
+
+Plan only. Live md5s (prosrc, CRLF to LF), read on 2026-12-05:
+- switchboard_record_run_outcome(uuid,jsonb) 04c20e7695ce2d2a4f3cc4051a609189 (269)
+- switchboard_record_code_review(uuid,jsonb) f32ab8c93b1630bd42dbd8344f26c72b (269)
+- switchboard_check_results_gone(uuid,text) 34e7d70142cec3139cf13f7de813df2d (270, called, not replaced)
+- switchboard_record_code_diff(uuid,jsonb) 4d7fb569bebba98a25436e07053c8c52 (not changed)
+- the three the held reads migration guards are unchanged since s11b (e4dd3f25..., 759e55a3..., 7d14ad46...).
+
+**Ships now: items 1, 3, 4 and 5.** Item 2 rides with the held reads deploy.
+
+### 1. The removal page in plain words (ships now; front end only, no migration, no function deploy)
+
+- Where: the words Alex saw come from `src/switchboard/runs/simulation.js` only.
+  - "Find kept class." and "Validate removal." are the `codeWords` fallback, because SIM_TEXTS has no entry for
+    find_kept_class or validate_removal.
+  - Line 61: the type_count text "... less any find_kept_class found already gone ...".
+  - Line 981: a run summary starting "find_kept_class found nothing left ...".
+- A real run page takes its step words from the module's manifest (RunPage.jsx line 565; the code shows in
+  monospace only when the manifest has no text). Those words are built in the switchboard repo (Q3).
+- Change:
+  - add SIM_TEXTS for find_kept_class: "Check production for the temporary class, its test class and the Id file
+    this run removes, and list any that are already gone." The Id-file-only page says "the Id file".
+  - add SIM_TEXTS for validate_removal: "Check that removing the class and its test class would succeed in
+    production, running the named tests. Nothing is removed yet."
+  - type_count: "You type how many of them are still there, at most N (...). The first step lists any already
+    gone; anything else stops with nothing changed."
+  - the summary: "Nothing was left in production: the class, its test class and the Id file were already gone."
+  - The three comments that name the code stay (they are for developers).
+- Files: simulation.js, simulation.test.js, RunPage.test.jsx (line 399 pins the old sentence).
+- Limits: none added or removed.
+
+### 2. Revision 5's label rule (HELD with the reads deploy; front end only)
+
+- Where: `src/switchboard/readLabel.js` (s11b, in ec7139f).
+- Change:
+  - drop the GROUP BY exception (the `groups` set and its parsing). A grouped field now returns its values.
+  - the aggregates are COUNT(), SUM, AVG, MIN and MAX. COUNT_DISTINCT stays only if Alex says so (Q1).
+  - Id, CreatedDate and LastModifiedDate stay counts-only.
+  - the comment cites revision 5 section 9 and the IWH example, now "Returns record values: actblue__APIID__c".
+- Files:
+  - readLabel.test.js: IWH expects record values; the other GROUP BY cases flip.
+  - ApproveFixture.jsx and ApproveFixture.test.jsx: "Duplicate API ids" and "Plans by month" become record values.
+  - ApprovePage.test.jsx: queries 2 and 3 of READ_PROD become record values.
+  - .claude/skills/salesforce-workflow/SKILL.md: drop "and fields that are also in its GROUP BY".
+  - sf-diagnose SKILL.md: no change ("a COUNT() or a GROUP BY count" stays good advice; the page tags it).
+  - mcp/index.ts: checked, states no GROUP BY rule; no change.
+- The held migration is untouched: the label is page-only and never refuses.
+- Limits: none. The label is never a refusal (revision 5).
+- **Keeping it held (Q2).** readLabel and the approve page are front end, which deploys on any push to main, and
+  the s11b page is already in ec7139f on this branch. A Checkpoint names only the migration and function paths,
+  so it carries neither. Item 1's front end, though, ships only when main gets this branch's front end, and that
+  brings the reads page with it.
+
+### 3. still_left recomputed after Check results (ships now; migration, runner and mcp deploys)
+
+- Where: `switchboard_record_run_outcome` (269) writes still_left {class, id_file} from three reads. Its
+  264 carry-forward reads the same. None calls `switchboard_check_results_gone`, which the queue, consume and retry
+  functions (270) do. A Check results run (sf_run, phase check_results) records no outcome, because outcomeOf
+  covers only write and check. So the stored still_left goes stale once Check results passes.
+- Live: six logic dataop requests carry still_left, all {class:false, id_file:false}. None is stale, so no backfill
+  is needed (Q4).
+- Change:
+  - the migration replaces record_run_outcome (md5 guard 04c20e76...). Its still_left reads and the carry-forward
+    add `and not public.switchboard_check_results_gone(d.id, 'class')` and the same for 'id_file';
+  - a new `switchboard_refresh_still_left(p_run_id uuid)`, security definer, granted to service_role only, nothing
+    to anon or authenticated. For a finished, passed check_results run, it recomputes the logic request's
+    outcome.still_left the same way and returns it. Otherwise it returns null and changes nothing;
+  - runner core.ts /result: after finishRun, for a check_results phase it calls the deps hook. A refusal or
+    missing function is noted in the reply; a transient error is retried, as recordOutcome is. index.ts gets the
+    hook;
+  - mcp/index.ts: the "still_left can be stale after Check results" text goes; mcp/index.test.mjs lines ~376-384
+    follow.
+- Limits: none added or removed. still_left only gets more accurate.
+- Tests: runner core.test.mjs (passed run refreshes; failed run doesn't; a missing function is noted), mcp
+  index.test.mjs, and the new SQL test 6 (below).
+
+### 4. A clear message when Reviewed comes before the diff (ships now; switchboard-run-pages deploy)
+
+- Where: CodeReviewPage.jsx already greys Reviewed until the diff arrives (`WAITING_DIFF`). The server's /review
+  (switchboard-run-pages core.ts handleReview) doesn't check, so a stale page reaches 269's constraint
+  `switchboard_code_reviews_reviewed_has_diff` and gets the generic error.
+- Change:
+  - handleReview, when answer is reviewed, commit_full is set and diff is null: 409 "The desktop helper's diff
+    hasn't reached Alfred yet. Wait for it to appear on this page, then click Reviewed again. Nothing was
+    recorded.";
+  - index.ts answerReview maps the constraint's 23514 to the same words, as a backstop for a diff race.
+- No migration. The constraint stays.
+- Limits: none new; the refusal already exists, with clearer words.
+- Tests: switchboard-run-pages core.test.mjs (both paths); CodeReviewPage.test.jsx shows the server's words.
+
+### 5. code_diff's repo required (ships now; migration, mcp and runner deploys)
+
+- Where:
+  - runner index.ts lines 189-194: codeDiffsPending maps a missing repo to null;
+  - core.ts lines 149 and 709 type it `string | null`;
+  - `switchboard_record_code_review` (269) doesn't require it;
+  - codeReviewProblems (runContract.js line 2052, used by the MCP tool) doesn't check it.
+- Live:
+  - one open review has no commit_full and a repo;
+  - three reviewed rows have no diff: two with a repo, one with null;
+  - no review with a full commit lacks a repo.
+- Change:
+  - codeReviewProblems: "Add repo: the client repo's absolute folder, as `sb project add` registered it" when
+    repo isn't a string of 1 to 240 characters (codeDiffProblem's rule);
+  - the migration replaces record_code_review (md5 guard f32ab8c9...) to refuse the same;
+  - runner index.ts: codeDiffsPending leaves out a review with no repo, which affects only old rows (Q5);
+  - core.ts types become `repo: string`;
+  - the simulation's review scenarios get a repo if any lacks one.
+- **Limit added: repo required, 1 to 240 characters, on record_switchboard_code_review.** It blocks a code review
+  recorded with no repo, or one longer than 240 characters. No live open review is affected.
+- Tests: runContract.test.js, simulation.test.js (review scenarios), switchboard-runs.test.mjs, runner
+  core.test.mjs, mcp index.test.mjs if the description changes, and SQL test 6.
+
+### The migration and test (ship now, separate from the reads)
+
+- `supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql`, numbered at s13b's database step:
+  - md5 guards on record_run_outcome and record_code_review;
+  - the two replacements and the new refresh function, granted explicitly, nothing to anon;
+  - a smoke check that undoes itself;
+  - `select public.platform_check_conformance()`.
+- `supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql`: undoes itself and returns a results row. It checks:
+  - still_left false after a passed Check results run;
+  - unchanged after a failed one;
+  - a review with no repo refused.
+- The reads migration stays _pending_ and keeps its own number for s12. If both are numbered, this one is numbered
+  first because it ships first.
+- Database items at s13b's database step:
+  - db:fn:switchboard_record_run_outcome, db:fn:switchboard_record_code_review,
+    db:fn:switchboard_refresh_still_left;
+  - db:table:switchboard_run_requests, db:table:switchboard_code_reviews;
+  - db:deploy.
+- Deploys in order: the migration, then switchboard-runner, mcp and switchboard-run-pages.
+
+### Left alone
+
+The stale consumed sf_dataop and sf_datawrite actions (retired kinds).
+
+### Questions for Alex (s13)
+
+- Q1. Revision 5 names COUNT(), SUM, AVG, MIN and MAX. Is COUNT_DISTINCT also counts-only, or does it return
+  record values? I'd keep it counts-only, since it returns a number.
+- Q2. Items 1 and 2 are both front end, and the reads page is already in ec7139f. Pushing item 1 to main means a
+  Finish, which also deploys the reads page before 7b.2 is ready. Options:
+  (a) item 1 waits for the reads Finish (my suggestion: the simulation words are only Alex's test page);
+  (b) Finish now, and the approve page shows every read link as "queue it again" until s12 ships.
+  Items 3, 4 and 5 ship by Checkpoint either way: their changes are the migration and function paths.
+- Q3. The real run page's step words come from the switchboard module's manifest. Does the hub ask the switchboard
+  thread to use the same plain words for find_kept_class and validate_removal?
+- Q4. No backfill of still_left, since none is stale today. Agreed?
+- Q5. The one old reviewed row with no repo is left out of code_diff, not filled. Agreed?
+
+## s13b, s13c, s13d (-s13b-m8c3, -s13c-j2v7, -s13d-w6p4): the five fixes built, held with the reads
+
+Answers: Q1 COUNT_DISTINCT is counts only; Q2 nothing ships now, all of it goes live with the reads at s12; Q3 the
+manifest's words are 7b.2's; Q4 no backfill; Q5 the old repo-less review is left out of code_diff. s13b and s13c each
+stopped at the plan guard (the contract file outside the scope; then the _pending_ migration's tables not under SQL);
+s13d finished.
+
+- Item 1 (simulation.js): find_kept_class "Check production for <what this run removes>, and list any that are already
+  gone."; validate_removal "Check that removing the class X and its test class Y would succeed in production, running
+  the named tests. Nothing is removed yet."; type_count "You type how many of them are still in production, at most N
+  (...)"; the already-gone summary without the code. Tests in simulation.test.js and RunPage.test.jsx.
+- Item 2 (readLabel.js): the GROUP BY exception gone (revision 5); IWH reads "Returns record values:
+  actblue__APIID__c". readLabel, ApprovePage and ApproveFixture tests, the fixture's comment, and the salesforce-workflow
+  skill (2026-12-05a: the label rule, EntityDefinition and FieldDefinition lookups).
+- Contract copy (docs/7b-run-contract.md): revision 5 in the title and its line; section 9's label bullet and the
+  SELECT-only bullet; the IWH example's label.
+- Item 3:
+  - the migration's record_run_outcome counts switchboard_check_results_gone in its three still_left reads and 264's
+    carry-forward;
+  - new switchboard_refresh_still_left(uuid), service role only, recomputes the logic request's still_left (and its
+    removal pages') after a Check results run; refreshed false when there is no outcome or the run didn't pass;
+  - the runner's /result calls it for a check_results phase, before the status. A refusal is noted, a missing function
+    is noted, anything else gets a 503 retry. The reply carries still_left;
+  - mcp: the "may name what Check results already removed" text replaced.
+- Item 4 (switchboard-run-pages): /review answers 409 no_diff in plain words when Reviewed comes before the diff; the
+  constraint's 23514 maps to the same words.
+- Item 5: codeReviewProblems and record_code_review require repo (1 to 240); answered reviews are exempt on the page;
+  the runner's code_diff skips reviews with no repo (index.ts and core.ts), typed string; the mcp description says so.
+- Migration `_pending_sb3_runpages-w4p_still_left_repo.sql` (md5 guards 04c20e76…, f32ab8c9…, 34e7d701…; refuses if
+  refresh_still_left exists; smoke check; conformance) and test 6, written, not queued, not claimed.
+- Limits added: repo required, 1 to 240 characters, on record_switchboard_code_review (tool and database; blocks a
+  review with no repo or a longer one); Reviewed before the diff refused in words (already refused by the constraint).
+  Removed: none. Labels never refuse.
+- Tests: functions 424 of 424; app 4,329 passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
+
+## s14 (sb3_runpages-w4p-s14-h9d2): the logic run pages' details for 7b.2 (read only)
+
+Answers for helper_runs-m6t (7b.2), from the code at 7f306eb, in the s14 report: the phases' step codes and words, the
+field mapping, and the manifest's step lists. Nothing changed.
+
+## s15 (sb3_runpages-w4p-s15-e3k8): Salesforce's encoded query limit (contract revision 10, section 9)
+
+Hub m12: task 1.rp1 has started; the switchboard repo's reads are in its main (00db43b), not installed, and it refuses
+level in reads and org-setup links, so s12's deploy and Switchboard's reinstall go live together. s12 is cleared.
+
+- queue_switchboard_sf_read (switchboard.ts sfReadPayload): the plain 20,000-character per-query check
+  (SF_SOQL_MAX) is replaced by SF_SOQL_ENCODED_MAX 15,000, measured as encodeURIComponent(soql).length, what the
+  helper's GET carries. Refusal: `Query "<label>" is <n> characters once encoded for the address; Salesforce's REST
+  query limit is 15,000 (contract section 9). Shorten it or split it.` A lone surrogate, which encodeURIComponent
+  can't encode, is refused as a broken character. Kept: 1 to 10 queries, the label rules, SELECT first, the payload's
+  100,000.
+- _pending_ reads migration: switchboard_sf_read_payload_ok has no per-query length now (soql only needs SELECT
+  first); the payload's 100,000 stays. The comment and the smoke check say so (a 20,001-character query passes there).
+  Test 5: p_soql_20001_ok_no_query_length, p_one_query_over_payload_refused, p_payload_95000_ok in place of the
+  20,000 and 20,001 checks.
+- mcp's description and the soql field say 15,000 once encoded, Salesforce's limit; both skills say it too
+  (salesforce-workflow and sf-diagnose 2026-12-06a).
+- Left as is: the run request's check.query (a SELECT of at most 20,000, contract section 4) is another rule;
+  switchboard_sf_read_log.query_text stays at most 20,000 (an encoded 15,000 is never longer as typed);
+  src/switchboard/ApproveFixture.jsx still shows a 20,000-character query for the page layout (outside s15's scope).
+- Tests: functions 425 of 425 (switchboard 105, runner 212, switchboard-runs 30, mcp 55, run-pages 23); app 4,329
+  passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
+
+## s12 and s12b (sb3_runpages-w4p-s12-n5r1, -s12b-c7t5): migrations 271 and 272 queued with tests 5 and 6
+
+- s12: drift check none (main and origin/main still b532464, in HEAD). claims.cmd numbered reads 271
+  (`271_reads.sql`) and still_left_repo 272 (`272_still_left_repo.sql`), without the thread's name, so the Write of
+  271 stopped at the plan guard; s12b's scope named the files.
+- s12b: 271 and 272 written from the _pending_ files (only the header lines differ), both _pending_ files deleted,
+  tests 5 and 6 name them. Claimed db:fn:switchboard_sf_read_payload_ok, _actions_guard, _take_sf_result,
+  _record_run_outcome, _record_code_review, _refresh_still_left, db:table:switchboard_actions, _sf_results,
+  _sf_read_log, _run_requests, _code_reviews and db:deploy (held until s12c's Checkpoint).
+- md5s live, all six as expected (e4dd3f25…, 759e55a3…, 7d14ad46…, 04c20e76…, f32ab8c9…, 34e7d701…), and
+  switchboard_refresh_still_left doesn't exist yet.
+- Queued, in order (queued is not applied; each link after the one before passed):
+  1. 271: 15c7cf46-c657-4432-a14e-6808803678ad
+  2. test 5 (--test): 096580a9-3be5-447d-b841-9b91ffd12320
+  3. 272: 38eb0e41-4dd0-4487-ab72-20ec21b9a852
+  4. test 6 (--test): 6223e4c8-e632-4096-a74a-4486636d595e
+
+## s12c (sb3_runpages-w4p-s12c-f8w3): deploys, and test fixes
+
+- 271 and 272 applied, smoke checks passed, conformance CONFORMANT (Alex). Tests 5 and 6 stopped in setup.
+- Deployed, in order, holding db:deploy: switchboard-runner, mcp, switchboard-run-pages, each "Deployed Functions.".
+- The /queue 401 check was not run: the claims guard refused `curl.exe -s -o NUL ...` (the -o NUL counts as a file
+  write). Not retried.
+- Test 5: `to_jsonb(E'a\tb')` becomes `to_jsonb(E'a\tb'::text)` (p_label_control_refused). No other bare-literal
+  to_jsonb in the file; the `'...' || repeat(...)` arguments are already text.
+- Test 6: the used links in setups s and o now set `desktop = '{"answer": "running", "panel": true, "helper": true}'`
+  (switchboard_run_links_check1: used_at needs desktop). No check's expectation changed.
+- Queued (--test): test 5 ba9a7f6b-b230-4dbd-9b1f-fef23b670afe, test 6 8e88f9e5-4ea5-4427-aacf-38c3ff355807.
+- Function tests 425/425; `CI=true npm run build` passed.
+
+## s12d (sb3_runpages-w4p-s12d-p6v2): test 6's setup audited
+
+- Test 5 passed 41/41. Test 6 stopped in setup on switchboard_run_requests_outcome_whole: the removal page was
+  inserted with outcome but no outcome_run_id or outcome_recorded_at.
+- Read live (get_sql_read): every CHECK, trigger, unique index, foreign key and NOT NULL-without-default on
+  switchboard_run_requests, _run_links, _actions, _runs and _code_reviews. Triggers: switchboard_actions_guard (sf_run
+  becomes consumed, needs_click set, picked_up_at once) and the audit triggers. outcome_run_id has no foreign key.
+- Fix: the removal page gets its own link, sf_run action (failed) and finished run (ok false, pass false), its link
+  used with the desktop answer, then outcome {still_left}, outcome_run_id and outcome_recorded_at together. It keeps
+  an outcome because switchboard_refresh_still_left updates only removal pages whose outcome is not null, and s1, s2
+  and s4 read the page's still_left. A failed run removed nothing, so no remove key changes the logic request's read.
+- Every other setup row in s, o and r already met every constraint. No check's expectation changed.
+- Queued (--test): test 6 4e77ce2c-82ef-46f3-9e54-e1225c8a736f.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -396,14 +858,43 @@ Done:
 | s10b (to the report) | 16:19:05 | 16:33:03 | 13m 58s |
 | s10c (to the report) | 16:43:45 | 16:45:05 | 1m 20s |
 | s10d (to the report) | 16:49:40 | 16:51:49 | 2m 09s |
+| s11 (to the report) | 17:12:03 | 17:15:01 | 2m 58s |
+| s11b (to the report) | 17:17:52 | 17:36:59 | 19m 07s |
+| s13 (to the report) | 05:28:07 | 05:33:26 | 5m 19s |
+| s13b (to the plan guard stop) | 05:35:00 | 05:38:01 | 3m 01s |
+| s13c (to the plan guard stop) | 05:43:25 | 05:48:33 | 5m 08s |
+| s13d (to the report) | 05:55:27 | 06:02:21 | 6m 54s |
+| s14 (to the addendum) | 14:45:56 | 14:50:04 | 4m 08s |
+| s15 (to the report) | 12:12:24 | 12:17:04 | 4m 40s |
+| s12 (to the plan guard stop) | 12:32:48 | 12:35:00 | 2m 12s |
+| s12b (to the progress) | 12:47:46 | 12:52:39 | 4m 53s |
+| s12c (to the progress) | 13:04:15 | 13:07:26 | 3m 11s |
+| s12d (to the progress) | 13:14:00 | 13:15:48 | 1m 48s |
 
 ## Next step's scope
 
-The Checkpoint, once test 4 passes. Alex runs gitpush in Checkpoint mode for this worktree, with these paths: everything deployed or applied from s6 to s10d, so main matches what is live. It releases every db: claim and db:deploy. Then s10e checks with `claims.cmd status` that they went.
-- Migrations: supabase/migrations/269_7b_review_c3.sql, supabase/migrations/270_7b_request.sql
-- Tests: supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql, supabase/tests/sb3_runpages-w4p/4_review_rerun_c3_test.sql (1_multi_undo_test.sql is already in main, from 0e89d92)
-- Functions: supabase/functions/_shared/tools/switchboard-runs.ts, supabase/functions/_shared/tools/switchboard-runs.test.mjs, supabase/functions/_shared/tools/switchboard.ts, supabase/functions/_shared/tools/switchboard.test.mjs, supabase/functions/mcp/index.ts, supabase/functions/mcp/index.test.mjs, supabase/functions/switchboard-run-pages/core.ts, supabase/functions/switchboard-run-pages/core.test.mjs, supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs, supabase/functions/switchboard-runner/index.ts
-- App: src/switchboard/ApproveFixture.jsx, src/switchboard/ApproveFixture.test.jsx, src/switchboard/ApprovePage.jsx, src/switchboard/ApprovePage.test.jsx, src/switchboard/runs/CodeReviewPage.jsx, src/switchboard/runs/CodeReviewPage.test.jsx, src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/codeDiff.js, src/switchboard/runs/codeDiff.test.js, src/switchboard/runs/liveSource.js, src/switchboard/runs/liveSource.test.js, src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js
-- Docs and skill: docs/7b-run-contract.md, docs/progress-sb3_runpages-w4p.md, .claude/skills/salesforce-workflow/SKILL.md
-- Proposed gitcom message: "sb3_runpages-w4p 7b.1: run request contract (270), code review diff and C3 (269), run pages for Deploy and count, Start and Check results, code review page, /rerun refuses a logic run; mcp, switchboard-run-pages and switchboard-runner deployed"
-- s10e scope: create nothing; update docs/progress-sb3_runpages-w4p.md; delete nothing; deploy nothing; SQL none. Estimated run: 5m
+Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
+(checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:
+- supabase/migrations/271_reads.sql, supabase/migrations/272_still_left_repo.sql
+- supabase/migrations/_pending_sb3_runpages-w4p_reads.sql (deleted),
+  supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql (deleted)
+- supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql
+- .claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md
+- docs/7b-run-contract.md, docs/progress-sb3_runpages-w4p.md
+- src/switchboard/ApproveFixture.jsx, ApproveFixture.test.jsx, ApprovePage.jsx, ApprovePage.test.jsx, readLabel.js,
+  readLabel.test.js; src/switchboard/runs/CodeReviewPage.test.jsx, RunPage.test.jsx, look.js, runContract.js,
+  runContract.test.js, simulation.js, simulation.test.js
+- supabase/functions/_shared/tools/switchboard.ts, switchboard.test.mjs, switchboard-runs.test.mjs;
+  supabase/functions/mcp/index.ts, index.test.mjs; supabase/functions/switchboard-run-pages/core.ts, core.test.mjs,
+  index.ts; supabase/functions/switchboard-runner/core.ts, core.test.mjs, index.ts
+
+gitcom message: "sb3_runpages-w4p 7b.1 s12c: reads by link live (271), still_left and code review repo (272),
+runner, mcp and run pages deployed; tests 5 and 6 setup fixed (s12c, s12d)". Checkpoint releases the db: claims; the next step
+checks with `claims.cmd status` and releases any still held.
+
+- create: nothing
+- update: docs/progress-sb3_runpages-w4p.md
+- delete: nothing
+- deploy: none
+- SQL: none
+- Estimated run: 5m

@@ -5,7 +5,7 @@ description: "Diagnose a problem a Salesforce client reports (Team IMPACT, ActBl
 
 # Salesforce diagnosis
 
-Skill version: 2026-11-12b
+Skill version: 2026-12-06a (reads by labelled SELECT; each query at most 15,000 characters once encoded, Salesforce's limit)
 
 Use when a client reports problems in their Salesforce org and the causes aren't
 known yet. This thread is the **diagnosis and planning thread**, and it stays the
@@ -36,7 +36,7 @@ cli-workflow governs run tags, prompts, reports and the step format.
       main folder.
 4. **Security check**: salesforce-workflow Stage 0 (no Salesforce MCP, read-only
    permissions, worktrees excluded, `sb org verify`, the production login check),
-   plus each org's read level, as a short pass or fail list. Note each sandbox's
+   plus whether reads are switched on, as a short pass or fail list. Note each sandbox's
    kind (developer, partial, full): it decides how real a data rehearsal can be.
 5. **Freshness**: salesforce-workflow Stage 1 for the sandbox, and the repo against
    production (loop step 2).
@@ -67,11 +67,17 @@ git exists (see "Drive folder" under Rules).
    takes: triggers, record-triggered flows, classes, scheduled jobs, validation
    rules, managed-package boundaries, and outside systems the records sync to. It
    reports **hypotheses**, each naming the read that would confirm or rule it out
-   (object, level, fields, filters).
-4. **Reads, one link at a time, lowest level first.** The CLI may propose several;
+   (a labelled SELECT).
+4. **Reads, one link at a time, counts first.** The CLI may propose several;
    Claude trims each to the least that answers it, orders them (counts first), and
-   gives one link per reply with `queue_switchboard_sf_read`: a count, then Ids with
-   dates, and `data` with named fields only when a hypothesis needs field values.
+   gives one link per reply with `queue_switchboard_sf_read`, the queries a
+   hypothesis needs as `{label, soql}`: a COUNT() or a GROUP BY count, then Ids
+   with dates, and named fields only when a hypothesis needs field values. The
+   page tags each query Counts only or Returns record values. Each query is at
+   most 15,000 characters once encoded for the address (`encodeURIComponent`: a
+   space or a double quote counts 3), Salesforce's REST query limit; the queue
+   refuses a longer one before Alex approves, so a long Id list goes in fewer Ids
+   per query, across several labels.
    Fetch with `get_switchboard_sf_result` when the "sf <id> done" line arrives; it
    comes back once. One live link per project code.
    - **An sf read link ends the reply**, the same as git and SQL links, and
@@ -115,7 +121,7 @@ git exists (see "Drive folder" under Rules).
      by the hand-off and the gate (step 12).
 9. **Findings in the repo**, written by the CLI to
    `diagnoses/<yyyy-mm-dd>-<slug>/README.md`: the numbered problems, the hypotheses
-   and which held, the exact reads (object, level, fields, filters, action ids), the
+   and which held, the exact reads (each label and SELECT, action ids), the
    counts, step 7's definitions, step 8's grouping, splits, overrides and order,
    and the Drive path. **No personal data**: Ids and counts only.
 10. **The client findings doc**: a doc artifact, plain language, per problem: what
@@ -165,7 +171,7 @@ client, not promised.
 - **Claude reads; the CLI never does.** The guard refuses the read tools and
   `sf data` in CLI sessions.
 - **Every read is approved by Alex's click**, and the page shows exactly what will
-  be read. Production full data shows a large PRODUCTION FULL DATA banner.
+  be read: each SELECT in full, tagged Counts only or Returns record values.
 - **Minimise.** Count before rows, Ids before fields, the fewest fields that test
   the hypothesis. Whatever Claude reads stays in this chat's history even after
   Alfred deletes it, so summarise instead of repeating rows; for names, emails or
@@ -173,9 +179,9 @@ client, not promised.
 - **A Developer Console step starts by signing in**: a terminal step
   `sf org open --target-org <alias>` (the console is under the gear menu), so the
   org and the sign-in are never left out.
-- **Read levels are set by Alex in his terminal**, per org (see salesforce-workflow,
-  Salesforce reads). If a read is refused for its level, say so and ask; never
-  route around it.
+- **There are no read levels** (see salesforce-workflow, Salesforce reads). If a
+  read is refused (the kill switch, the budget, or the helper's org check), say so
+  and ask; never route around it.
 - **Never claim a cause the data hasn't shown.** Say what's confirmed, what's
   likely, and what read would settle it.
 - **Where things live**: documents of record in the client repo (diagnosis, fix
