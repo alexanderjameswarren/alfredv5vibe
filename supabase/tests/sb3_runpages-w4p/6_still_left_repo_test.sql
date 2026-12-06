@@ -1,5 +1,5 @@
 -- sb3_runpages-w4p 7b.1 s13: still_left after Check results and a code review's repo (the still_left_repo migration,
--- _pending_sb3_runpages-w4p_still_left_repo.sql, numbered at s12). Acting as Alex (auth.uid() from the JWT claims).
+-- supabase/migrations/272_still_left_repo.sql, numbered at s12). Acting as Alex (auth.uid() from the JWT claims).
 -- Requests, links, actions and runs are made by hand, as in test 2.
 -- Covers:
 --   s. switchboard_refresh_still_left: a failed Check results changes nothing; a passed one that removed the class and
@@ -37,6 +37,10 @@ declare
   v_ck_act uuid;
   v_ck_run uuid;
   v_rm     uuid;
+  -- s12d: the removal page's own link, action and finished run, for its recorded outcome (outcome_whole).
+  v_rm_link uuid;
+  v_rm_act uuid;
+  v_rm_run uuid;
   -- o: two logic requests, one with a passed Check results.
   v_o      uuid;
   v_o_link uuid;
@@ -66,18 +70,35 @@ begin
     insert into public.switchboard_runs (user_id, action_id, mode, summary, result, started_at, finished_at)
     values (c_alex, v_st_act, 'pretend', 'TEST: the batch ran', '{"ok": true, "pass": true}'::jsonb, now() - interval '119 minutes', now() - interval '110 minutes')
     returning id into v_st_run;
-    update public.switchboard_run_links set used_at = now() - interval '2 hours', action_id = v_st_act where id = v_link;
+    update public.switchboard_run_links set used_at = now() - interval '2 hours', action_id = v_st_act,
+      desktop = '{"answer": "running", "panel": true, "helper": true}' where id = v_link;
     update public.switchboard_run_requests
        set outcome = jsonb_build_object('job', jsonb_build_object('id', '7075g00000XyZ12AAB', 'started_at', now() - interval '118 minutes'),
                                         'class_kept', c_kept, 'id_file', 'left', 'still_left', c_left),
            outcome_run_id = v_st_run, outcome_recorded_at = now() - interval '110 minutes'
      where id = v_lg;
-    -- Its removal page, queued earlier, with still_left as Start left it.
-    insert into public.switchboard_run_requests (user_id, project_code, page, base_page, simulation, pretend, request, evidence, outcome)
+    -- Its removal page, with still_left as Start left it. (s12d) Its outcome comes with its run, as outcome_whole
+    -- requires: the page's link, action and finished run, then outcome, outcome_run_id and outcome_recorded_at
+    -- together. The run failed and removed nothing, so the outcome holds no remove and still_left is all it says.
+    insert into public.switchboard_run_requests (user_id, project_code, page, base_page, simulation, pretend, request, evidence)
     values (c_alex, 'w4p-s13-sl-rm', 'remove_temp_code', 'remove_temp_code', true, true,
             jsonb_build_object('removal_of', jsonb_build_object('request_id', v_lg::text, 'run_tag', 'w4p-s13-sl-s1-ab12'), 'pretend', 'test'),
-            '[]'::jsonb, jsonb_build_object('still_left', c_left))
+            '[]'::jsonb)
     returning id into v_rm;
+    insert into public.switchboard_run_links (user_id, request_id, request_version, token_hash)
+    values (c_alex, v_rm, 1, encode(sha256(convert_to('w4p-s13-sl-rm-token', 'UTF8')), 'hex')) returning id into v_rm_link;
+    insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by, created_at)
+    values (c_alex, 'sf_run', 'w4p-s13-sl-rm', jsonb_build_object('link_id', v_rm_link::text, 'pretend', true), 'TEST: remove what Start left', 'claude', now() - interval '100 minutes')
+    returning id into v_rm_act;
+    update public.switchboard_actions set status = 'failed', picked_up_at = now() - interval '99 minutes' where id = v_rm_act;
+    insert into public.switchboard_runs (user_id, action_id, mode, summary, result, started_at, finished_at)
+    values (c_alex, v_rm_act, 'pretend', 'TEST: removal failed', '{"ok": false, "pass": false}'::jsonb, now() - interval '99 minutes', now() - interval '95 minutes')
+    returning id into v_rm_run;
+    update public.switchboard_run_links set used_at = now() - interval '100 minutes', action_id = v_rm_act,
+      desktop = '{"answer": "running", "panel": true, "helper": true}' where id = v_rm_link;
+    update public.switchboard_run_requests
+       set outcome = jsonb_build_object('still_left', c_left), outcome_run_id = v_rm_run, outcome_recorded_at = now() - interval '95 minutes'
+     where id = v_rm;
     -- Check results' action and run, failed first.
     insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by, created_at)
     values (c_alex, 'sf_run', 'w4p-s13-sl', jsonb_build_object('link_id', v_link::text, 'phase', 'check_results', 'pretend', true),
@@ -155,7 +176,8 @@ begin
       insert into public.switchboard_runs (user_id, action_id, mode, summary, result, started_at, finished_at)
       values (c_alex, v_o_act, 'pretend', 'TEST: the batch ran', '{"ok": true, "pass": true}'::jsonb, now() - interval '119 minutes', now() - interval '110 minutes')
       returning id into v_o_run;
-      update public.switchboard_run_links set used_at = now() - interval '2 hours', action_id = v_o_act where id = v_o_link;
+      update public.switchboard_run_links set used_at = now() - interval '2 hours', action_id = v_o_act,
+        desktop = '{"answer": "running", "panel": true, "helper": true}' where id = v_o_link;
       if i = 1 then
         insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by, created_at)
         values (c_alex, 'sf_run', 'w4p-s13-o1', jsonb_build_object('link_id', v_o_link::text, 'phase', 'check_results', 'pretend', true),

@@ -1,5 +1,5 @@
--- _pending_ (numbered at s12's database step, after the reads migration), sb3_runpages-w4p 7b.1 s13: still_left after
--- Check results (item 3) and a code review's repo required (item 5). Held with the reads: it ships at s12, with the
+-- 272 (numbered at s12 by claims.cmd number-migration, after 271_reads.sql), sb3_runpages-w4p 7b.1 s13: still_left
+-- after Check results (item 3) and a code review's repo required (item 5). Ships with the reads (271), then the
 -- runner, mcp and switchboard-run-pages deploys.
 --
 --   0. A guard: each function replaced or called below is still the body this file was written against (prosrc md5,

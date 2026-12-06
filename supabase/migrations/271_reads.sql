@@ -1,7 +1,7 @@
--- _pending_ (numbered at s12 by claims.cmd number-migration), sb3_runpages-w4p 7b.1 s11b: reads by link as SELECT
--- queries (docs/7b-run-contract.md, section 9), and the org-setup link's read level removed.
+-- 271 (numbered at s12 by claims.cmd number-migration), sb3_runpages-w4p 7b.1 s11b and 1.rp1 s15: reads by link as
+-- SELECT queries (docs/7b-run-contract.md, section 9), and the org-setup link's read level removed.
 -- Schema change: three functions replaced, one constraint replaced, one column dropped, one column added. No data change.
--- HELD (contract section 12): applied only after the hub says 7b.2's reads are ready.
+-- Cleared by the hub (m12, 1.rp1): goes live with Switchboard's reinstall of the reads (switchboard 00db43b).
 --
 --   0. A guard: each function replaced below is still the body this file was written against (prosrc md5, CRLF read as
 --      LF, measured live on 2026-12-04): 265's payload check and take, 248's guard. If any differs, nothing here runs.
@@ -9,8 +9,9 @@
 --      each exactly label (1 to 60 characters, no control character, not blank, unique in the read) and soql (not
 --      empty, its first word SELECT; Salesforce judges the rest, per query); the payload at most 100,000 characters as
 --      Postgres prints it. s15 (contract section 9, revision 9): no per-query length here. Salesforce's limit, 15,000
---      characters once encoded for the address, is checked once, by the queue tool, before Alex approves. 265's shapes (a single read, or structured queries) are still accepted, by
---      265's body unchanged, so an old row's status can still change (s11 Q1); the guard refuses them on a new row.
+--      characters once encoded for the address, is checked once, by the queue tool, before Alex approves. 265's shapes
+--      (a single read, or structured queries) are still accepted, by 265's body unchanged, so an old row's status can
+--      still change (s11 Q1); the guard refuses them on a new row.
 --   2. switchboard_actions_guard: as 248, plus two INSERT refusals: an sf_read in an old shape (a query without soql),
 --      and an sb_setup whose org carries level (the read levels are gone).
 --   3. switchboard_actions_sb_setup_payload: as 220, with an org's level optional (objects or metadata if present), so

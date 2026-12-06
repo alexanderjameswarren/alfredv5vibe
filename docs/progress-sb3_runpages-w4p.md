@@ -795,6 +795,50 @@ level in reads and org-setup links, so s12's deploy and Switchboard's reinstall 
 - Tests: functions 425 of 425 (switchboard 105, runner 212, switchboard-runs 30, mcp 55, run-pages 23); app 4,329
   passed, 7 skipped; scripts 77 of 77; `CI=true npm run build` passed.
 
+## s12 and s12b (sb3_runpages-w4p-s12-n5r1, -s12b-c7t5): migrations 271 and 272 queued with tests 5 and 6
+
+- s12: drift check none (main and origin/main still b532464, in HEAD). claims.cmd numbered reads 271
+  (`271_reads.sql`) and still_left_repo 272 (`272_still_left_repo.sql`), without the thread's name, so the Write of
+  271 stopped at the plan guard; s12b's scope named the files.
+- s12b: 271 and 272 written from the _pending_ files (only the header lines differ), both _pending_ files deleted,
+  tests 5 and 6 name them. Claimed db:fn:switchboard_sf_read_payload_ok, _actions_guard, _take_sf_result,
+  _record_run_outcome, _record_code_review, _refresh_still_left, db:table:switchboard_actions, _sf_results,
+  _sf_read_log, _run_requests, _code_reviews and db:deploy (held until s12c's Checkpoint).
+- md5s live, all six as expected (e4dd3f25…, 759e55a3…, 7d14ad46…, 04c20e76…, f32ab8c9…, 34e7d701…), and
+  switchboard_refresh_still_left doesn't exist yet.
+- Queued, in order (queued is not applied; each link after the one before passed):
+  1. 271: 15c7cf46-c657-4432-a14e-6808803678ad
+  2. test 5 (--test): 096580a9-3be5-447d-b841-9b91ffd12320
+  3. 272: 38eb0e41-4dd0-4487-ab72-20ec21b9a852
+  4. test 6 (--test): 6223e4c8-e632-4096-a74a-4486636d595e
+
+## s12c (sb3_runpages-w4p-s12c-f8w3): deploys, and test fixes
+
+- 271 and 272 applied, smoke checks passed, conformance CONFORMANT (Alex). Tests 5 and 6 stopped in setup.
+- Deployed, in order, holding db:deploy: switchboard-runner, mcp, switchboard-run-pages, each "Deployed Functions.".
+- The /queue 401 check was not run: the claims guard refused `curl.exe -s -o NUL ...` (the -o NUL counts as a file
+  write). Not retried.
+- Test 5: `to_jsonb(E'a\tb')` becomes `to_jsonb(E'a\tb'::text)` (p_label_control_refused). No other bare-literal
+  to_jsonb in the file; the `'...' || repeat(...)` arguments are already text.
+- Test 6: the used links in setups s and o now set `desktop = '{"answer": "running", "panel": true, "helper": true}'`
+  (switchboard_run_links_check1: used_at needs desktop). No check's expectation changed.
+- Queued (--test): test 5 ba9a7f6b-b230-4dbd-9b1f-fef23b670afe, test 6 8e88f9e5-4ea5-4427-aacf-38c3ff355807.
+- Function tests 425/425; `CI=true npm run build` passed.
+
+## s12d (sb3_runpages-w4p-s12d-p6v2): test 6's setup audited
+
+- Test 5 passed 41/41. Test 6 stopped in setup on switchboard_run_requests_outcome_whole: the removal page was
+  inserted with outcome but no outcome_run_id or outcome_recorded_at.
+- Read live (get_sql_read): every CHECK, trigger, unique index, foreign key and NOT NULL-without-default on
+  switchboard_run_requests, _run_links, _actions, _runs and _code_reviews. Triggers: switchboard_actions_guard (sf_run
+  becomes consumed, needs_click set, picked_up_at once) and the audit triggers. outcome_run_id has no foreign key.
+- Fix: the removal page gets its own link, sf_run action (failed) and finished run (ok false, pass false), its link
+  used with the desktop answer, then outcome {still_left}, outcome_run_id and outcome_recorded_at together. It keeps
+  an outcome because switchboard_refresh_still_left updates only removal pages whose outcome is not null, and s1, s2
+  and s4 read the page's still_left. A failed run removed nothing, so no remove key changes the logic request's read.
+- Every other setup row in s, o and r already met every constraint. No check's expectation changed.
+- Queued (--test): test 6 4e77ce2c-82ef-46f3-9e54-e1225c8a736f.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -822,33 +866,35 @@ level in reads and org-setup links, so s12's deploy and Switchboard's reinstall 
 | s13d (to the report) | 05:55:27 | 06:02:21 | 6m 54s |
 | s14 (to the addendum) | 14:45:56 | 14:50:04 | 4m 08s |
 | s15 (to the report) | 12:12:24 | 12:17:04 | 4m 40s |
+| s12 (to the plan guard stop) | 12:32:48 | 12:35:00 | 2m 12s |
+| s12b (to the progress) | 12:47:46 | 12:52:39 | 4m 53s |
+| s12c (to the progress) | 13:04:15 | 13:07:26 | 3m 11s |
+| s12d (to the progress) | 13:14:00 | 13:15:48 | 1m 48s |
 
 ## Next step's scope
 
-s12 (sb3_runpages-w4p-s12), the database step and deploys for the reads, s13 and s15. Cleared by the hub (m12): it goes
-live with Switchboard's reinstall of the reads (00db43b). In order:
-1. Ask Alex for gitsync, then a drift check: any migration or function change touching these tables or functions
-   means re-planning.
-2. Number both migrations with claims.cmd number-migration, one at a time: reads first, then still_left_repo. Write
-   the numbered files, delete the _pending_ ones, and put the numbers in test 5's and test 6's headers.
-3. Claim:
-   - db:fn:switchboard_sf_read_payload_ok, db:fn:switchboard_actions_guard, db:fn:switchboard_take_sf_result;
-   - db:fn:switchboard_record_run_outcome, db:fn:switchboard_record_code_review, db:fn:switchboard_refresh_still_left;
-   - db:table:switchboard_actions, db:table:switchboard_sf_results, db:table:switchboard_sf_read_log,
-     db:table:switchboard_run_requests, db:table:switchboard_code_reviews;
-   - db:deploy.
-4. Check the md5s live again:
-   - the reads: e4dd3f25…, 759e55a3…, 7d14ad46…;
-   - still_left_repo: 04c20e76…, f32ab8c9…, 34e7d701….
-5. Queue reads; once applied, test 5 with --test. Then still_left_repo; once applied, test 6 with --test.
-6. Deploy switchboard-runner, mcp and switchboard-run-pages straight after the migrations. The old runner would still
-   write production_full_data, and wouldn't refresh still_left.
-7. Run the app build, then ask for a Checkpoint naming the migration and function paths and both skills
-   (.claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md).
+Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
+(checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:
+- supabase/migrations/271_reads.sql, supabase/migrations/272_still_left_repo.sql
+- supabase/migrations/_pending_sb3_runpages-w4p_reads.sql (deleted),
+  supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql (deleted)
+- supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql
+- .claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md
+- docs/7b-run-contract.md, docs/progress-sb3_runpages-w4p.md
+- src/switchboard/ApproveFixture.jsx, ApproveFixture.test.jsx, ApprovePage.jsx, ApprovePage.test.jsx, readLabel.js,
+  readLabel.test.js; src/switchboard/runs/CodeReviewPage.test.jsx, RunPage.test.jsx, look.js, runContract.js,
+  runContract.test.js, simulation.js, simulation.test.js
+- supabase/functions/_shared/tools/switchboard.ts, switchboard.test.mjs, switchboard-runs.test.mjs;
+  supabase/functions/mcp/index.ts, index.test.mjs; supabase/functions/switchboard-run-pages/core.ts, core.test.mjs,
+  index.ts; supabase/functions/switchboard-runner/core.ts, core.test.mjs, index.ts
 
-- create: supabase/migrations/<NNN>_sb3_runpages-w4p_reads.sql, supabase/migrations/<NNN+1>_sb3_runpages-w4p_still_left_repo.sql (numbered by claims.cmd)
-- update: supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql (their numbers in the headers), docs/progress-sb3_runpages-w4p.md
-- delete: supabase/migrations/_pending_sb3_runpages-w4p_reads.sql, supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql
-- deploy: switchboard-runner, mcp, switchboard-run-pages
-- SQL: switchboard_actions, switchboard_sf_results, switchboard_sf_read_log, switchboard_settings, switchboard_run_requests, switchboard_code_reviews, switchboard_runs, switchboard_run_links (the two numbered migrations, then tests 5 and 6 with --test; switchboard_settings is only named in the reads migration's comment, as the s15 scope named it)
-- Estimated run: 30m + approvals
+gitcom message: "sb3_runpages-w4p 7b.1 s12c: reads by link live (271), still_left and code review repo (272),
+runner, mcp and run pages deployed; tests 5 and 6 setup fixed (s12c, s12d)". Checkpoint releases the db: claims; the next step
+checks with `claims.cmd status` and releases any still held.
+
+- create: nothing
+- update: docs/progress-sb3_runpages-w4p.md
+- delete: nothing
+- deploy: none
+- SQL: none
+- Estimated run: 5m

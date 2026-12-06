@@ -1,4 +1,4 @@
--- sb3_runpages-w4p 7b.1 s11b: the reads migration (_pending_sb3_runpages-w4p_reads.sql, numbered at s12). Run after it
+-- sb3_runpages-w4p 7b.1 s11b: the reads migration (supabase/migrations/271_reads.sql, numbered at s12). Run after it
 -- is applied. Acting as Alex (auth.uid() from the JWT claims); the reads and setups are queued by hand, each in its own
 -- project.
 -- Covers:
@@ -50,7 +50,7 @@ begin
       'p_none_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries}', '[]')),
       'p_label_60_ok', public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', to_jsonb(repeat('L', 60)))),
       'p_label_61_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', to_jsonb(repeat('L', 61)))),
-      'p_label_control_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', to_jsonb(E'a\tb'))),
+      'p_label_control_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', to_jsonb(E'a\tb'::text))),
       'p_label_blank_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,0,label}', '"   "')),
       'p_label_twice_refused', not public.switchboard_sf_read_payload_ok(jsonb_set(c_read, '{queries,1,label}', '"Pledged"')),
       -- s15 (contract section 9): no per-query length here; Salesforce's 15,000 encoded is the queue tool's check.
