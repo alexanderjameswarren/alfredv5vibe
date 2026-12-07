@@ -60,14 +60,8 @@ alfred-v5 prompt guard reads the project code out of it to decide whether the
 prompt is in the right window. A tag it cannot parse is **blocked**, not waved
 through.
 
-- `<project-code>` is `<project>-<thread code>`: a name for the work then THIS
-  conversation's own three lowercase letters or digits, made up the first time
-  this thread issues a prompt and then never changed. **The name can be a
-  readable snake_case phrase** — `parallel_threads`, `job_search`,
-  `inbox_triage` — as well as the short forms (`rem`, `clip`, `ken`, `sam`,
-  `dj`, `jobs`). Prefer whichever a stranger would understand in six months.
-  See "The project code" below — it does more work than the rest of the tag put
-  together.
+- `<project-code>`: how codes are made and named is in work-model's section 5,
+  "Codes and names". See "The project code" below for what it does in alfred-v5.
 - **`s<step number>`** — the letter `s`, then digits. `s1`, `s2`, `s10`. A
   follow-up *within* a step adds a letter: `s3b`, `s3c`. Nothing else goes here.
 - **4 random lowercase letters or digits**, so two prompts for the same step
@@ -314,15 +308,13 @@ agreeing to and must not leave anything out.
 
 ### Closing out a project
 
-**A build thread in a hub Project closes only its own thread.** When a Project
-has a hub (a design or diagnosis thread coordinating build threads), a build
-thread never closes the Project. It never records `kind: "final"`, never closes
+**A build thread in a hub Project closes only its own thread.** How a thread and
+a Project close is in work-model's section 10, "Closing". It never records
+`kind: "final"`, never closes
 or tells Alex to close the Project group, never marks a portfolio slice done, and
-never logs a phase's shipped row. When its work is done it reports to the hub and
-waits. It closes only when the hub tells it to, and then closes only itself: the
+never logs a phase's shipped row. It closes only when the hub tells it to, and then closes only itself: the
 gitpush Finish link for its own worktree, then the chat rename to "Done" with its
-code. Threads almost always close at the end of a phase, since the next phase
-starts in a fresh chat. The hub alone decides whether a phase or the Project
+code. The hub alone decides whether a phase or the Project
 closes: it records the estimate correction, logs the phase's shipped row, updates
 the slice, and gives Alex the final instructions, including whether the Project
 group stays open. A thread unsure whether its Project has a hub asks, rather than
@@ -452,17 +444,8 @@ work:
   project code out of**, which is why the step segment has to be `s<number>` and
   nothing else.
 
-**Choosing one.** Pick it once, in the first prompt of a project, and never
-change it: `<project>` names the work and `<thread code>` is this conversation's
-three characters. The name can be short (`claims`, `ken`, `sam`, `dj`, `jobs`,
-`inbox`) or a readable snake_case phrase (`parallel_threads`, `job_search`) —
-**prefer the readable one**, because this string names the worktree folder and
-every claim that thread holds, and it is what you will be reading in
-`claims.cmd status` six months from now. It must be lower case letters, digits,
-hyphens and underscores. If the same project is picked
-up in a new claude.ai thread later, keep the *original* project code — the
-worktree and its claims are named after it, and a new thread code would strand
-them.
+**Choosing one.** How a code is chosen and kept is in work-model's section 5,
+"Codes and names" (and section 4, "Threads", for a moved chat).
 
 In the Alfred repo (alfred-v5), the `CLAUDE.md` rule makes the CLI push its
 closing message to the clipboard with `clip.cmd --tag <tag>` EVERY
@@ -511,13 +494,6 @@ step 2). The main checkout is used only when Alex asks for it.
 
 ### Starting a new project
 
-**One Project group per piece of work.** One group means one project code, one
-estimate, one closeout and one shipped row. A portfolio lane holds many slices; a
-Project group is not a lane. A batch Project is only for small fixes done together
-in one CLI session under one code. So Claude suggests a separate Project group for
-each new piece of work, rather than adding items to a standing catch-all Project
-such as one named "Fast track".
-
 **CLI work Claude suggests is a project.** When Claude, in any thread, suggests
 the CLI for a job, even a one-prompt fix or a data script, the job follows this
 section in full: a project code and chat name, its own Project group, the
@@ -529,19 +505,16 @@ build, even when it is that build's first real case. Name the related Project in
 the new one's overview item instead.
 
 **A later phase of a multi-phase project** (Switchboard 2.0 Phase 2 after Phase 1)
-reuses the existing Project group and keeps its original project code, just as a
-project picked up in a new thread does ("The project code", above). A group holds
-one `project_code`, so a new code would overwrite it and split the step counts and
-the estimate history. Step 1a creates no new group for it, and the new phase's
+reuses the existing Project group. Its codes follow work-model's sections 4,
+"Threads", and 5, "Codes and names". Step 1a creates no new group for it, and the new phase's
 scope is recorded with `record_project_estimate` `kind: "scope_increase"`, with
 `steps_added` and a one-line `reason`, not as a new initial estimate.
 
 In this order:
 
-1. **Project code and chat name.** Claude picks the project code (a later phase
-   keeps the original one), and tells Alex
-   what to rename this claude.ai chat to: **"Not done", then the project code and
-   a few words**, e.g. "Not done overwatch-q4n Overwatch". The name must contain
+1. **Project code and chat name.** Claude picks the code and tells Alex what to
+   rename this claude.ai chat to; the chat name's shape is in work-model's section 5,
+   "Codes and names". The name must contain
    the project code, because that is how Switchboard finds the chat's Chrome
    window. Closeout's rename removes "Not done". Alex renames it; Claude cannot.
 1a. **The Project group and its plan.** A later phase skips this step: its group
@@ -587,9 +560,7 @@ In this order:
      `status: "paused"` and a one-line `paused_reason`) or leave this one planned.
 
    Remember the slice id; closeout marks it done.
-2. **Always a worktree.** Every project gets its own worktree, however small the
-   job. Claude never offers the main checkout; main is used only when Alex asks
-   for it.
+2. **Always a worktree.** The rule is in work-model's section 4, "Threads".
 3. **Worktree.** For a worktree project, the `gitnewtree <project-code>` step.
 4. **Files.** Claude names every file it generates with the project code. Alex
    downloads the zip and drags the files into the new worktree's `docs\` folder
