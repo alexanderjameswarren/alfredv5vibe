@@ -122,6 +122,30 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
   separate steps, the Undo is gone before he reaches the second step. This is
   the one exception to one action per step in to-dos.
 
+### Check before you write a step
+
+A step that names something that does not exist, or hides a second action, is
+the most common way a step goes wrong. Before sending any step:
+
+- **Everything a step names comes from this same reply.** Every link, tile,
+  button and prompt is taken from a tool call or a template read in the reply
+  that gives the step, never from memory or an earlier reply. Call
+  `queue_switchboard_git` first and give the link it returns; never write an
+  approve link with a placeholder (`/approve/PENDING`). Name a tile or button
+  only once it exists. After a long chat has been compacted, read the prompt
+  template again before writing a prompt, so its closing Run tag line is not lost.
+- **One action per numbered step** in to-dos, set up, git and closeout. Never a
+  second action in the prose beside a copy box: if the step also needs a reload,
+  a click or a check, it is its own step (the Chrome reload and the Undo button
+  are the two named exceptions above).
+- **A visual rule is stated back before it is built**, as "you will see X when
+  Y", with every case, so Alex can correct the rule rather than the screen.
+- **Red marks only a real approval** (something Alex must approve). No green
+  markers and no red/green pairs: red or nothing.
+- **Anything Alex must not act on says so first, in bold capitals: DON'T RUN**
+  (or **DON'T CLICK**), then why. A link, button or command he should skip never
+  looks like the ones he should use.
+
 Example:
 
 ````
@@ -1106,11 +1130,11 @@ deliberate final error. The rules are in alfred-v5's `CLAUDE.md`.
 - `dataop <action id> done` or `failed`: a production data run. Read it with
   `get_switchboard_run`; its receipt arrives as a clip. See "Salesforce data runs".
 - `datawrite <action id> done: PASS`, `datawrite <action id> done: FAIL` or
-  `datawrite <action id> failed`: a Data run v2 production write (`sf_datawrite`).
-  Read it with `get_switchboard_run`; only counts and PASS or FAIL come back, never
-  rows. A FAIL means records were written but the per-record check failed: pass it
-  on as a FAIL, never as done. `failed` means the run stopped or its report was
-  refused.
+  `datawrite <action id> failed`: a Data run v2 write (`sf_datawrite`). Read it
+  with `get_switchboard_run`; only counts and PASS or FAIL come back, never
+  records. A FAIL means records were written but the per-record check failed:
+  pass it on as a FAIL, never as done. `failed` means the run stopped (at the
+  gate, or a declined Enter) or its report was refused.
 
 **The SQL editor is the fallback, for two things only:** what the runner refused, and
 anything holding a secret such as a password, which never goes in the queue.
@@ -1179,9 +1203,10 @@ prompt, reply and report rules for it.
   (`org_type: "sandbox"`) is allowed but not required. Its arguments are copied verbatim from the
   output of `sb prod datawrite-link <code> --run <folder> --tag <run tag> [--undo]`
   in the CLI's report (the CLI may run it; it reads files only). v1's
-  `sf_dataop` stays as above until s9 retires it. The reply tells Alex:
+  `sf_dataop` stays as above until Switchboard's s9 retires it. The reply tells Alex:
   - what the page shows: the PRODUCTION or SANDBOX banner, "This changes N live
-    records", the full queries, and the files it uploads;
+    records", every query in full (with how many Ids any of them lists), and the
+    files the run writes to the org;
   - that the helper must pick the run up within 15 minutes of his click;
   - that the window asks for Enter before the write and before any upload, and q
     stops it with nothing changed;
@@ -1221,7 +1246,9 @@ sends just `cli`, or says the CLI responded, finished or replied, in any wording
 
 The response format below is the same either way. **After responding, archive
 the report's inbox item** with `archive_inbox_item`, passing the `inbox_id` from
-`get_recent_clips` (not the clip id), so it leaves Alex's inbox.
+`get_recent_clips` (not the clip id), so it leaves Alex's inbox. **The one
+exception: never archive an inbox item that a pending test names or links to.**
+Archive it only after he has sent that test's results.
 
 If a report was pushed without a run tag, or in a repo other than the one this
 thread is working on, mention that in one line in the TLDR.
