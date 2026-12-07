@@ -3,7 +3,7 @@ name: work-model
 description: The terms and general rules for how Alex's work is planned, split into threads, coded, counted, reported and closed. cli-workflow, salesforce-workflow, sf-diagnose and overwatch load it. Load it whenever a Project, phase, task, step, turn, thread, hub, code, chat name, message id, project report or closeout is planned, named or counted.
 ---
 
-Skill version: 2026-12-07c (the copy-box rule, the instruction format, friction and the Overwatch calls moved in from cli-workflow; caps per reply; start-up registration in any repo)
+Skill version: 2026-12-07d (message rules; all CLI work belongs to a Project; the hub's phase close; registration by the gitnewtree link; terms fixed in the moved text)
 
 # Work model
 
@@ -91,16 +91,23 @@ There are three kinds of thread:
   phases have a hub is allowed.
 
 How a Project runs (one solo thread, or a hub plus build threads) is decided at the start and checked again at
-each phase.
+each phase. A thread unsure whether its Project has a hub asks Alex.
+
+**All CLI work belongs to an Alfred Project.** Before a chat writes the first CLI prompt for any work, the work
+is attached to its Project. If the right Project doesn't exist, it is created, placed in Overwatch's portfolio
+with its lane set, and its plan written. Which Project is Alex's choice. The work then follows a thread's
+start-up (cli-workflow's "Starting a new thread").
 
 A thread lives for one phase. It earns its place with about five steps of work that can run independently of the
 other threads.
 
 Every thread works in its own worktree. There is no exception, not even for read-only diagnosis.
 
-Every thread is registered with Switchboard. `gitnewtree` will do this itself. Until it does, every new thread's
-start-up includes registering it with `sb project add` (or its projects.json entry), in any repo. The alfred-v5
-form is:
+Every thread is registered with Switchboard. A `gitnewtree` link that names `client` (`queue_switchboard_git`,
+command `gitnewtree`) registers the thread itself: after making the worktree it runs `sb project add` with that
+client, the repo and a lane (Main unless the link names one), and leaves a thread already in projects.json as it
+is. A thread started without that link (in the terminal, or by a link with no `client`) includes registering it
+in its start-up, with `sb project add` (or its projects.json entry), in any repo. The alfred-v5 form is:
 ```
 sb project add <code> --client alfred --repo "C:\Users\Alex\projects\alfred-v5"
 ```
@@ -179,6 +186,18 @@ the ledger goes just above the prompt.
 "Expected back" is also the check against stacking messages: a thread sends no new message to another thread while
 a reply that the new message would depend on is still expected.
 
+**One thing to carry.** A reply gives Alex one thing to carry: a message to another thread or a CLI prompt, never
+both. The one exception: a hub broadcasting one message to several threads.
+
+**Which messages need a reply.**
+- A build thread never marks a message to its hub "No response required". After each message it waits for the
+  hub's reply (which may be "Acknowledged. Continue.") before writing its next CLI prompt.
+- Only a hub may mark a message "No response required", and only for information sent to its own build threads
+  (one, or a broadcast). The hub confirms every thread got it (today through the message ledger's "Waiting for
+  you to paste" line; later through the message log) and flags Alex for any that didn't.
+- Messages between hubs always need a reply.
+- A thread that finds a conflict in a "No response required" message still replies.
+
 ## 7. Counting and reporting
 
 **The header.** Every reply to "cli" or "com", in any letter case, starts with three lines:
@@ -200,17 +219,17 @@ Alfred's records hold the numbers: estimates, steps and turns.
 
 ### Overwatch: the status line and the activity row, on every report
 
-Overwatch cannot read this chat, so the status of a project is written here, while
+Overwatch cannot read this chat, so the status of the work is written here, while
 the work happens. After reading each report and before replying, make two calls.
 Neither is mentioned in the reply unless it fails, and then in one line.
 
-1. **`update_project_plan`** for the project's Project group, found with
+1. **`update_project_plan`** for the thread's Project group, found with
    `get_project_plans` (`status: "all"`) by its `project_code`:
-   - `where_now`: one line, where the project stands after this report.
+   - `where_now`: one line, where the work stands after this report.
    - `next_step`: one line, the next step.
    - `waiting_on` and `waiting_on_kind`: `alex` when the reply leaves him to-dos or
      testing, `decision` when a question is open, `project` (with
-     `waiting_on_group_id`) when another project must land first, `hurdle` when it is
+     `waiting_on_group_id`) when another Project must land first, `hurdle` when it is
      parked. Set both to null when nothing waits.
    - The estimate changes only through `record_project_estimate`, with `at_step` and a
      one-line `reason`: work added is `scope_increase` (`steps_added`), work removed
@@ -221,12 +240,12 @@ Neither is mentioned in the reply unless it fails, and then in one line.
    `group_id`. Calling it twice for the same run tag is safe: it returns the row
    already there.
 
-If the project has no Project group yet, say so in one line and give the steps from
-cli-workflow's "Starting a new project" to make one.
+If the work has no Project group yet, say so in one line and give the to-dos from
+cli-workflow's "Starting a new thread" to make one.
 
 ## 8. Replies to Alex
 
-### The copy-box rule (applies to every reply this skill produces)
+### The copy-box rule (applies to every reply of every skill that loads the work model)
 
 Alex copies with a mouse. Text inside a sentence, or inside backticks in a
 sentence, is hard to select cleanly. So **anything he has to type, paste, run,
@@ -242,7 +261,7 @@ block, so each one gets its own copy button. That includes:
 - SQL, URLs, environment variables, find-and-replace strings
 - recovery or undo commands ("if this goes wrong, run …")
 
-This holds in the to-dos, the testing steps, setup and manual prerequisites,
+This holds in the to-dos, the tests, setup and manual prerequisites,
 answers to questions, and anywhere else. The prose around a block says what to
 do with it; the block holds only the literal text. Expected results go on a
 separate line after the block, never inside it. See cli-workflow's Rule 3b and
@@ -256,29 +275,29 @@ is something he types, so it gets its own copy box.
 **Links he clicks (a SQL link, Send to CLI) are labelled markdown links
 on their own line**: never in a copy box and never a bare URL.
 
-**A link's label and its step say what the click does.** "Approve" appears only when the click is Alex approving something (the tile shows red). A SQL link whose kind needs no approval, such as a test run, is labelled "Run SQL" (or "Run SQL test"), and its step says run, not approve.
+**A link's label and its to-do say what the click does.** "Approve" appears only when the click is Alex approving something (the tile shows red). A SQL link whose kind needs no approval, such as a test run, is labelled "Run SQL" (or "Run SQL test"), and its to-do says run, not approve.
 
 ### The instruction format
 
-Every instruction this skill gives Alex — to-dos, set up, testing, git
+Every instruction a thread gives Alex — to-dos, set up, testing, git
 commands, closeout — uses this one format, so no action gets buried in prose or
 in a table. It sits on top of the copy-box rule; it does not replace it.
 
-- **Every action he takes is a numbered step.** Nothing he must do sits in
-  prose above, between or after the steps.
-- **When prose comes before the numbered steps**, put a bold
-  **Instructions:** heading on its own line before step 1, so the steps are
+- **Every action he takes is a numbered item** (a to-do or a test). Nothing he
+  must do sits in prose above, between or after the items.
+- **When prose comes before the numbered items**, put a bold
+  **Instructions:** heading on its own line before item 1, so the items are
   easy to find.
-- **In to-dos, set up, git commands and closeout, one action is one step.**
-  Copying from a file and pasting it into claude.ai is one step, not two;
-  approving an inbox item and then adding it to a group are two steps.
+- **In to-dos, set up, git commands and closeout, one action is one to-do.**
+  Copying from a file and pasting it into claude.ai is one to-do, not two;
+  approving an inbox item and then adding it to a group are two to-dos.
   **Testing is numbered by test, not by click** (cli-workflow's Rule 3).
-- **A decision he must make is its own numbered step**, with each possible
-  answer in its own copy box. Never fold a decision into another step's
+- **A decision he must make is its own numbered item**, with each possible
+  answer in its own copy box. Never fold a decision into another item's
   Feedback line.
 - **Name claude.ai settings by the label he sees** (for example Settings,
   Connectors). When unsure of the exact label or path, say so rather than guess.
-- **The step line** is the number in bold (**1.**), then the location, a colon,
+- **The item line** is the number in bold (**1.**), then the location, a colon,
   then the action. Only the number is bold.
 - **The location is always stated and exact.** Use one of: "Worktree
   terminal", "Worktree CLI", "Worktree VS Code window", "**MAIN** terminal",
@@ -286,15 +305,15 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
   "**PASTE INTO THE CLAUDE THREAD**", "**CLAUDE THREAD**", "This chat", "Supabase SQL editor",
   "Chrome", "Switchboard", "Text editor". MAIN and the CLAUDE THREAD
   locations are always in bold capitals, because they are the locations that
-  differ from where he would normally be. The first step in a new thread says
-  START NEW CLAUDE AI THREAD; a paste into any other thread says **PASTE INTO THE CLAUDE THREAD:** then the thread's name and code, for example "**PASTE INTO THE CLAUDE THREAD:** data runs sb3_dataruns-t8m" (a test thread with no code: "the thread started in step 1"). Any other action in a thread, such as renaming it, says **CLAUDE THREAD** and its name and code. Every other location is plain text. For a worktree, name it when more
+  differ from where he would normally be. The first item in a new thread says
+  START NEW CLAUDE AI THREAD; a paste into any other thread says **PASTE INTO THE CLAUDE THREAD:** then the thread's name and code, for example "**PASTE INTO THE CLAUDE THREAD:** data runs sb3_dataruns-t8m" (a test thread with no code: "the thread started in item 1"). Any other action in a thread, such as renaming it, says **CLAUDE THREAD** and its name and code. Every other location is plain text. For a worktree, name it when more
   than one is open. In repos other than alfred-v5, a location is named by its
   folder (for example "Terminal at C:\Users\Alex\projects\team-impact"), not
   "MAIN".
-- **Under the step line comes the copy box**, if there is one. **A terminal copy
+- **Under the item line comes the copy box**, if there is one. **A terminal copy
   box is a single line**: several PowerShell commands are chained with
   semicolons, never put on separate lines. **After any install, the PATH reload
-  goes at the start of the next command's copy box.** **Any terminal step that
+  goes at the start of the next command's copy box.** **Any terminal item that
   must run in a particular folder starts its copy box with `Set-Location` to that
   folder's absolute path**, chained with a semicolon
   (`Set-Location "C:\Users\Alex\projects\actblue\common-defense"; sf org list`).
@@ -302,15 +321,15 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
   command that deletes or moves files starts with `Set-Location` to an absolute
   folder, or names every path absolutely**, so it can't act on whatever folder
   the terminal happens to be in.
-- **A Chrome extension reload goes in the same step as the reinstall** that
+- **A Chrome extension reload goes in the same to-do as the reinstall** that
   copies the new version in, with an Expected line naming the new version (for
   example "Expected: chrome://extensions shows Alfred's Clipboard 1.2.11").
   Reloaded before the reinstall, Chrome keeps the old version; split into two
-  steps, the reload gets skipped. **Chrome loads the installed copy, so every
+  to-dos, the reload gets skipped. **Chrome loads the installed copy, so every
   extension change needs the reinstall, even when the CLI's report says "no
   reinstall needed".**
 - **Then an "Expected:" line**, only when there is something specific to see.
-  **Every terminal step has one**, so a command that fails silently shows.
+  **Every terminal item has one**, so a command that fails silently shows.
   It describes what Alex will see on screen, in order ("the tile turns green and
   says Git done, then the chat shows a line ending in done"), never an internal
   code alone ("status succeeded"). **Any condition the test depends on is stated
@@ -321,23 +340,23 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
   the Results grid", "paste the red error line in the Results panel", or "paste
   the line in the Messages tab". Leave the line off entirely when nothing is
   needed.
-- **A "Why:" line** only for an unusual or risky step, such as a checkpoint
-  that merges specific files into main. Never for routine steps: finish, push,
+- **A "Why:" line** only for an unusual or risky item, such as a checkpoint
+  that merges specific files into main. Never for routine items: finish, push,
   sync, running a migration, renaming the chat.
-- **A horizontal rule (---) between steps.**
+- **A horizontal rule (---) between items.**
 - **No checkboxes** (they are static and misleading), **no tables**, no closing
   line telling him to reply with results, and no preview of what comes next.
-  The reply ends at the last step.
-- **Instructions must be accurate about what actually happens.** Never add a
-  step out of caution. Example: closing a worktree's VS Code window ends the
+  The reply ends at the last item.
+- **Instructions must be accurate about what actually happens.** Never add an
+  item out of caution. Example: closing a worktree's VS Code window ends the
   Claude session running in its terminal, so there is no separate "exit the
-  Claude session" step.
-- **Timed actions stay in one step.** When an action brings up something that
+  Claude session" to-do.
+- **Timed actions stay in one item.** When an action brings up something that
   disappears after a few seconds, such as an Undo button, the follow-up goes in
-  the same step as the action that triggered it: "remove the Elise tag, then
+  the same item as the action that triggered it: "remove the Elise tag, then
   tap Undo before it disappears". The Expected line covers both. Split into
-  separate steps, the Undo is gone before he reaches the second step. This is
-  the one exception to one action per step in to-dos.
+  separate items, the Undo is gone before he reaches the second one. This is
+  the one exception to one action per to-do.
 
 **Caps per reply.**
 - A reply gives at most 3 tests.
@@ -348,21 +367,21 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
 
 Why: Alex would always rather take more turns than risk a missed test or step.
 
-#### Check before you write a step
+#### Check before you write a to-do or test
 
-A step that names something that does not exist, or hides a second action, is
-the most common way a step goes wrong. Before sending any step:
+An item that names something that does not exist, or hides a second action, is
+the most common way an item goes wrong. Before sending any to-do or test:
 
-- **Everything a step names comes from this same reply.** Every link, tile,
+- **Everything an item names comes from this same reply.** Every link, tile,
   button and prompt is taken from a tool call or a template read in the reply
-  that gives the step, never from memory or an earlier reply. Call
+  that gives the item, never from memory or an earlier reply. Call
   `queue_switchboard_git` first and give the link it returns; never write an
   approve link with a placeholder (`/approve/PENDING`). Name a tile or button
   only once it exists. After a long chat has been compacted, read the prompt
   template again before writing a prompt, so its closing Run tag line is not lost.
-- **One action per numbered step** in to-dos, set up, git and closeout. Never a
-  second action in the prose beside a copy box: if the step also needs a reload,
-  a click or a check, it is its own step (the Chrome reload and the Undo button
+- **One action per numbered to-do** in to-dos, set up, git and closeout. Never a
+  second action in the prose beside a copy box: if the to-do also needs a reload,
+  a click or a check, it is its own to-do (the Chrome reload and the Undo button
   are the two named exceptions above).
 - **A visual rule is stated back before it is built**, as "you will see X when
   Y", with every case, so Alex can correct the rule rather than the screen.
@@ -401,11 +420,11 @@ without asking:
 - `what_happened`: what happened, in plain words, with the step it happened at.
 - `process`: `cli_testing_steps`, `cli_prompt`, `todos`, `closeout`, `inbox`,
   `other`, or `skill:<name>` when one skill's rule caused it.
-- `project_code`: this project's code.
+- `project_code`: this thread's code.
 - `suggested_fix`: only when one is obvious.
 
-Mention it in one line in the reply ("Logged as friction: the copy box hid step
-1"). **Do not change this skill's rules because of one entry.** Fixes wait for a
+Mention it in one line in the reply ("Logged as friction: the copy box hid to-do
+1"). **Do not change any skill's rules, the work model's included, because of one entry.** Fixes wait for a
 pattern: Overwatch's weekly job proposes one when a process has
 `friction_trigger_count` open entries within `friction_window_days` days (both in
 Overwatch's plan settings).
@@ -458,6 +477,16 @@ A solo thread has no hub, so it closes straight to Alex with that last message.
 **Closing a Project.** The closeout reads the phases still to do from the plan (the project doc, until Alfred
 stores phases). It never asks Alex which phases remain. If other phases are still to do, the Project stays open.
 
+**The hub's phase close.** When a phase closes, the hub:
+1. corrects the estimate;
+2. records what the phase shipped;
+3. checks the slice, and marks it done only if all its phases are done;
+4. checks Alfred's intentions, closing finished ones and creating new ones from what the phase found;
+5. updates the friction log, resolving what the phase fixed;
+6. checks every thread: chat names right, VS Code windows closed, Switchboard tiles closed as needed.
+
+At Project closeout, the hub also tells Alex whether the Project group stays open.
+
 ## 11. Rules that never change
 
 - Neither the chat nor the CLI ever touches production.
@@ -504,8 +533,9 @@ stores phases). It never asks Alex which phases remain. If other phases are stil
   `sb project add` registers a thread, and `--lane` takes a lane value that is being dropped. Switchboard Project
   Tracking (planned work to keep Projects, phases and docs in Alfred) renames them after a full search. Until then,
   use the names as they are, and stop passing a lane.
-- **Registration.** `gitnewtree` does not register threads yet (section 4). Until it does, Switchboard's start check
-  shows a red row for an unregistered alfred-v5 thread.
+- **Registration.** Only a `gitnewtree` link that names `client` registers a thread (section 4). A thread started
+  any other way stays unregistered until its start-up registers it, and until then Switchboard's start check shows a
+  red row for it.
 - **Paused and Moved.** Switchboard's code knows only Not done, Done and "(handed off)", an older marker that
   released a chat. The change for Paused and Moved is with Switchboard Console (the Project that changes
   Switchboard's code). "(handed off)" retires in favour of Moved.

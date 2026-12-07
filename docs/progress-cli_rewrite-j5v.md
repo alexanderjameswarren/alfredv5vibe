@@ -124,8 +124,92 @@ mechanics, and it is not in the work model, so it was restored word for word.
 - **"The step format" mentions:** :357, :717, :1147, :1158, :1191 and :1612. "When to Use" at :32 points to "CLI work Claude suggests is a project" (:497).
 - **Still conflicting with WM §4:** "main is used only when Alex asks" at :492-493.
 
-## Size estimates
-- After 3b: about 1,230-1,280 lines, against a target of about 1,240. S2 alone is about -330.
+## s5 (2.cw3 step 3b): judgment edits
+Line numbers are in today's files.
+
+**cli-workflow, version 2026-12-07a:**
+- **S1:** "Salesforce data runs" (:976) is a pointer to salesforce-workflow's "Data operations", noting that Data Runs v3 is rewriting it. The prediction card and Diagnosis Apex bullets are kept, because salesforce-workflow has neither. The dataop/datawrite result lines under "What comes back" became a one-line pointer.
+- **S2:** "Skill Workflow" to the end of the file became "Templates: the CLI prompt and the progress file" (:1564). Removed:
+  - Step 1 Assess Complexity;
+  - Step 2 Handle Manual Prerequisites, kept as a 7-line "Manual prerequisites first" paragraph under Platform-layer, with the CONFORMANT-before-TypeScript rule;
+  - Step 3's no-commit paragraphs (now a pointer to WM §11), including the "also the rule in CLAUDE.md" line;
+  - For Simple Changes and For Complex Changes: the technical spec, the checkbox progress file and both prompt templates, merged into one prompt template;
+  - Step 4 Present to User;
+  - Example Outputs: Example 1 (dark mode) and Example 2 (MIDI);
+  - Integration with Existing Work;
+  - Common Patterns (Python, React, General Best Practices).
+- **S3:** the "Window:" example is now "the jobs-ax4 worktree".
+- **S4:** "Alex's commands" (:620) and the templates say the commands live in %LOCALAPPDATA%\Switchboard\bin.
+- **S5:** the path is now C:\Users\Alex\AppData\Local\Switchboard\hooks\claims-guard.mjs, which exists.
+- **Closeout** (:309) is rewritten:
+  - It points to WM §10 and to §4 (unsure of a hub? ask Alex).
+  - The build-thread close has the hub message, the wait, then rename and close the tab. 3a's sentence is kept word for word.
+  - Project closeout reads the phases from the plan; "other phases still to do"; the slice is marked done only if all its phases are done.
+  - The second reply renames "Not done" to "Done", adds to-do 4 (close the browser tab), and drops main.
+- **Reply format** (:991): cli and com in any case, the header pointer, the ledger pointer, and the length override. The description is updated.
+- **The six places the work model wins:**
+  - the chat-name order (step 1);
+  - thread code;
+  - new thread, new code; a moved chat keeps its code;
+  - wait for the hub;
+  - the name about 18 characters or fewer;
+  - no main exception. This removed the "For main, gitpush main finish" paragraph and the closeout's main lines.
+- **Terms:**
+  - Headings are now "Closing out a thread and a Project", "The thread code", "Starting a new thread", "A new thread's first two prompts", "One chat per thread" and "Platform-layer work".
+  - "the step format" is now "the instruction format".
+  - "(top of this skill)" now points to work-model's "The instruction format".
+  - The return leg had only term fixes (3 places).
+- **Registration:** gitnewtree by link now names `client` (start-up step 3, Git by link 1).
+
+**work-model, version 2026-12-07d:**
+- **Term fixes in the moved text:**
+  - "this skill" (3 places) now reads "every skill that loads the work model", "a thread", and "any skill's rules, the work model's included";
+  - "project" meaning a thread, in Overwatch and friction, became thread or work;
+  - "step" for Alex's items became item, to-do or test, including the heading "Check before you write a to-do or test";
+  - the §13 registration line was rewritten.
+- **§6:** "One thing to carry" and "Which messages need a reply".
+- **§4:** "All CLI work belongs to an Alfred Project", and an unsure thread asks Alex.
+- **§10:** "The hub's phase close" (six duties, plus the group at closeout).
+- **Registration:** §4 is narrowed to threads started without a client-naming gitnewtree link.
+
+**gitnewtree by link (B4):** it registers the thread when the link names `client`:
+- switchboard helper/lib/core.mjs:196-208 passes `--client` (and `--lane`) to gitnewtree;
+- git/git-new-worktree.mjs:258-272 `register()` runs `sb project add <code> --client <c> --repo <root> --lane <lane>`, and leaves an existing projects.json entry alone; it is called at :457, and at :310 for `--main`;
+- the lane defaults to Main (:376);
+- alfred-v5 supabase/functions/_shared/tools/switchboard.ts:168-169 and :247-251 accept `client` and `lane`;
+- the installed copies match the repo.
+
+**Sizes:**
+| Skill | Before | After |
+|---|---|---|
+| cli-workflow | 1,971 lines, 93,790 characters | 1,644 lines, 82,055 characters |
+| work-model | 515 lines, 30,238 characters | 545 lines, 32,536 characters |
+
+## Final line map (cli-workflow, 1,643 lines)
+| Section | Lines |
+|---|---|
+| Run tags | :35-123 |
+| Closeout | :309-413 |
+| The thread code | :442 |
+| Starting a new thread | :504-581 |
+| First two prompts | :582-619 |
+| Alex's commands | :620 |
+| Git by link | :675 |
+| The six shapes | :751-842 |
+| Salesforce data runs | :976-990 |
+| Getting the report back | :991-1042 |
+| The return leg | :1048-1533 |
+| Platform-layer | :1534 |
+| Templates | :1564-1643 |
+
+**Cut candidates for phase 5 (outside the return leg):**
+- **The six shapes** (:751-842, 92 lines). The git-link flow is the norm, and the terminal examples could shrink to one.
+- **Run tags** (:35-123, 89 lines). The ✅/❌ table (16 lines), "Old tags" and "Why the thread code" could shrink.
+- **The database step** (:856-901, 46 lines) and **SQL goes through the queue** (:902-944, 43 lines). Much of both repeats alfred-v5's CLAUDE.md.
+- **Which gitpush mode** (:633-674, 42 lines). It overlaps the "Alex's commands" table.
+- **Claims are never released** (:956-975, 20 lines). It repeats the Switchboard rules.
+- **"Changing a skill"** (:414-424). It repeats "Nothing travels by hand" (:131-134) and WM §11.
+- **Closeout** (:309-413). Its terminal fallback and example could shrink.
 
 ## Timing log
 - s1 (plan): 10:39:51-10:41:07
@@ -134,3 +218,10 @@ mechanics, and it is not in the work model, so it was restored word for word.
   (WM :507-508), and "(top of this skill)" at cli :746 and :1641.
 - s4 (2.cw3 step 3a): 11:13:28-11:16:30. Review subagent: one FAIL (the build thread's Finish link had been
   removed), which was restored; every other check passed.
+- s5 (2.cw3 step 3b): 11:41:00-11:49:48. Review subagent: PASS on all 13 checks.
+  - Fixed after the review: the template's "stop and ask" line, and the Task line marked optional.
+  - Left for the cold review:
+    - the moved text's "this skill" fixes widen three rules' scope;
+    - WM's "Check before" example uses the old chat-name shape and the terminal Finish;
+    - the return leg still says "step" for Alex's items;
+    - salesforce-workflow :191 and :383 point to the old cli headings.
