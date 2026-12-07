@@ -3,7 +3,7 @@ name: work-model
 description: The terms and general rules for how Alex's work is planned, split into threads, coded, counted, reported and closed. cli-workflow, salesforce-workflow, sf-diagnose and overwatch load it. Load it whenever a Project, phase, task, step, turn, thread, hub, code, chat name, message id, project report or closeout is planned, named or counted.
 ---
 
-Skill version: 2026-12-07e (cold review fixes: the closeout example, the thread name length, log_friction's `project_code`)
+Skill version: 2026-12-07f (the run-tag cap is now the reason thread names stay short)
 
 # Work model
 
@@ -135,7 +135,7 @@ A new thread gets a new thread code. A moved chat keeps its code (section 5).
   it has had, so its counts include every thread. Threads started before Dec 6 keep their old codes, which have no
   project code inside them.
 - **Thread name.** The short readable first part of a thread code (`skills`). Run tags are capped at 40
-  characters. Keep the thread name short, about 18 characters or fewer.
+  characters, so keep the thread name short: about 18 characters or fewer.
 - **Code suffix.** The three random characters at the end of a thread code (`k3t`).
 - **Thread initials.** Two letters that stand for a thread inside task ids (`wm`).
 - **Task id.** The phase number, a dot, the thread initials and a number, for example `2.wm1`. The number counts

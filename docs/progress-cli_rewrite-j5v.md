@@ -234,5 +234,6 @@ Scope of this step: update .claude/skills/cli-workflow/SKILL.md, .claude/skills/
     - the return leg still says "step" for Alex's items;
     - salesforce-workflow :191 and :383 point to the old cli headings.
 - s6 (2.cw4 cold review): 13:48:20-13:51:30
+- s8 (2.cw4 validation run): 14:46:02-14:47:10. In WM §5's Thread name entry, the run-tag cap and the name-length sentence are joined, so the cap reads as the reason; WM is now 2026-12-07f. Review subagent: PASS. The validation notes are in the report: the "cold review checklist" is not defined anywhere, and nothing says what to write in "Next step's scope" when there is no next step.
 - s7b (2.cw4 fix follow-up): 14:10:55-14:12:10, the review's four leftovers. Review subagent: PASS. The prediction card sentence is restored under its pointer as "In a test, …". "step" became "to-do" at cli :181, :335, :524, :692, :700. "Project" is capitalised at cli :1603. Work-model's Thread name entry says "keep … short" once.
 - s7 (2.cw4 fix step): 14:05:19-14:09:30. Review subagent: PASS. It found one lost sentence and five more uses of "step", both left for the hub.
