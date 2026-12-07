@@ -3,7 +3,7 @@ name: work-model
 description: The terms and general rules for how Alex's work is planned, split into threads, coded, counted, reported and closed. cli-workflow, salesforce-workflow, sf-diagnose and overwatch load it. Load it whenever a Project, phase, task, step, turn, thread, hub, code, chat name, message id, project report or closeout is planned, named or counted.
 ---
 
-Skill version: 2026-12-07d (message rules; all CLI work belongs to a Project; the hub's phase close; registration by the gitnewtree link; terms fixed in the moved text)
+Skill version: 2026-12-07e (cold review fixes: the closeout example, the thread name length, log_friction's `project_code`)
 
 # Work model
 
@@ -134,8 +134,8 @@ A new thread gets a new thread code. A moved chat keeps its code (section 5).
   the thread's worktree, claims and run tags. The Project collects every thread code
   it has had, so its counts include every thread. Threads started before Dec 6 keep their old codes, which have no
   project code inside them.
-- **Thread name.** The short readable first part of a thread code (`skills`). Keep it short: run tags are capped
-  at 40 characters.
+- **Thread name.** The short readable first part of a thread code (`skills`). Run tags are capped at 40
+  characters. Keep the thread name short, about 18 characters or fewer.
 - **Code suffix.** The three random characters at the end of a thread code (`k3t`).
 - **Thread initials.** Two letters that stand for a thread inside task ids (`wm`).
 - **Task id.** The phase number, a dot, the thread initials and a number, for example `2.wm1`. The number counts
@@ -365,7 +365,7 @@ in a table. It sits on top of the copy-box rule; it does not replace it.
 - Nothing is bundled to stay under a cap: several checks or actions are never buried in one test or to-do.
   Anything more goes into the next reply, or becomes a walk (its own task across several replies).
 
-Why: Alex would always rather take more turns than risk a missed test or step.
+Why: Alex would always rather take more turns than risk a missed test or to-do.
 
 #### Check before you write a to-do or test
 
@@ -394,22 +394,19 @@ the most common way an item goes wrong. Before sending any to-do or test:
 Example:
 
 ````
-**1.** Worktree VS Code window: close the email_capture_fix-r2w VS Code window.
+**1.** Switchboard: check the email_capture_fix-r2w tile is gone.
+Expected: no tile and no claims under email_capture_fix-r2w.
 
 ---
 
-**2.** **MAIN** terminal: run
+**2.** This chat: rename it to
 ```
-gitpush email_capture_fix-r2w finish
+Done Email capture follow-up email_capture_fix-r2w
 ```
-Expected: the worktree is removed. If it reports uncommitted changes, paste the output here before answering y.
 
 ---
 
-**3.** This chat: rename it to
-```
-email_capture_fix-r2w Email capture follow-up
-```
+**3.** This chat: close its browser tab.
 ````
 
 ### Friction: log it, and don't fix it yet
@@ -420,7 +417,7 @@ without asking:
 - `what_happened`: what happened, in plain words, with the step it happened at.
 - `process`: `cli_testing_steps`, `cli_prompt`, `todos`, `closeout`, `inbox`,
   `other`, or `skill:<name>` when one skill's rule caused it.
-- `project_code`: this thread's code.
+- `project_code`: the thread code.
 - `suggested_fix`: only when one is obvious.
 
 Mention it in one line in the reply ("Logged as friction: the copy box hid to-do
@@ -530,7 +527,7 @@ At Project closeout, the hub also tells Alex whether the Project group stays ope
 ## 13. Known gaps
 
 - **Code and field names.** Switchboard's names still say "project" for a thread: projects.json holds threads,
-  `sb project add` registers a thread, and `--lane` takes a lane value that is being dropped. Switchboard Project
+  `sb project add` registers a thread, log_friction's `project_code` takes a thread code, and `--lane` takes a lane value that is being dropped. Switchboard Project
   Tracking (planned work to keep Projects, phases and docs in Alfred) renames them after a full search. Until then,
   use the names as they are, and stop passing a lane.
 - **Registration.** Only a `gitnewtree` link that names `client` registers a thread (section 4). A thread started

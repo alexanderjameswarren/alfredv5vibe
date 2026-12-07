@@ -128,7 +128,7 @@ mechanics, and it is not in the work model, so it was restored word for word.
 Line numbers are in today's files.
 
 **cli-workflow, version 2026-12-07a:**
-- **S1:** "Salesforce data runs" (:976) is a pointer to salesforce-workflow's "Data operations", noting that Data Runs v3 is rewriting it. The prediction card and Diagnosis Apex bullets are kept, because salesforce-workflow has neither. The dataop/datawrite result lines under "What comes back" became a one-line pointer.
+- **S1:** "Salesforce data runs" (:976) is a pointer to salesforce-workflow's "Data operations", noting that Data Runs v3 is rewriting it. The prediction card and Diagnosis Apex bullets were kept here on the belief that salesforce-workflow has neither. That was wrong: it has both ("Checks outside a data run: the prediction card" and "Diagnosis scripts"), and s7 cut both bullets to pointers. The dataop/datawrite result lines under "What comes back" became a one-line pointer.
 - **S2:** "Skill Workflow" to the end of the file became "Templates: the CLI prompt and the progress file" (:1564). Removed:
   - Step 1 Assess Complexity;
   - Step 2 Handle Manual Prerequisites, kept as a 7-line "Manual prerequisites first" paragraph under Platform-layer, with the CONFORMANT-before-TypeScript rule;
@@ -211,6 +211,14 @@ Line numbers are in today's files.
 - **"Changing a skill"** (:414-424). It repeats "Nothing travels by hand" (:131-134) and WM §11.
 - **Closeout** (:309-413). Its terminal fallback and example could shrink.
 
+## s7 (2.cw4 fix step): cold review fixes
+Scope of this step: update .claude/skills/cli-workflow/SKILL.md, .claude/skills/work-model/SKILL.md, docs/progress-cli_rewrite-j5v.md; nothing else.
+- The 14 approved fixes are made. The versions are cli-workflow 2026-12-07b and work-model 2026-12-07e.
+- Fix 1: both salesforce-workflow headings exist in the account copy (:591, :627) and in the repo copy (:605, :642), so both bullets are now pointers.
+- Fix 4: "item" (the work model's generic word) is used where "test" would repeat itself. Old :1205, now :1199 ("when a step must be tested on the phone"), is left as it is, because it means the CLI's change.
+- Lines and bytes: cli-workflow went from 1,644 / 82,055 to 1,645 / 82,303; work-model went from 545 / 32,536 to 542 / 32,504.
+- Left for the hub: the pointer cut dropped "In a testing step, Alex's feedback is the card's PASS or FAIL, never a raw number to compare", and salesforce-workflow doesn't have that sentence. Five more uses of "step" mean one of Alex's items: cli :181, :335, :524, :692, :700. At cli :1603, "project and phase docs" should say "Project". In WM :137-138, "keep short" now appears twice.
+
 ## Timing log
 - s1 (plan): 10:39:51-10:41:07
 - s2 (merge): 10:55:03-10:56:19
@@ -225,3 +233,6 @@ Line numbers are in today's files.
     - WM's "Check before" example uses the old chat-name shape and the terminal Finish;
     - the return leg still says "step" for Alex's items;
     - salesforce-workflow :191 and :383 point to the old cli headings.
+- s6 (2.cw4 cold review): 13:48:20-13:51:30
+- s7b (2.cw4 fix follow-up): 14:10:55-14:12:10, the review's four leftovers. Review subagent: PASS. The prediction card sentence is restored under its pointer as "In a test, …". "step" became "to-do" at cli :181, :335, :524, :692, :700. "Project" is capitalised at cli :1603. Work-model's Thread name entry says "keep … short" once.
+- s7 (2.cw4 fix step): 14:05:19-14:09:30. Review subagent: PASS. It found one lost sentence and five more uses of "step", both left for the hub.

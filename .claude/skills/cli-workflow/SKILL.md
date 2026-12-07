@@ -5,11 +5,11 @@ description: "Runs both halves of the CLI loop for Alex's personal work. Use it 
 
 # CLI Workflow
 
-Skill version: 2026-12-07a (general rules point to work-model; retired data-run section and old templates cut; closeout, reply header and terms follow the work model)
+Skill version: 2026-12-07b (cold review fixes: to-do and test for Alex's items, testing parts within the caps, Salesforce duplicates now pointers, old headings listed)
 
 This skill helps transition from planning sessions in claude.ai to execution in CLI by generating properly formatted instruction sets.
 
-## The copy-box rule (applies to every reply this skill produces)
+## The copy-box rule
 
 Moved to the work model: see work-model's "The copy-box rule".
 
@@ -17,9 +17,6 @@ Moved to the work model: see work-model's "The copy-box rule".
 
 Moved to the work model: see work-model's "The instruction format", which also
 holds the caps per reply, "Check before you write a to-do or test" and the example.
-
-**Run tag numbers.** A new step always gets the next `s<number>`. A letter
-(`s18b`) is only for a follow-up within the same step, never for a new one.
 
 ## When to Use This Skill
 
@@ -163,25 +160,25 @@ prompt, and it is the last thing in the reply (next section).
 
 **A reply that contains a CLI prompt ends with the prompt block and, directly
 under it, its Send link.** Nothing comes after the link: no git commands, no
-"once it reports back, run...", no closeout steps. Anything Alex needs to know
+"once it reports back, run...", no closeout to-dos. Anything Alex needs to know
 or do before sending goes above the prompt.
 
 Why: the CLI's report might flag a problem, and instructions written before
 the report would have him push or finish over it. It also leaves the report
 sitting unread in the Alfred inbox, because the thread never asked for it.
 
-**A reply with a git link or git step carries no prompt at all** ("Git by link").
+**A reply with a git link or git to-do carries no prompt at all** ("Git by link").
 The prompt waits for the next reply, after the result. The one exception is a
 chained link ("Chained links" under Git by link): its prompt block comes first
 and the chain link sits directly under it, last in the reply, in place of the
 Send link.
 
-**Any approve link (git, SQL, chain) ends the reply.** Steps that follow it, such
+**Any approve link (git, SQL, chain) ends the reply.** To-dos that follow it, such
 as a reinstall, wait for the next reply, after its result.
 
-**A reply with an approve link has no other step that asks Alex to paste anything
+**A reply with an approve link has no other to-do that asks Alex to paste anything
 back** (a Job ID, a count, terminal output). The link's result line posts into the
-chat by itself, and it can't post while he is typing in the chat box. A step that
+chat by itself, and it can't post while he is typing in the chat box. A to-do that
 needs a paste-back goes in its own reply, before or after the link's reply, never
 alongside it.
 
@@ -211,10 +208,10 @@ queue").
 
   For example `[Send to CLI](<base>/send/claims-wq7-s8-k6tr)`, with the prompt's
   exact run tag.
-- **The step that hands him the prompt** says to click the link and to paste
+- **The to-do that hands him the prompt** says to click the link and to paste
   only on a refusal: "**N.** Worktree CLI: click Send to CLI under the prompt
   below. Paste the prompt into the claims-wq7 window only if its Switchboard
-  tile shows a refusal." The step names the window as usual.
+  tile shows a refusal." The to-do names the window as usual.
 - **Only the link in the latest reply carrying a prompt sends.** A link in an
   older reply is refused, and so is a second click on the same one. On the phone,
   or in a browser without the Alfred extension, the link opens an Alfred page that
@@ -335,7 +332,7 @@ slice (1c in "Starting a new thread"), check it, and mark it done with
 `update_portfolio_slice` (`status: "done"`) only if all its phases are done; say
 so in one line.
 
-**A phase closeout, where other phases are still to do** (step 3 of the second
+**A phase closeout, where other phases are still to do** (to-do 3 of the second
 reply, below): the group stays open. Do not call
 `record_project_estimate` `kind: "final"`. A Project has one final, recorded only
 when its last phase finishes and the group closes. Instead, since no group close
@@ -348,13 +345,13 @@ next may have changed: the work ended up different from the slice's phases text,
 the plan's `notes_for_next_review` mention this work, or the next planned slice in
 that lane depends on it. Otherwise say nothing about a review.
 
-**Finish is one gitpush finish link, with no "close the window" step.** The
+**Finish is one gitpush finish link, with no "close the window" to-do.** The
 closeout takes two replies.
 
 **The first reply** holds only the Finish link: `queue_switchboard_git` with the
 code and gitpush mode `finish`, plus its message.
 - For a worktree, the link **closes that worktree's VS Code window itself** before
-  it finishes (which also ends the Claude session in it), so no step asks Alex to.
+  it finishes (which also ends the Claude session in it), so no to-do asks Alex to.
 - Every push builds the app first, as Vercel does, when it carries app files
   (src/, public/, package.json). A failed build pushes nothing and says how to
   rerun.
@@ -400,7 +397,7 @@ Expected: the group shows as closed; Overwatch logs it as shipped.
 ````
 
 **The terminal fallback**, used only when the link can't be (the tool refuses,
-or the helper isn't running), is the one place a window-close step remains. It
+or the helper isn't running), is the one place a window-close to-do remains. It
 has two to-dos in the first reply:
 1. Worktree VS Code window: close it. gitpush Finish refuses with "Close the
    <code> VS Code window first, then run this again. Nothing was changed." while
@@ -517,14 +514,14 @@ In this order:
 
 1. **Thread code and chat name.** Claude picks the code and tells Alex what to
    rename this claude.ai chat to; the chat name's shape (status word, a few words,
-   then the thread code) is in work-model's section 5, "Codes and names". Keep the
-   thread name short, about 18 characters or fewer. A new thread gets a new code;
-   a moved chat keeps its code. The name must contain
+   then the thread code) and the thread name's length are in work-model's section
+   5, "Codes and names"; whether a thread gets a new code or keeps its code is in
+   section 4, "Threads". The name must contain
    the thread code, because that is how Switchboard finds the chat's Chrome
    window. Closeout's rename changes "Not done" to "Done". Alex renames it; Claude cannot.
 1a. **The Project group and its plan.** A later phase skips this step: its group
    and plan already exist, and Claude only updates `where_now` and `next_step`.
-   No tool creates groups, so this is a step for
+   No tool creates groups, so this is a to-do for
    Alex: in the Alfred app, create a group of type Project named in plain words
    (e.g. "Overwatch"; no code needed, since the code lives in the plan's
    `project_code`), then set it to
@@ -557,11 +554,11 @@ In this order:
    - **Several** (Switchboard 2.0 has Phase 1, Phase 2 and Phase 3 slices, all on
      its one group): pick the one whose phases text matches the work this thread is
      starting, which for a later phase is that phase's slice. If unsure, ask,
-     as a decision step with each slice's phases text as an answer in its own copy
+     as a decision to-do with each slice's phases text as an answer in its own copy
      box.
    - **Another slice in the lane is in progress.** The tool allows at most one per
      lane and refuses the second. Say so in one line, name that slice, and ask, as a
-     decision step, whether to pause it (`update_portfolio_slice` with
+     decision to-do, whether to pause it (`update_portfolio_slice` with
      `status: "paused"` and a one-line `paused_reason`) or leave this one planned.
 
    Remember the slice id; closeout marks it done.
@@ -692,7 +689,7 @@ would have asked, it refuses and says why. The CLI still never runs any of them.
    own line with its URL whole. One link is live per thread code; it lasts 30
    minutes.
 3. **One git link per reply, never two, and the reply ends there.** A reply that
-   gives Alex a git link or any git step carries no CLI prompt. The next link or
+   gives Alex a git link or any git to-do carries no CLI prompt. The next link or
    prompt comes only in a reply after that link's result has arrived and been
    read: the `git <id> done` line, or his report.
 4. **The result arrives by itself**: `git <action id> done`, `failed` or
@@ -700,7 +697,7 @@ would have asked, it refuses and says why. The CLI still never runs any of them.
    `get_switchboard_run`, and report the summary's "Result:" line. For git,
    succeeded means completed, even when nothing changed.
 5. **The terminal command is the fallback**: when the tool refuses, the helper
-   isn't running, or Alex asks for it. Give it as a step, as below.
+   isn't running, or Alex asks for it. Give it as a to-do, as below.
 
 #### Chained links
 
@@ -715,7 +712,7 @@ if it succeeds the tile reads "Send git + prompt"; Alex's tap sends the prompt.
   decides what the next prompt says.
 - **The reply ends with the prompt block, then the chain link directly under it**,
   with nothing after. The chain link replaces both the git link and the Send link.
-  The step says to click it, approve, then tap the tile when it reads "Send git +
+  The to-do says to click it, approve, then tap the tile when it reads "Send git +
   prompt".
 - **The result line is one of three**: `git <id> done; prompt sent`, `git <id>
   done; send not run: <reason>` (then repeat the prompt whole with a Send link),
@@ -723,7 +720,7 @@ if it succeeds the tile reads "Send git + prompt"; Alex's tap sends the prompt.
 - In the chat, the link reads "Approving…" on click, "Sent ✓" once approved, then
   the result's words.
 
-### Git commands are steps
+### Git commands are to-dos
 
 **Every git instruction is a to-do in the instruction format** (work-model's
 "The instruction format"): the
@@ -825,7 +822,7 @@ paths.** Checkpoint commits the named paths itself, and finds nothing to do if
 they're already committed.
 
 **Finishing a worktree.** The claims, the branch and the worktree all go. By
-link (the normal way, "Closing out a thread and a Project") there is no window step. The
+link (the normal way, "Closing out a thread and a Project") there is no window to-do. The
 terminal fallback:
 
 ````
@@ -936,8 +933,9 @@ deliberate final error. The rules are in alfred-v5's `CLAUDE.md`.
   report that. "Check the git run" from Alex means the same read.
 - `sf <action id> done` or `failed`: a Salesforce check or read. For a read, take
   its rows once with `get_switchboard_sf_result`.
-- `dataop …` and `datawrite …` lines: Salesforce data runs. See "Salesforce data
-  runs" below.
+- `dataop …` and `datawrite …` lines: from retired tools (`sf_dataop`,
+  `sf_datawrite`). See salesforce-workflow's "Data operations (run pages)", which
+  Data Runs v3 is rewriting.
 
 **The SQL editor is the fallback, for two things only:** what the runner refused, and
 anything holding a secret such as a password, which never goes in the queue.
@@ -979,14 +977,11 @@ Their prompts, replies, result lines (`dataop …`, `datawrite …`) and reports
 in salesforce-workflow's "Data operations". Data Runs v3 is rewriting that
 section, and its rules land there, not here.
 
-Two rules that stay here:
+Two pointers:
 
-- **The prediction card** (Predicted, Actual, PASS/FAIL) is the format for a
-  predicted check outside a data run, such as the morning checks after a code fix
-  or a closeout check. In a testing step, Alex's feedback is the card's PASS or
-  FAIL, never a raw number to compare.
-- **Diagnosis Apex.** A read-only script handed to Alex starts with `// READ-ONLY`.
-  Claude checks it for writes first (salesforce-workflow's "Diagnosis scripts").
+- **The prediction card:** salesforce-workflow's "Checks outside a data run: the prediction card".
+  In a test, Alex's feedback is the card's PASS or FAIL, never a raw number to compare.
+- **Diagnosis Apex:** salesforce-workflow's "Diagnosis scripts".
 
 ## Getting the report back
 
@@ -1108,8 +1103,8 @@ in the TLDR in plain words: which thread is waiting on which file.
 **2. Questions and recommendations.** Anything the CLI asked, or anything it
 left open that needs a decision. Each one gets: the question restated in full,
 what is actually being asked, the recommendation, and one line of why. **Each
-decision he must make is then its own numbered step, with each answer in its own
-copy box**, never folded into another step's Feedback line. **When a question or
+decision he must make is then its own numbered to-do, with each answer in its own
+copy box**, never folded into another to-do's Feedback line. **When a question or
 decision touches notifications**, name the job that sends them, the app they
 arrive in, and where tapping one goes.
 
@@ -1118,52 +1113,52 @@ the command nor a link. The checkpoint comes in the reply after his test feedbac
 once the tests have passed.
 
 **3. Your to-dos.** Everything the user must do by hand — run SQL, edit a file,
-set a variable, deploy, install. Steps in the instruction format, one action per step
-(approving an inbox item, then adding it to a group, are two steps).
+set a variable, deploy, install. To-dos in the instruction format, one action per to-do
+(approving an inbox item, then adding it to a group, are two to-dos).
 Full paths, always (Rule 4). **Every command, path, setting value, SQL statement
 and find-and-replace string is in its own fenced code block** (Rule 3b) — never
 inline in the sentence, never in backticks. If the to-dos include more than one
 read-only SQL check, combine them into one query (see Rule 5).
 
 **If he has nothing to do by hand, leave this section out entirely, heading
-included.** Never fill it with steps like "run the testing below" or "tell me the
+included.** Never fill it with to-dos like "run the testing below" or "tell me the
 results".
 
-**4. Testing.** Steps in the instruction format, explicit, doable without reading the
-CLI output and without DevTools. Each numbered step is one test, with its
+**4. Testing.** Tests in the instruction format, explicit, doable without reading the
+CLI output and without DevTools. Each numbered item is one test, with its
 actions as a bulleted list under it, then one Expected and one Feedback
 (Rule 3). **Every command he runs, every file he opens, every value he sets, and
 every prompt he pastes into a CLI session or a new thread is in its own fenced
 code block** (Rule 3b). Expected results go on their own line after the block. A
-recovery command ("if the file got deleted, run …") is its own numbered step
+recovery command ("if the file got deleted, run …") is its own numbered to-do
 with its own block. SQL checks here follow Rule 5 too. **If there is nothing to
 test, leave this section out entirely, heading included.**
 
-- **Break testing into parts of about four to six steps**, each headed
+- **Break testing into parts of at most 3 tests and 5 numbered items in all (the work model's caps per reply)**, each headed
   "Testing, Part N of M: <what this part tests>", followed by one line saying
   what we're testing and why, and where it runs (for example "Chrome, against
   the worktree's local dev server").
-- **Give only Part 1.** Stop after its last step. Give the next part only after
+- **Give only Part 1.** Stop after its last test. Give the next part only after
   he sends results.
-- **Inside a part, steps that prepare for the test go under a "Set up"
+- **Inside a part, to-dos that prepare for the test go under a "Set up"
   subheading**: starting servers, navigating to the screen, creating test
-  records. The steps that check something go under a "Testing" subheading.
+  records. The tests that check something go under a "Testing" subheading.
   Numbering runs straight through both, and **restarts at 1 in each part**.
-- **Every step names exactly what to touch**: the screen, the heading, the
+- **Every item names exactly what to touch**: the screen, the heading, the
   button label, the record. Never "any group" or "for example". Before passing
-  on steps that name a record, look it up with the MCP tools; **if it does not
+  on items that name a record, look it up with the MCP tools; **if it does not
   exist, the Set up creates a named test record first.**
 - **When a test changes data, the Set up creates a named test record first**,
   with a name that says it is a test, such as: Create an intention called "P4
-  Test Interval no end date" that repeats daily with no end date. Later steps
+  Test Interval no end date" that repeats daily with no end date. Later tests
   and SQL checks refer to that record by name, and cleanup only touches test
   records.
 - **Test-data cleanup is never in the same part as the tests.** It is its own
   reply, written only after he has sent the results and you have confirmed they
   passed, so nothing is deleted before he reports.
 - **Ask for a screenshot whenever the result is visual.** Screenshots work well.
-- **Timed actions stay in one step** (see work-model's "The instruction format"): an action and the
-  Undo it brings up are one step.
+- **Timed actions stay in one item** (see work-model's "The instruction format"): an action and the
+  Undo it brings up are one item.
 
 A part looks like this:
 
@@ -1210,8 +1205,8 @@ deploy just so he can test.
   view, local dev server" or "on the phone, after checkpoint". The label is
   something he reads, not types, so it stays inline. It is the one exception to
   the copy-box rule.
-- **SAM testing:** desktop Chrome only for steps that need no keyboard. Anything
-  that needs real key presses is a step on the Surface after the deploy, or an
+- **SAM testing:** desktop Chrome only for tests that need no keyboard. Anything
+  that needs real key presses is a test on the Surface after the deploy, or an
   automated test.
 
 **5. Stop — or reply to the CLI, but only if there is no testing.** If the reply
@@ -1272,10 +1267,10 @@ nothing. The question comes first, in full, then the recommendation.
   Keep it. It's the only thing that will catch a silent behaviour change when
   this code is refactored later."
 
-### Rule 3: one test is one numbered step
+### Rule 3: one test is one numbered item
 
-**Number tests, not clicks.** Each numbered testing step is one thing being
-tested. Its step line says what is being tested. Under it:
+**Number tests, not clicks.** Each numbered testing item is one thing being
+tested. Its item line says what is being tested. Under it:
 
 - **its actions, as a bulleted list**, in order. Each bullet is one action, and
   starts with its location when that changes (Chrome, START NEW CLAUDE AI
@@ -1283,7 +1278,7 @@ tested. Its step line says what is being tested. Under it:
 - **then one "Expected:" line** and **one "Feedback:" line**, for the test as a
   whole.
 
-(To-dos keep one action per step; this is for testing only.)
+(To-dos keep one action per to-do; this is for testing only.)
 
 **A paste is a bullet with its own copy box**: the exact text he pastes into a
 Claude thread. Never a description of what to ask ("Ask Claude for a reminder
@@ -1303,7 +1298,7 @@ paste the reply here without reading it.
 The new thread is mandatory for newly deployed tools: a session loads its
 tool list once at startup, so only a thread started after the deploy can see
 a new tool. **After an mcp deploy that adds or changes a tool, the Set up's
-first step is refreshing the Alfred connector's tools in claude.ai**, then
+first to-do is refreshing the Alfred connector's tools in claude.ai**, then
 starting the new thread. Never fold tool-call checks into the CLI prompt, and
 never try the call in the current thread.
 
@@ -1387,7 +1382,7 @@ then save. No restart needed.
 Prefer find-and-replace over "go to line N": line numbers drift, and the
 search box confirms he's in the right place.
 
-A second example, from real testing steps that broke this rule:
+A second example, from real testing items that broke this rule:
 
 Bad:
   1. Open `%LOCALAPPDATA%\Switchboard\config\panel.ini`, set `touchmode=main`
@@ -1527,8 +1522,8 @@ the open questions. Answering his questions and handing over the next prompt in
 one message collapses the verification gate that the whole pattern exists to
 create.
 
-**A testing reply stops where a failure would change the next steps.** Steps
-whose next move doesn't depend on the result can share a reply; the first step
+**A testing reply stops where a failure would change the next tests.** Tests
+whose next move doesn't depend on the result can share a reply; the first test
 whose failure would change what comes next is the reply's last.
 
 ## Platform-layer work (Alfred / Ken / Homer / any MCP app)
@@ -1606,7 +1601,7 @@ Scope of this step:
 - SQL: [tables | none]
 Estimated run: [duration]
 
-[What this step does and why, the context it needs from the project and phase
+[What this step does and why, the context it needs from the Project and phase
 docs, the files it reads, and what the report must give.]
 
 # Rules
@@ -1643,3 +1638,10 @@ Scope of this step: [the block as sent]
 ## Timing log
 - s<N> (<task id>): HH:MM:SS-HH:MM:SS
 ```
+
+## Old headings (temporary; phase 3 removes this list)
+
+- "the step format" (salesforce-workflow :3, :15, :85, :167; sf-diagnose :15): work-model's "The instruction format".
+- "Starting a new project" (salesforce-workflow :191): this skill's "Starting a new thread"; the rule itself is in work-model section 4, "Threads".
+- "Closing out a project" (salesforce-workflow :383): this skill's "Closing out a thread and a Project".
+- "Salesforce data runs" (salesforce-workflow :15-17, :496-497): salesforce-workflow's "Data operations (run pages)", being rewritten by Data Runs v3.
