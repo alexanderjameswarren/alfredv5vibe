@@ -5,7 +5,7 @@ description: "The rules every Alfred scheduled-task prompt follows: signals only
 
 # Task prompts
 
-Skill version: 2026-11-19a (the Job health check is no longer an exception)
+Skill version: 2026-12-08a (work-model terms: "scheduled task", work in the Fast track lane)
 
 A scheduled task (DJ daily, Ken seed check, Money cleanup and the rest) runs the text pasted into
 claude.ai. That text lives in a repo file in `docs/`. These rules come from the ten prompts at
@@ -14,7 +14,7 @@ that breaks one is flagged by Overwatch's weekly run (Step 8b).
 
 ## The rules
 
-1. **Signals only.** Everything the task wants Alex to see is one `raise_signal`. The inbox item it
+1. **Signals only.** Everything the scheduled task wants Alex to see is one `raise_signal`. The inbox item it
    used to write goes in `details.item`: `{captured_text, source_app, source_metadata, ai_reasoning}`,
    `captured_text` required, no other keys. The dispatcher writes the item, folds repeats into it,
    and decides whether a notification goes too.
@@ -22,7 +22,7 @@ that breaks one is flagged by Overwatch's weekly run (Step 8b).
    `log_claude_notification`, and never send a Claude app push. Say so in the prompt's rules, as a
    prohibition ("Never call …"). The prompt's allowed-writes rule ("THE ONLY WRITES ALLOWED are …")
    must not list any of them: that list is what the weekly check reads as use. The two named
-   exceptions, neither of them a task's own alert, are in rule 10.
+   exceptions, neither of them a scheduled task's own alert, are in rule 10.
 3. **subject_key with no date**, lower case, `<app>:<job>:<what>`, so tomorrow's repeat folds into
    today's open item. The exception: a weekly report is new each week, so its key carries the date
    (`dj:weekly_review:report:<YYYY-MM-DD>`, `warren_buffet:wb_weekly_cleanup:week:<date>`), or this
@@ -31,7 +31,7 @@ that breaks one is flagged by Overwatch's weekly run (Step 8b).
 4. **Failures are signals.** `details.kind: "failure"`, `severity: "high"`, a stable subject key
    (`<app>:<job>:failure` or `…:failure:<failure_kind>`), the error verbatim in the item. Raise it
    every time the run fails. A failed `raise_signal` never fails the run: note it in the run details.
-5. **Who and where.** `started_by: "task:<slug>"` (the task's name, lower case, hyphens, e.g.
+5. **Who and where.** `started_by: "task:<slug>"` (the scheduled task's name, lower case, hyphens, e.g.
    `task:dj-weekly-review`), the signal's `app` and `job` the run's own, and `details.item.source_app`
    set to the app the item belongs to.
 6. **A platform run every time.** `create_platform_run` (status `running`) first, `update_platform_run`
@@ -42,23 +42,23 @@ that breaks one is flagged by Overwatch's weekly run (Step 8b).
    The run's details and its last report line echo it, so a forgotten paste shows.
 8. **No repeat handling.** Never read the inbox, earlier runs or earlier signals to decide whether to
    raise, and never word anything as "still failing" or "N runs in a row". The dispatcher counts
-   repeats. (A task's own data is fine: SAM's write-once review note is the plan's state, not a repeat.)
+   repeats. (A scheduled task's own data is fine: SAM's write-once review note is the plan's state, not a repeat.)
 9. **"THE PROMPT" line.** The file holds notes for people above `## THE PROMPT — everything below the
-   line goes into the task`, and the task's text below it. Hand a prompt over from below that line.
-10. **The two exceptions.** No other task, and no other Overwatch item, is excepted.
+   line goes into the task`, and the scheduled task's text below it. Hand a prompt over from below that line.
+10. **The two exceptions.** No other scheduled task, and no other Overwatch item, is excepted.
     - Overwatch's nightly dispatcher checks (count 13) write straight to the inbox with
       `create_inbox_item`, because the dispatcher may be what is broken.
-    - The Alfred watchdog (`job_health_watchdog`, a database job, not a task) writes outage,
+    - The Alfred watchdog (`job_health_watchdog`, a database job, not a scheduled task) writes outage,
       recovery and stuck-dispatcher inbox items and reminders directly, for the same reason.
 
     **The Job health check** (`docs/claude-health-check-task-prompt.md`) is not an exception (it was
     until 2026-11-19a). It follows rules 1 to 9: its one alert, the watchdog being down, is a high
-    failure signal. Its push notification in claude.ai is off, like every task's. The one thing it
+    failure signal. Its push notification in claude.ai is off, like every scheduled task's. The one thing it
     cannot do is alert that Claude can't reach Alfred (it can write nothing then): it ends silently,
     and the watchdog alerts that from its side. Nothing in Alfred can alert while Supabase itself is
     down; Alex's status.supabase.com email covers that.
 
-Severity is the task's judgment, not a channel: `high` for what should reach Alex now (failures, a
+Severity is the scheduled task's judgment, not a channel: `high` for what should reach Alex now (failures, a
 nudge the plan says to send), `normal` for what can wait in the inbox, `low` for what is only worth
 keeping. The delivery rules in Overwatch's plan turn that into hold, inbox or a notification.
 
@@ -73,8 +73,8 @@ anything up. The item, or the alert message, says in this order:
 Then it says which case it is:
 - **outage:** Claude or Supabase is down, nothing of ours to fix. Wait, then paste the recovery prompt
   ("Overwatch: connections are back. Review missed jobs since <time> and give me the recovery plan.").
-- **fix needed:** no outage, something of ours is broken. Start a thread (a Fast track prompt when it
-  is urgent).
+- **fix needed:** no outage, something of ours is broken. Start a thread (work in the Fast track lane
+  when it is urgent).
 
 The worked example is `docs/claude-health-check-task-prompt.md` (Case B's `details.item`). The full
 wording is spec `docs/history/technical-spec-job_health-t4m.md` §9.
@@ -82,9 +82,9 @@ wording is spec `docs/history/technical-spec-job_health-t4m.md` §9.
 ## Checklist
 
 - [ ] No `create_inbox_item`, `send_alfred_push`, `create_reminder` or `log_claude_notification`
-      outside a "never" sentence; none in the allowed-writes rule. No task is excepted (rule 10's two
+      outside a "never" sentence; none in the allowed-writes rule. No scheduled task is excepted (rule 10's two
       exceptions are Overwatch's nightly dispatcher checks and the watchdog, a database job).
-- [ ] The task's push notification in claude.ai is off.
+- [ ] The scheduled task's push notification in claude.ai is off.
 - [ ] Every `raise_signal` has `app`, `job`, `severity`, `subject_key` (no date unless a weekly
       report), `title`, `started_by: "task:<slug>"`, `source_ref`, and `details.kind` (+ `item`).
 - [ ] A failure path: high, `kind: "failure"`, stable key, verbatim error, raised every time.

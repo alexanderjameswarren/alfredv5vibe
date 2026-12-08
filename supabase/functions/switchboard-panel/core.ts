@@ -6,9 +6,10 @@ import { Buffer } from "node:buffer";
 
 const MIN_KEY = 32;
 // The step segment is s, a digit, then any letters or digits (s1, s86, s86k, s86kd), as claims reads it (switchboard s86l).
-const PROJECT_OF_TAG = /^([a-z0-9_]+-[a-z0-9]+)-s\d[a-z0-9]*-[a-z0-9]{4}$/;
+// The thread code before it has two or more hyphen-separated parts (sb3_pages-h6v, skills-sbx4m-k3t).
+const PROJECT_OF_TAG = /^([a-z0-9_]+(?:-[a-z0-9]+)+)-s\d[a-z0-9]*-[a-z0-9]{4}$/;
 
-/** A run tag's project code, or null when it isn't a run tag. */
+/** A run tag's thread code, or null when it isn't a run tag. */
 export function projectOfTag(tag: string | null | undefined): string | null {
   return PROJECT_OF_TAG.exec(tag ?? "")?.[1] ?? null;
 }

@@ -3,9 +3,10 @@ import { useParams } from 'react-router-dom';
 // Where a Send to CLI link lands without the Alfred extension (spec §7.1).
 // It sends nothing, reads no data and needs no sign-in.
 
-/** The project part of a run tag (`switchboard2-h8r-s17-c4mz` -> `switchboard2-h8r`), or null. */
+/** A run tag's thread code (`switchboard2-h8r-s17-c4mz` -> `switchboard2-h8r`,
+ *  `skills-sbx4m-k3t-s4-h2qd` -> `skills-sbx4m-k3t`), or null. */
 export function projectOfTag(tag) {
-  return /^([a-z0-9_]+-[a-z0-9]+)-s\d+[a-z]?-[a-z0-9]{4}$/.exec(String(tag ?? ''))?.[1] ?? null;
+  return /^([a-z0-9_]+(?:-[a-z0-9]+)+)-s\d+[a-z]?-[a-z0-9]{4}$/.exec(String(tag ?? ''))?.[1] ?? null;
 }
 
 export default function SendFromDesktop() {

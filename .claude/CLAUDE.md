@@ -5,6 +5,10 @@ protocol, claims, blocks, the guards, the plan guard, Salesforce, Edit and Write
 only, reports into Alfred, and working fast. **This file adds alfred-v5's own
 rules.** It never loosens a shared one.
 
+**Terms and general rules** (Project, phase, task, step, turn, thread, thread code,
+to-do, test, and how work is planned, counted and closed) live in the work-model skill,
+`.claude/skills/work-model/SKILL.md`. Its section 12 lists the words to avoid.
+
 ## Git in alfred-v5
 
 - Claims, clip, the guards and the git commands run from the installed copy in
@@ -12,26 +16,23 @@ rules.** It never loosens a shared one.
   `%LOCALAPPDATA%\Switchboard\git\`). Their code lives in
   `C:\Users\Alex\projects\switchboard`, and a change to any of them is made there,
   not here. If Switchboard isn't installed, the guards block everything and say so.
-- A push can trigger a deploy, which is why committing and pushing are Alex's alone.
-  A prompt that says "commit", "commit directly to main" or "commit and push" still
-  doesn't authorise it: do the work, leave it uncommitted, and say in the report that
-  you didn't commit, and why. Don't ask for permission to commit.
+- A push to main deploys.
 - A prompt that says "run gitsync first" still means: check whether it's needed,
   and if it is, stop and ask. After a git step, start by checking its effect
   read-only, for example `git merge-base --is-ancestor main HEAD`.
 - Files you didn't touch include tool artefacts: mention them, don't tidy them.
 
-## Worktrees and project codes here
+## Worktrees and thread codes here
 
-- **Step 0, before a worktree exists.** Alex runs `gitnewtree <project-code>`, which
+- **Step 0, before a worktree exists.** Alex runs `gitnewtree <thread-code>`, which
   refuses until main is committed and pushed, then branches from `origin/main`,
   copies the machine-local files, runs `scripts/prebuild.js` so the generated schema
   files exist, and opens the worktree in VS Code. `claude --worktree <name>` skips
   the Step 0 check and prebuild, so a worktree made that way can't build, deploy a
   function or pass the SAM tests until prebuild is run by hand. If you're asked to
   start a worktree and main has unpushed commits, say so first.
-- A project code may contain underscores (`parallel_threads`); the separators in a
-  run tag are always hyphens. A run tag's project code is everything before the
+- A thread code may contain underscores (`parallel_threads-k7v`); the separators in a
+  run tag are always hyphens. A run tag's thread code is everything before the
   step segment: `claims-wq7-s7d-u3rb` → `claims-wq7`.
 - A `UserPromptSubmit` hook blocks a prompt that landed in the wrong window. If Alex
   says a prompt was rejected as the wrong window, he pastes it into the right one;
