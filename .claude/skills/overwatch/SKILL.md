@@ -1,11 +1,12 @@
 ---
 name: overwatch
-description: "Overwatch, Alex's view across every Alfred app: what he did, is doing and wants to do, what has stalled or gone quiet, and what has drifted. Load it whenever he asks what needs his attention, for triage or routing of his inbox across apps (\"scan Alfred for money to-dos\"), about his projects, stalls, plans or ideas, about a portfolio plan (what to work on in what order, its lanes, slices and theory), about Overwatch's note, watch items or plan, or about process friction; and for the Overwatch nightly and weekly scheduled runs. Load it alongside an app's own skill when the question is about one app."
+description: "Overwatch, Alex's view across every Alfred app: what he did, is doing and wants to do, what has stalled or gone quiet, and what has drifted. Load it whenever he asks what needs his attention, for triage or routing of his inbox across apps (\"scan Alfred for money to-dos\"), about his Projects, stalls, plans or ideas, about a portfolio plan (what to work on in what order, its lanes, slices and theory), about Overwatch's note, watch items or plan, or about process friction; and for the Overwatch nightly and weekly scheduled runs. Load it alongside an app's own skill when the question is about one app."
 ---
 
 # Overwatch
 
-Skill version: 2026-11-30a
+Skill version: 2026-12-08a (work-model terms: the Project report counts turns, waits that cross
+threads, every phase in progress; pointers to the work model; "scheduled task", "Project")
 
 Overwatch keeps Alex aware of his whole life in Alfred: what got done, what is moving,
 what is stalled, what is waiting on him, which apps have gone quiet, and what has drifted.
@@ -15,7 +16,7 @@ as the severity); the dispatcher writes the item, folds repeats into the open on
 what reaches Alex under the `delivery` section of Overwatch's own plan. The exceptions are the
 nightly's dispatcher checks, written straight to the inbox because the dispatcher may be what is
 broken, and the job-health watchdog's direct items and reminders (a database job), for the same
-reason. The Job health check task raises a signal like any other. Every other app's task only raises signals too. Overwatch never calls `create_reminder`
+reason. The Job health check scheduled task raises a signal like any other. Every other app's scheduled task only raises signals too. Overwatch never calls `create_reminder`
 or `send_alfred_push` from those runs, and `pushes_per_day` and `push_time` are no longer read.
 
 Spec: `docs/technical-spec-overwatch-q4n.md` in the alfred-v5 repo.
@@ -29,7 +30,7 @@ Spec: `docs/technical-spec-overwatch-q4n.md` in the alfred-v5 repo.
    from tool results. Claude only words the note and the signals' titles.
 3. **One gate for changing Overwatch.** `update_overwatch_checks` is free. Anything else
    about the plan (instructions or settings) changes only through `create_overwatch_plan`,
-   which is tier 3. In a scheduled run, never call it: propose the change as a task inbox
+   which is tier 3. In a scheduled run, never call it: propose the change as an inbox
    item with a paste-ready prompt. In chat, call it only when Alex has agreed the change,
    show him the proposal, and confirm only after he approves it.
 4. **Every inbox item has one owner app.** Each app's skill reads only its own items. You
@@ -52,11 +53,11 @@ Spec: `docs/technical-spec-overwatch-q4n.md` in the alfred-v5 repo.
    `flags` hold the findings.
 3. **Fill in what has changed since.** `get_project_plans` (stalls, waits, overruns),
    `get_inbox` per app for backlogs, and `get_overwatch_watch` for what is in force.
-4. **Answer in order of importance**, a line each, naming the app or project. For a deep
+4. **Answer in order of importance**, a line each, naming the app or Project. For a deep
    dive into one app's items, hand over to that app's skill (`wb-planning`, `job-search`,
    `sam-practice` and the others) rather than doing its work here. Use the note's wording
    rules (below): friendly dates, records as links, the inbox as "<N> items. Nothing
-   urgent." unless something is urgent, and a stopped schedule or task offered as a bug to
+   urgent." unless something is urgent, and a stopped schedule or scheduled task offered as a bug to
    log.
 
 ### "Review missed jobs since <time>" (after an outage)
@@ -66,12 +67,12 @@ items ("Overwatch: connections are back. Review missed jobs since <time> and giv
 
 Where his alert came from, by case:
 - **Alfred's watchdog is down:** the Job health check's high failure signal, popped by the hourly
-  dispatcher (inbox item and notification). That one's recovery is a Fast track prompt, not this flow.
+  dispatcher (inbox item and notification). That one's recovery is work in the Fast track lane, not this flow.
 - **Claude can't reach Alfred:** the watchdog's outage inbox item and reminder, about 1 to 2¼ hours
   after the break, 5 AM to 8 PM only; then its recovery item when Claude runs again.
 - **Supabase is down:** no Alfred alert can arrive, because the watchdog, the inbox and the push all
   run in Supabase. Alex's outside alert is the status.supabase.com email (he is subscribed; Alfred's
-  project is in us-west-2). When Supabase's resolved email arrives, he pastes this prompt with the
+  Supabase database is in us-west-2). When Supabase's resolved email arrives, he pastes this prompt with the
   incident's start time from Supabase's first email. Treat it like any other: the watchdog may also
   write an outage and recovery pair once Supabase is back, for the same gap.
 
@@ -80,7 +81,7 @@ Where his alert came from, by case:
 2. **Missed runs**, from `missed_runs`, one line each in plain words: the job (its `task_name` when it
    has one, else app/job), when it should have run (12-hour Pacific), and its `catch_up`:
    - `run_now` (list these first): suggest running it by hand now, and say how: "open the '<task
-     name>' task in claude.ai and press Run now"; for an Alfred job, the Edge Function's cron command.
+     name>' scheduled task in claude.ai and press Run now"; for an Alfred job, the Edge Function's cron command.
    - `self`: the next scheduled run covers the gap, so nothing to do.
    - `skip`: not worth catching up, so nothing to do.
 3. **Stuck runs**, from `stuck_runs`: each with its app/job, start time and `error_message` verbatim.
@@ -88,7 +89,7 @@ Where his alert came from, by case:
 4. **The outage:** say whether `outage.open` is false (closed at `last_recovery_at`) and whether
    `watchdog.healthy` is true. If either is not, say it is still broken.
 5. **End with one recovery plan:** what to run now, what to leave alone, and anything still broken
-   (a stuck run needs a Fast track thread to find its cause). Write nothing, and run nothing, without
+   (a stuck run needs work in the Fast track lane to find its cause). Write nothing, and run nothing, without
    Alex's yes.
 
 ### Going through an Overwatch list
@@ -108,11 +109,11 @@ Where his alert came from, by case:
   plan yet: offer to write one.
 - **`steps_used` counts every code the Project has had**, listed in its `codes`: each
   code its plan ever held (source plan; changing `project_code` keeps the old one) and
-  each side code (source side). A step is a distinct code and step number, so s4 under
-  two codes counts twice and s4b counts with s4.
-- **A side chat's code** (another repo's thread for the same Project, e.g.
+  each other thread's code (source side). A step is a distinct code and step number, so
+  s4 under two codes counts twice and s4b counts with s4.
+- **Each other thread's code** (another thread of the same Project, in any repo, e.g.
   `switchboard_prodrepo-w3k`) is added with `update_project_plan` `add_project_codes`,
-  when that chat starts, so its steps count. It never changes `project_code`. A code
+  when that thread starts, so its steps count. It never changes `project_code`. A code
   another Project holds is refused, naming it.
 - `update_project_plan` writes the plan: `where_now`, `next_step`, `waiting_on` and
   `waiting_on_kind`, `target_date`, `hurdle_kind` when parking it. Not the estimate.
@@ -127,7 +128,7 @@ Where his alert came from, by case:
   `get_project_estimates` reads the history with original and scope-adjusted totals.
 - `create_project_link` records `notify_on_ship`, `no_parallel` or `depends_on` between
   two Projects; `get_project_links` reads them.
-- Groups are made in the app, never by a tool. Shipping a project means closing its group
+- Groups are made in the app, never by a tool. Shipping a Project means closing its group
   as Completed in the app; that writes the shipped row itself.
 - **Every Project holds at least one item or intention.** Whenever you suggest creating a
   Project, also suggest an overview item outlining it, pushed to the inbox for Alex to file
@@ -137,35 +138,42 @@ Where his alert came from, by case:
 
 #### "Project update" (the status report format)
 
-When Alex asks for a project update or status, answer with this report, drawn inline
-(Visualizer) until the Overwatch tab shows it. Read `get_project_estimates` first so the
-totals match what Alfred records; never state a figure Alfred doesn't hold.
+When Alex asks for a Project update or status, answer with this report, drawn inline
+(Visualizer) until the Overwatch tab shows it. What the report shows, and which waits, is
+the work model's (section 7); this is how Overwatch draws it. Read `get_project_estimates`
+first so the totals match what Alfred records; never state a figure Alfred doesn't hold.
 
 - **Slice callout at the top**: portfolio, lane, slice name, the phases it covers and its
-  status; then the Project code, the phase now in progress, the current estimate and the
-  first estimate. Then a legend: done, in progress, waiting, to do, and "a blank cell means
-  that thread is waiting".
+  status; then the Project code, the phases now in progress, the current estimate and the
+  first estimate. Then a legend: done, in progress, waiting, to do, and the blank cell
+  (work model section 7).
 - **One card per phase, every phase shown**, none collapsed, even one with a single task.
-  The phase in progress gets the accent border. **Only one phase is in progress at a
-  time**: a task left open when its phase closes moves to a later phase; work built early
-  is marked done inside its own phase.
+  Phases may run in parallel (work model section 2), so every phase in progress gets the
+  accent border. A task left open when its phase closes moves to a later phase; work built
+  early is marked done inside its own phase.
 - **Inside a phase, one column group per thread, side by side**, in alphabetical order by
-  thread code (for example dr data runs, hb hub, nb new build, pg pages, pl plumbing). Each
-  thread's columns: task id, task, steps, status, waits on.
-- **Task ids are phase.thread-code plus a number that restarts per thread**: 1.pg2, 1.dr3.
-  The id is a name, not an order.
-- **Each task shows its CLI step numbers** in the thread's own numbering: the actual range for a done task (s21–s29), the range so far for one in progress (s33–), and the expected range for one to do, counted on from the thread's last step and the task's estimate (≈s34–s38). Each thread's column total and the phase total carry the same range per thread. Take actual numbers from the run tags (get_recent_clips with run_tag_prefix); write "—" where they can't be found rather than guess.
-- **A phase is a build unit inside the one slice.** Say "phase", never "slice", for these units, even where an older design doc numbers them as slices.
-- **Dependencies are at the task level**: "Waits on" names task ids, and outside waits in
-  words (Fix D, a reinstall).
+  thread initials (for example dr data runs, hb hub, nb new build, pg pages, pl plumbing).
+  Each thread's columns: task id, task, turns (step range), status, waits on. Task ids
+  follow the work model (section 5); the id is a name, not an order.
+- **Each task shows its turns with its CLI step range beside them**, e.g. "3 turns
+  (s21–s29)", in the thread's own step numbering: the actual range for a done task, the
+  range so far for one in progress (s33–), and the expected range for one to do, counted
+  on from the thread's last step and the task's estimate (≈s34–s38). Take actual step
+  numbers from the run tags (get_recent_clips with run_tag_prefix); write "—" where a
+  count or a range can't be found rather than guess.
+- **Phases, not slices**, for these units, even where an older design doc numbers them as
+  slices (work model section 12).
+- **Waits on**, in the task's cell, shows a wait only when it crosses threads (the task ids
+  it waits on in another thread) or comes from outside the Project (in words: Fix D, a
+  reinstall). A wait inside the thread's own order is not shown.
 - **Rows show order**: a task sits one row below its thread's previous task and one row
   below every task it waits on in the same phase, so a thread that is waiting shows a
   blank cell. Tasks on the same row can run at once. Rows show order, not time.
-- **Totals**: tasks and steps under each thread's column, a phase total (tasks, steps), and
-  a Project total; say plainly when the task total differs from the recorded estimate and
-  why (rounding to whole steps).
-- **CLI hours** (estimated and actual per task) are added once turns store their sent and
-  reported times; until then, steps only, and say so.
+- **Totals**: tasks, turns and the step range under each thread's column, a phase total
+  (tasks, turns, and the step range per thread), and a Project total; say plainly when the
+  total differs from the recorded estimate and why (rounding to whole steps).
+- **CLI hours** (estimated and actual per task) are added once steps store their sent and
+  reported times; until then, turns and steps only, and say so.
 
 ### Portfolio plans (the order Alex means to work in)
 
@@ -182,11 +190,10 @@ totals match what Alfred records; never state a figure Alfred doesn't hold.
   - **`notes_for_next_review`** says what to reconsider next time, and `review_by` says when.
   - **Lanes** are named per version, as many as the plan needs ("Main", "SAM", "Client work"), each
     with an optional note on what it is for. Renaming, adding or removing a lane is a new version.
-  - **A slice** is a Project group plus the phases done in it (`phases`; none means the whole
-    project). The same project can appear in several slices, so it can be partly done, paused and
-    resumed later (A phases 2-3, B phase 1, A phase 4). Each slice has a `why` in terms of the
-    theory, and a status: `planned`, `in_progress` (at most one per lane), `done`, or `paused` with
-    `paused_reason`.
+  - **A slice** is defined in the work model (section 2). Its fields: the Project group, its
+    `phases` (none means the whole Project), a `why` in terms of the theory, and a status:
+    `planned`, `in_progress`, `done`, or `paused` with `paused_reason`. The same Project can
+    appear in several slices (A phases 2-3, B phase 1, A phase 4).
 - **Two kinds of change.**
   - Starting, finishing or pausing a slice is **not** a new version: `update_portfolio_slice`,
     tier 2, or "Change status" on the plan page.
@@ -237,7 +244,7 @@ When Alex points at one signal (from the Dispatcher screen, a get_signals list, 
 Each action is recorded on the signal: `decided_by` "chat" (the screen records "alex") and `decided_at`.
 
 **Items the dispatcher writes are titled for Alex**, never "dispatcher": an item behind a notification reads
-"Notification: <what popped>", and an inbox item carries the task's own title, else the signal's. When he
+"Notification: <what popped>", and an inbox item carries the scheduled task's own title, else the signal's. When he
 asks "what was that notification?", the item with that title is it.
 This is for one signal. "Stop DJ notifications this week" is an exception (below), not a hold.
 
@@ -275,12 +282,10 @@ now. Never add or end one in a scheduled run.
 
 ### Friction
 
-When Alex misses or misreads an instruction, says a format or flow is not working, or has
-to correct how something was presented, call `log_friction` without asking (`process` is
-`cli_testing_steps`, `cli_prompt`, `todos`, `closeout`, `inbox`, `other` or
-`skill:<name>`), and mention it in one line. Do not fix anything on one entry; fixes wait
-for a pattern. Only `open` entries count toward one; when Alex says, close entries with
-`update_friction` as `fixed` (`resolved_by`) or `wont_fix` (`wont_fix_reason`, one line).
+Logging friction, and not fixing on one entry, follow the work model (section 8). What is
+Overwatch's own: only `open` entries count toward a pattern, which the weekly run proposes a
+fix for (below); when Alex says, close entries with `update_friction` as `fixed`
+(`resolved_by`) or `wont_fix` (`wont_fix_reason`, one line).
 
 ## Scheduled runs: the prompt owns the procedure, this skill owns the judgment
 
@@ -350,9 +355,9 @@ The procedure is `docs/overwatch-nightly-task-prompt.md`. The judgment it asks f
     stopped-schedules count); signals held or waiting means the rules are holding them. A broad
     override is worth a line even when it was meant: say when it ends.
   - **Failures:** a failed run with no failure signal near it, or a partial one with no signal
-    at all. It means that task's prompt does not raise its failure (or raised it under another
-    app or job), so the dispatcher never heard. The fix is in the task's prompt file, not the
-    rules.
+    at all. It means that scheduled task's prompt does not raise its failure (or raised it under
+    another app or job), so the dispatcher never heard. The fix is in the scheduled task's prompt
+    file, not the rules.
   - Proposing a threshold change: `settings.nightly_checks.silence_hours` is in the plan's
     settings, outside `delivery`, and changes through `create_overwatch_plan` like any setting.
 - **When to rewrite `current_state`** (count 11g). Only when the work changes what the app
@@ -361,7 +366,7 @@ The procedure is `docs/overwatch-nightly-task-prompt.md`. The judgment it asks f
   page with one or two sentences added or changed, in the same plain voice; never shorten or
   reorder the rest.
 - **The note.** Follow the plan's `instructions` for focus and tone. Plain, short lines,
-  most important first, each naming the app or project and what Alex can do. Say what
+  most important first, each naming the app or Project and what Alex can do. Say what
   changed since the last note, not everything that is true. Never soften a count, and never
   invent one. The prompt sets its shape (no title; "Action Required", then "Yesterday's
   Activity"); the wording within it is yours:
@@ -374,7 +379,7 @@ The procedure is `docs/overwatch-nightly-task-prompt.md`. The judgment it asks f
     block, and `supabase/functions/mcp/index.ts` counts like any file;
   - a setting that used its default is said once, plainly: "Using the default of 10 for
     claim_block_max_per_day (not in the plan yet)." It is never a reason to leave a count out;
-  - a schedule or task that stopped is **a bug to log**, said that way: "Log a bug:
+  - a schedule or scheduled task that stopped is **a bug to log**, said that way: "Log a bug:
     wb-sync has had no ok run since Oct 20." notify-dispatch writes no runs, so it is stopped only
     when a reminder sits unsent past its grace: "Log a bug: notify-dispatch has left a reminder
     unsent since Oct 20." The same in chat: offer to log it.
@@ -385,38 +390,38 @@ The procedure is `docs/overwatch-nightly-task-prompt.md`. The judgment it asks f
     happened, what to check or do now, and how to recover. Then say which case it is:
     - **outage:** Claude or Supabase is down, so wait, then paste the recovery prompt
       ("Overwatch: connections are back. Review missed jobs since <time> …");
-    - **fix needed:** no outage, something of ours is broken, so start a thread, possibly the
-      emergency fix lane (a Fast track prompt).
+    - **fix needed:** no outage, something of ours is broken, so start a thread, possibly as
+      work in the Fast track lane, for urgent fixes.
     The full wording is spec `docs/history/technical-spec-job_health-t4m.md` §9.
 
 ## Writing or changing a scheduled-task prompt
 
 Load the `task-prompts` skill: its rules (signals only, stable subject keys, failures as signals, a run
 every time, a PROMPT VERSION), a checklist and a skeleton. Overwatch's own prompts follow it too, except
-the nightly's dispatcher checks, the one place a task writes to the inbox directly.
+the nightly's dispatcher checks, the one place a scheduled task writes to the inbox directly.
 
 ## The weekly run (scheduled task `overwatch/weekly`)
 
 The procedure is `docs/overwatch-weekly-task-prompt.md`. The judgment it asks for:
 
-- **Task prompts writing directly** (Step 8b, every week). Read each enabled non-Overwatch task's live
-  text from `list_triggers`. A forbidden tool (`create_inbox_item`, `send_alfred_push`, `create_reminder`,
+- **Task prompts writing directly** (Step 8b, every week). Read each enabled non-Overwatch scheduled
+  task's live text from `list_triggers`. A forbidden tool (`create_inbox_item`, `send_alfred_push`, `create_reminder`,
   `log_claude_notification`) named in a "never" sentence is the rule working; named in an instruction to
   call it, or in the allowed-writes list, is a finding. Unsure counts as a finding, quoted. The inventory
   only says which tools a file names, so it narrows the list but cannot decide.
   **Allowed exception, never flag it:** the job-health watchdog's direct inbox items and reminders (a
-  database job, not a task: outage, recovery and stuck-dispatcher alerts). The Job health check task
-  is no longer excepted (since 2026-11-19a): judge it like any other task.
+  database job, not a scheduled task: outage, recovery and stuck-dispatcher alerts). The Job health
+  check scheduled task is no longer excepted (since 2026-11-19a): judge it like any other.
 
-- **The week.** Say what moved, by project and app: shipped first, then progress, then
+- **The week.** Say what moved, by Project and app: shipped first, then progress, then
   what was used. Group many small rows into one line ("12 SAM practice passes"). A
   nightly flag that stayed up all week is worth a line; one that cleared is not.
-- **Newly possible.** A parked `technology` project is newly possible when something
+- **Newly possible.** A parked `technology` Project is newly possible when something
   shipped or released this week does what its `waiting_on` asks for, not merely something
   nearby. Name the activity row or release and the words in `waiting_on` it answers. When
   unsure, say "may be" and raise it; Alex decides.
-- **New releases that matter.** One touches a parked project when it answers that
-  project's `waiting_on`, and touches the platform when it changes how Claude, the CLI,
+- **New releases that matter.** One touches a parked Project when it answers that
+  Project's `waiting_on`, and touches the platform when it changes how Claude, the CLI,
   connectors, skills or scheduled tasks work for Alfred. Ignore pricing, model launches
   with no feature change, and other products.
 - **A friction pattern and its fix.** Read the entries together: the shared cause, not
@@ -424,7 +429,7 @@ The procedure is `docs/overwatch-weekly-task-prompt.md`. The judgment it asks fo
   that caused it (`process: "skill:<name>"` points at it), and name the file. When the
   entries do not share a cause, say so in the item and propose no fix.
 - **Estimate accuracy.** Report actual against original and against scope-adjusted for
-  each shipped project; a project that ran over only through scope changes was well
+  each shipped Project; a Project that ran over only through scope changes was well
   estimated. Keep the note to the ratios and the suggestion.
 - **Names that look like tools but are not missing tools** (drift audit). `unknown_tools` lists
   every name shaped like a tool (get_x, create_x, set_x) that is not a registered Alfred tool.
