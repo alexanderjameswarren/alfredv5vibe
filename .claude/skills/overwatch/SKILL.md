@@ -5,8 +5,9 @@ description: "Overwatch, Alex's view across every Alfred app: what he did, is do
 
 # Overwatch
 
-Skill version: 2026-12-08a (work-model terms: the Project report counts turns, waits that cross
-threads, every phase in progress; pointers to the work model; "scheduled task", "Project")
+Skill version: 2026-12-08b (the report legend spells out the blank cell; `plan` and `side` as
+code). 2026-12-08a: work-model terms: the Project report counts turns, waits that cross
+threads, every phase in progress; pointers to the work model; "scheduled task", "Project".
 
 Overwatch keeps Alex aware of his whole life in Alfred: what got done, what is moving,
 what is stalled, what is waiting on him, which apps have gone quiet, and what has drifted.
@@ -108,8 +109,8 @@ Where his alert came from, by case:
   (`steps_used`, `reports`, `last_report_at`). `has_plan: false` means a Project with no
   plan yet: offer to write one.
 - **`steps_used` counts every code the Project has had**, listed in its `codes`: each
-  code its plan ever held (source plan; changing `project_code` keeps the old one) and
-  each other thread's code (source side). A step is a distinct code and step number, so
+  code its plan ever held (source `plan`; changing `project_code` keeps the old one) and
+  each other thread's code (source `side`). A step is a distinct code and step number, so
   s4 under two codes counts twice and s4b counts with s4.
 - **Each other thread's code** (another thread of the same Project, in any repo, e.g.
   `switchboard_prodrepo-w3k`) is added with `update_project_plan` `add_project_codes`,
@@ -145,8 +146,8 @@ first so the totals match what Alfred records; never state a figure Alfred doesn
 
 - **Slice callout at the top**: portfolio, lane, slice name, the phases it covers and its
   status; then the Project code, the phases now in progress, the current estimate and the
-  first estimate. Then a legend: done, in progress, waiting, to do, and the blank cell
-  (work model section 7).
+  first estimate. Then a legend: done, in progress, waiting, to do, and "a blank cell means
+  that thread is waiting" (work model section 7).
 - **One card per phase, every phase shown**, none collapsed, even one with a single task.
   Phases may run in parallel (work model section 2), so every phase in progress gets the
   accent border. A task left open when its phase closes moves to a later phase; work built
