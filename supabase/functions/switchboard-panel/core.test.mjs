@@ -117,6 +117,25 @@ test("run tags: any step segment s<digit><letters or digits>", () => {
   assert.equal(out.projects["dd-d4d"].report_unread, true);
 });
 
+test("run tags: a three-part thread code links like a two-part one", () => {
+  assert.equal(projectOfTag("skills-sbx4m-k3t-s4-h2qd"), "skills-sbx4m-k3t");
+  assert.equal(projectOfTag("skills-sbx4m-k3t-s3b-h2qd"), "skills-sbx4m-k3t");
+  assert.equal(projectOfTag("overwatch_docs-n8f-s3-p4zr"), "overwatch_docs-n8f");
+  for (const bad of [
+    "Skills-sbx4m-k3t-s4-h2qd", // uppercase
+    "skills-sbx4m-k3t-s-h2qd", // no step number
+    "skills-sbx4m-k3t-x4-h2qd", // not a step segment
+    "skills-sbx4m-k3t-s4-h2q", // suffix too short
+    "skills-sbx4m-k3t-s4-h2qd5", // suffix too long
+    "skills-sbx4m-k3t-s4-H2QD", // suffix uppercase
+    "skills-s4-h2qd", // a code needs two parts
+  ]) {
+    assert.equal(projectOfTag(bad), null, bad);
+  }
+  const out = buildPanel({ ...DATA, clips: [{ run_tag: "skills-sbx4m-k3t-s4-h2qd", inbox_id: "in-a3" }] });
+  assert.equal(out.projects["skills-sbx4m-k3t"].report_unread, true);
+});
+
 test("only the latest report counts, and a stray field never comes through", async () => {
   const out = buildPanel({
     ...DATA,

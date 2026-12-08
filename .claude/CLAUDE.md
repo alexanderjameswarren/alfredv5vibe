@@ -16,7 +16,7 @@ to-do, test, and how work is planned, counted and closed) live in the work-model
   `%LOCALAPPDATA%\Switchboard\git\`). Their code lives in
   `C:\Users\Alex\projects\switchboard`, and a change to any of them is made there,
   not here. If Switchboard isn't installed, the guards block everything and say so.
-- A push to main can trigger a deploy.
+- A push to main deploys.
 - A prompt that says "run gitsync first" still means: check whether it's needed,
   and if it is, stop and ask. After a git step, start by checking its effect
   read-only, for example `git merge-base --is-ancestor main HEAD`.

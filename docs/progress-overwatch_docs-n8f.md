@@ -22,7 +22,23 @@ Estimated run: 10m
 - SQL: none
 Estimated run: 20m
 
-### Next: 4.ow3 cold review (read-only)
+### s3 (4.ow4, three-part thread codes in two display parsers) - overwatch_docs-n8f-s3-p4zr
+- create: supabase/functions/switchboard-panel/, src/switchboard/
+- update: supabase/functions/switchboard-panel/, src/switchboard/, .claude/CLAUDE.md, docs/progress-overwatch_docs-n8f.md
+- delete: nothing
+- deploy: nothing
+- SQL: none
+Estimated run: 15m
+
+### Next: s3b (4.ow4 deploy, after gitsync and a db:deploy claim)
+- create: nothing
+- update: docs/progress-overwatch_docs-n8f.md
+- delete: nothing
+- deploy: switchboard-panel
+- SQL: none
+Estimated run: 10m
+
+### Later: 4.ow3 cold review (read-only)
 - create: nothing
 - update: nothing
 - delete: nothing
@@ -36,3 +52,4 @@ Estimated run: 15m
 |---|---|---|---|
 | s1 | 08:25:37 | 08:27:36 | 1m59s |
 | s2 | 09:04:54 | 09:08:39 | 3m45s |
+| s3 | 10:12:36 | 10:14:42 | 2m06s |
