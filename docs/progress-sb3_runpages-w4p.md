@@ -1097,6 +1097,107 @@ M1 is in main (a9f89dd). M2a is the queue's side of 2.sw3, revision 22 of sectio
 - Still open for a later step: runContract.js's field trim and the no-break space (s22b review); h6v's eight stale
   tests (hub to retire or rewrite).
 
+## s24 (sb3_runpages-w4p-s24-p2vk): M2b plan, read only (hub m77)
+
+After s23: no db: claim held (claims.cmd status). Free (check): the _pending_ kept_sets file, test 9, and db:fn
+record_kept_test_records, queue_run_request, consume_run_link, retry_run, run_preview, and db:deploy.
+
+A and B, what changes (live body's migration for s26's md5 guard):
+- switchboard_record_kept_test_records (259 :1468): Q50, a run without keep_test_records records only on ok true,
+  pass false, failed_check rehearsal (1534 limited to a pass); the body's per-object shape, one set per object,
+  stored {run_id, run_tag, object, count, sandbox, position, left_after_stop, recorded_at, deleted_by}.
+- switchboard_queue_run_request (270 :498), delete page :1099-1116: sums unchanged (per-object counts add up); run
+  ids distinct (one run now has several sets); per-object counts checked against the page's request (Q3).
+- switchboard_consume_run_link (270 :1794) :1997-2010 and switchboard_retry_run (273 :398) :469-482: the same.
+- switchboard_run_preview (273 :610): changes only if the run's body becomes a list (:739 keeps an object only), or
+  if the hub picks Q3's preview option.
+- No change: record_run_outcome (272; marks every set of test_run_ids, all or nothing), correct_run_request (270),
+  shape_problem (274; the delete page skips section 1).
+- Runner core.ts :1125-1142 (the Q50 rule at :1127, the shape), :1466/:1487/:1568 (isPlain); index.ts comment :70.
+- runContract.js keptSet/keptTestLine :788-806 (by sandbox and object; "left after the stop" for Q50 sets), the
+  delete page's per-object rows children first; RunPage.jsx; simulation.js keptPrecheck/deleteTestPage :331-360.
+- mcp index.ts :3690 (delete page: operation, counts) and its test.
+- Helper side (switchboard repo): 2.sw10 is not built. helper/lib/core.mjs only sends {count, sandbox}; the module
+  saves rehearsal-ids-<object>.csv (2.sw3 step 5) but records nothing per object yet (2.sw10 (b) waits on M2b).
+C: runContract.js :1492 `.map((f) => f.trim())` becomes `f.replace(/^ +| +$/g, '')` (SQL_SPACE already made ASCII
+  white space one space; btrim trims spaces only), with a runContract.test.js case (a field ending in U+00A0 refused).
+D: review agent, 436 checks across the eight files: 27 covered, 10 obsolete, 10 wiring, 6 partly, 383 uncovered.
+  None can be deleted whole. 10_slice2b (96 uncovered) is exactly the kept sets and the delete page, which M2b
+  changes: fold its checks into test 9 on new-shape fixtures and delete 10. 11-18 (287 uncovered: reads and
+  cannot_undo, logic runs and the removal page, id_file, already_gone, carry-over, base_manifest, org_type label)
+  are outside M2b: a separate task (about 3 to 4 steps), the hub's call. Their file-wide failure is the 3-argument
+  retry_run grant check (10 :80, 12, 14) and direct logic approval, now refused.
+
+Tests: new 9_kept_sets_test.sql (10's kept and delete-page checks rewritten, plus Q50 and per-object sets, children
+first, sums, a stale page after a set changes, outcome marks every object's set). Test 2 unchanged unless Q3 adds
+request keys. JS: runContract.test.js, RunPage.test.jsx, simulation.test.js, runner core.test.mjs :2721-2862,
+mcp index.test.mjs.
+
+Fit: 3 steps (s25 build, s26 migration and deploys, s27 Checkpoint) if 11-18 are left out; s25 is large (about 60m).
+Questions for the hub: Q1 the runner body shape; Q2 the old {count, sandbox}; Q3 the delete page per object; Q4
+order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their own task.
+
+## s25 (sb3_runpages-w4p-s25-c7mf): M2b built (contract 5 revision 24; hub m78), not numbered, not queued, not deployed
+
+- _pending_sb3_runpages-w4p_kept_sets.sql: record_kept_test_records takes {sandbox, objects: [{object, count}]} only
+  (old shape refused), one set per object with position and left_after_stop, Q50 (no keep: only a stop at the
+  rehearsal). New switchboard_kept_by_object (merge by object, children first across runs: a topological order of
+  each run's own order, then the name, case ignored, "C"). New trigger switchboard_run_requests_kept_counts, before
+  insert or update of request (when by_object changes): a delete page's counts.by_object must equal it.
+- Deviation from s24's plan: the queue (270), consume (270) and retry (273) are NOT replaced and test_run_ids keeps one
+  entry per set (not distinct). The trigger checks by_object after the queue's own checks; consume and retry compare
+  the total and run ids, which fixes the sets. The guard takes md5s of those three and of the outcome (272) too.
+  run_preview is not needed: the page reads counts.by_object from the request.
+- Runner core.ts: new body shape, old refused, Q50, object membership. App: keptByObject, keptTestLines (kept / left
+  after the stop), deleteObjectsView, the delete page's per-object rows, by_object in requestProblems, the NBSP trim.
+  Sims: /run-sim/delete-test-data-two-objects, /run-sim/precheck-left-after-stop. mcp description in revision 24's words.
+- Test 9 written; 10_slice2b deleted.
+- Cold review (11:22:01-11:27:32): 4 findings, all fixed: the cross-run order (smallest position was wrong when a
+  parent stood alone at 0 in a later run); one object other than the operation's in whatChanges; the trigger on
+  update; the guard's extra bodies. Nits fixed: deleted_by as null, a position only when whole.
+- Out of scope, failing: supabase/functions/_shared/tools/switchboard-runs.test.mjs, 2 of 31, its delete-page fixture
+  (line 318) has no by_object. Fix: counts: { expected: 7, by_object: [{ object: "Gift__c", count: 7 }] }. Needs the
+  scope widened (fixed at s25b).
+
+## s26 (sb3_runpages-w4p-s26-x5qb): 275 numbered and queued, with tests 9, 8, 2 and 7 (hub m83)
+
+- Drift: none; main is this worktree's HEAD (307b0c7), nothing since 274.
+- Claimed db:table:switchboard_run_requests, db:fn:switchboard_record_kept_test_records, db:fn:switchboard_kept_by_object,
+  db:fn:switchboard_run_requests_kept_counts, db:deploy; number-migration gave 275 (db:migration:275).
+- 275_kept_sets.sql = the _pending_ file with 275 and the five md5s read at 11:41; the _pending_ file deleted.
+- Queued in run order: 275 e3b75fd3-7d62-403f-b9db-b47e6e256f12; test 9 187307b5-b584-4f6e-ac6d-abcf70aa2aa1;
+  test 8 256a6901-9192-44a7-82a4-be98e65f64ac; test 2 22f494ab-0af9-4d90-b6aa-c16496a4d8b2;
+  test 7 691e5fc4-6c89-4850-ab8e-66de082d8e52.
+- Test 9's line 2 still names the _pending_ file (a comment); test 9 was not in s26's scope: fix at s27.
+
+## s27 (sb3_runpages-w4p-s27-v8nt): delete-page wording, 3 of 4 fixes; fix 3 needs data the page lacks
+
+- Fix 1: countSentence names each object with its count, children first ("(2 of Gift__c, then 1 of Account)"); one
+  object keeps the label form (another object by its own name).
+- Fix 2: simManifest (the sim only) reads and deletes every by_object object; "each object's description" when several.
+  A real page shows the helper's manifest: check the switchboard module's delete-page manifest (review finding 1).
+- Fix 3 NOT done: the delete page's request has no left_after_stop, and switchboard_run_preview (273) returns only the
+  row's own kept_test_records (none on a delete page). Needs either run_preview to return, for a delete page, its
+  pre-check's open sets (a migration; recommended: the database knows, nothing from the chat) or a request field (a
+  contract change). Out of this step's scope.
+- Fix 4: phase state 'fail' ("finished: FAIL", as runEnd words it); the two-object sim's pre-check phase uses it.
+  PHASE_STATES is checked nowhere: the chat needs telling (review finding 2).
+- Test 9's line 2 names 275_kept_sets.sql.
+- Cold review 11:58:18-12:00:51: no bugs in fixes 1, 2, 4; fixed the identity line's singular and three test gaps.
+
+## s26b (sb3_runpages-w4p-s26b-j3rz): M2b deployed
+
+- 275 applied (run bd68094a, CONFORMANT); tests 9 127/127 (15cd8ba4), 8 51/51 (3d12afdd), 2 87/87 (20109fa8),
+  7 44/44 (c73d23f1).
+- origin/main is in HEAD. Deployed switchboard-runner, then mcp (--no-verify-jwt): both "Deployed Functions."
+- Conformance: CONFORMANT, all 123 non-exempt public tables. db: claims still held, for s27's Checkpoint.
+
+## s25b (sb3_runpages-w4p-s25b-h8wn): the review line (hub m80), and the delete-page fixture
+
+- record_switchboard_code_review (switchboard-runs.ts) returns next_step: "Post this line alone in the chat, exactly,
+  so the desktop helper sends the diff: review <id, lower case> recorded"; the mcp description says so. Tests added.
+- switchboard-runs.test.mjs's DELETE_PAGE carries counts.by_object: 32/32 (31 and the new test). mcp 55/55.
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -1143,34 +1244,41 @@ M1 is in main (a9f89dd). M2a is the queue's side of 2.sw3, revision 22 of sectio
 | s22 (to the report) | 07:21:15 | 07:25:56 | 4m 41s |
 | s22b (to the report) | 07:28:37 | 07:34:11 | 5m 34s |
 | s22c (to the report) | 07:44:05 | 07:44:43 | 0m 38s |
+| s24 (to the report) | 10:56:18 | 11:02:14 | 5m 56s |
+| s25 (to the report) | 11:08:27 | 11:33:14 | 24m 47s |
+| s25b (to the report) | 11:35:21 | 11:36:09 | 0m 48s |
+| s26 (to the report) | 11:42:19 | 11:44:16 | 1m 57s |
+| s26b (to the report) | 11:53:18 | 11:53:51 | 0m 33s |
+| s27 (to the report) | 11:55:59 | 12:02:30 | 6m 31s |
 
 ## Next step's scope
 
-s23 (2.rp1): M2a's Checkpoint. Alex runs gitcom, then gitpush Checkpoint in this worktree, with these uncommitted
-paths (git status at s22c; the _pending_ file was never committed, so git doesn't show it and it isn't named):
-docs/progress-sb3_runpages-w4p.md
-src/switchboard/runs/RunPage.jsx
-src/switchboard/runs/RunPage.test.jsx
-src/switchboard/runs/runContract.js
-src/switchboard/runs/runContract.test.js
-src/switchboard/runs/simulation.js
-supabase/functions/_shared/tools/switchboard-runs.test.mjs
-supabase/functions/mcp/index.test.mjs
-supabase/functions/mcp/index.ts
-supabase/migrations/274_rehearsal_shape.sql
-supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql
-supabase/tests/sb3_runpages-w4p/7_resend_link_test.sql
-supabase/tests/sb3_runpages-w4p/8_rehearsal_shape_test.sql
+Alex: gitpush Checkpoint now, with these UNCOMMITTED paths only (fix 3 is a later step, after the hub decides):
+- docs/progress-sb3_runpages-w4p.md
+- src/switchboard/runs/: RunPage.jsx, RunPage.test.jsx, runContract.js, runContract.test.js, simulation.js,
+  simulation.test.js
+- supabase/functions/mcp/: index.ts, index.test.mjs
+- supabase/functions/switchboard-runner/: core.ts, core.test.mjs, index.ts
+- supabase/functions/_shared/tools/: switchboard-runs.ts, switchboard-runs.test.mjs
+- supabase/migrations/275_kept_sets.sql
+- supabase/tests/sb3_runpages-w4p/9_kept_sets_test.sql
+- supabase/tests/sb3_pages-h6v/10_slice2b_test.sql (deleted)
+Checkpoint releases the db: claims (db:table:switchboard_run_requests, the three db:fn, db:deploy,
+db:migration:275); then claims.cmd status, and release any still held.
 
-The Checkpoint releases db:fn:switchboard_run_request_shape_problem, db:deploy and db:migration:274; the next step
-checks with `claims.cmd status` and releases any still held.
+s28 (2.rp1), after the Checkpoint and the hub's choice for fix 3: check claims.cmd status (db: claims gone);
+then fix 3 by the hub's route. If run_preview: a _pending_ migration replacing 273's switchboard_run_preview
+(md5-guarded) to add, on a delete page, its pre-check's open sets; the page words "kept" / "left after the stop"
+per object; tests. Database items (db:fn:switchboard_run_preview, db:deploy) at its own database step.
 
-- create: nothing
-- update: docs/progress-sb3_runpages-w4p.md
+- create: supabase/migrations/_pending_sb3_runpages-w4p_delete_left.sql, a supabase/tests/sb3_runpages-w4p/ test
+- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js,
+  src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js,
+  src/switchboard/runs/simulation.test.js, docs/progress-sb3_runpages-w4p.md
 - delete: nothing
 - deploy: nothing
 - SQL: none
-- Estimated run: 5m
+- Estimated run: 30m
 
 (Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
 (checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:

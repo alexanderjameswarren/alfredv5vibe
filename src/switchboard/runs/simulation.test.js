@@ -2,8 +2,8 @@ import { createElement as h } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { codeReviewProblems, leftOutProblem, requestProblems, resendResultProblem } from './runContract';
-import { DESKTOP_ANSWERS, SCENARIOS, reviewScenarioNames, reviewSimSource, scenarioNames, simSource } from './simulation';
+import { codeReviewProblems, keptByObject, leftOutProblem, requestProblems, resendResultProblem } from './runContract';
+import { DESKTOP_ANSWERS, SCENARIOS, reviewScenarioNames, reviewSimSource, scenarioNames, simManifest, simSource } from './simulation';
 import { ANSWERS, simulatedState } from './desktopCheck';
 import RunSimulation from './RunSimulation';
 
@@ -317,8 +317,26 @@ describe('simulation', () => {
     const two = (await simSource('precheck-keep-test-two-sets', { now }).load()).request;
     expect(two.kept_test_records.map((k) => k.count)).toEqual([4, 3]);
     const del = (await simSource('delete-test-data', { now }).load()).request;
-    // The delete page's count is every kept set of its pre-check, summed.
+    // The delete page's count is every kept set of its pre-check, summed; by object, as the database merges them.
     expect(del.counts.expected).toBe(two.kept_test_records.reduce((a, k) => a + k.count, 0));
+    expect(del.counts.by_object).toEqual(keptByObject(two.kept_test_records, two.operation.object));
+    expect(requestProblems(del)).toEqual([]);
+    // 2.rp1 M2b (Q50, Q57): the stopped pre-check's leftovers, and the two-object delete page for them.
+    const left = (await simSource('precheck-left-after-stop', { now }).load()).request;
+    expect(left.keep_test_records).toBeUndefined();
+    expect(left.kept_test_records.every((k) => k.left_after_stop)).toBe(true);
+    const del2 = (await simSource('delete-test-data-two-objects', { now }).load()).request;
+    expect(del2.counts.by_object).toEqual(keptByObject(left.kept_test_records, left.operation.object));
+    expect(del2.counts.expected).toBe(3);
+    expect(requestProblems(del2)).toEqual([]);
+    // s27 fix 4: consistent with its pre-check, which stopped at the rehearsal (FAIL).
+    expect(del2.phases[0]).toMatchObject({ name: 'Pre-check and rehearsal', state: 'fail' });
+    expect((await simSource('precheck-left-after-stop', { now }).load()).run).toMatchObject({ ok: true, pass: false, failed_check: 'rehearsal' });
+    // s27 fix 2: the manifest reads and deletes every object, children first.
+    const m2 = del2.manifest ?? simManifest(del2);
+    expect(m2.identity_line).toContain("each object's description");
+    expect(m2.reads).toEqual([{ org: 'example-dev1', what: 'Gift__c and Account records' }]);
+    expect(m2.writes).toEqual([{ org: 'example-dev1', what: 'deletes Gift__c and Account records to the recycle bin' }]);
     expect(del.orgs).toEqual([{ alias: 'example-dev1', org_type: 'sandbox', role: 'target' }]);
     expect(del.selected_by).toBeUndefined();
     expect(simSource('delete-test-data-pretend').kind).toBe('pretend');

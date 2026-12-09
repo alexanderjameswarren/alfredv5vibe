@@ -111,13 +111,40 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(steps).not.toContain('delete_test');
     expect(screen.getAllByTestId('run-step').find((s) => s.dataset.code === 'keep_test')).toHaveTextContent('Keep the TEST records in the sandbox for later.');
     expect(screen.getByTestId('run-banner-sandbox')).toHaveTextContent('TEST records are created and changed, and kept for later. Nothing else changes.');
-    expect(screen.getByTestId('run-kept-test')).toHaveTextContent('4 TEST records kept in example-dev1.');
+    expect(screen.getByTestId('run-kept-test')).toHaveTextContent('4 TEST records of Gift__c kept in example-dev1.');
+    expect(screen.queryByTestId('run-left-test')).toBeNull();
     expect(screen.getByTestId('run-used')).toHaveAttribute('data-end', 'pass');
   });
 
-  test('two kept sets: the status line sums them', async () => {
+  test('two kept sets: the status line sums them by object', async () => {
     await openUsed('precheck-keep-test-two-sets');
-    expect(screen.getByTestId('run-kept-test')).toHaveTextContent(/^7 TEST records kept in example-dev1\.$/);
+    expect(screen.getByTestId('run-kept-test')).toHaveTextContent(/^7 TEST records of Gift__c kept in example-dev1\.$/);
+  });
+
+  test('2.rp1 Q50: a pre-check that stopped at the rehearsal shows what it left, by object, children first, as left after the stop', async () => {
+    await openUsed('precheck-left-after-stop');
+    expect(screen.queryByTestId('run-kept-test')).toBeNull();
+    expect(screen.getAllByTestId('run-left-test').map((p) => p.textContent)).toEqual([
+      '2 TEST records of Gift__c left after the stop in example-dev1.', '1 TEST record of Account left after the stop in example-dev1.']);
+    expect(screen.getByTestId('run-used')).toHaveAttribute('data-end', 'fail');
+  });
+
+  test('2.rp1 Q57: a delete page for two objects lists them in delete order, children first', async () => {
+    await open('delete-test-data-two-objects');
+    const rows = screen.getAllByTestId('run-delete-object-row');
+    expect(rows.map((r) => r.dataset.object)).toEqual(['Gift__c', 'Account']);
+    expect(rows.map((r) => r.textContent)).toEqual(['2 TEST records of Gift__c', '1 TEST record of Account']);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Deletes up to 3 TEST records of Gift__c and Account that pre-check run');
+    // s27 fix 1: the opening line names every object, children first.
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 3 TEST records (2 of Gift__c, then 1 of Account) in example-dev1.');
+    // s27 fix 2: what the run reads and writes names every object, children first.
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Reads in example-dev1: Gift__c and Account records');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-dev1: deletes Gift__c and Account records to the recycle bin');
+    // s27 fix 4: its pre-check stopped at the rehearsal, so that phase reads FAIL, not passed.
+    const pre = screen.getAllByTestId('run-phase')[0];
+    expect(pre).toHaveAttribute('data-state', 'fail');
+    expect(pre).toHaveTextContent('Pre-check and rehearsal: finished: FAIL');
+    expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Delete sandbox test data: waiting');
   });
 
   test('a pre-check that keeps nothing has no kept line and keeps its own banner', async () => {
@@ -499,6 +526,8 @@ describe('the red bar and the Approve button always appear together', () => {
   // These offer no buttons at all (closed, used, or a rerun already asked for); their own tests are below.
   const approvable = scenarioNames().filter((n) => !['undo-closed', 'run-picked-up', 'run-finished', 'run-finished-outcome', 'run-stopped-outcome',
     'run-stopped-detail', 'check-finished-outcome', 'dataop-update-rerun-waiting', 'precheck-keep-test', 'precheck-keep-test-two-sets',
+    // 2.rp1 M2b: a finished pre-check that stopped at the rehearsal, like the keep-test ones.
+    'precheck-left-after-stop',
     // s38: finished pretend pre-checks, like the keep-test ones.
     'pretend-precheck-delete',
     // s40: a finished logic run that kept its class.

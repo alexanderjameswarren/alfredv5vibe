@@ -310,12 +310,21 @@ test("queue (s30, O23): interrupted.request_id is lower-cased on a check page; r
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), interrupted: { run_tag: "x", request_id: PRE_ID } } }, /only a check names/);
 });
 
+test("record review (hub m80): the result asks the chat to post `review <id> recorded` alone, the id in lower case", async () => {
+  const id = REVIEW_ID.toUpperCase();
+  const { out } = await run(m.recordSwitchboardCodeReviewTool, { request_id: REQ_ID, review: REVIEW() },
+    fakeDb({ data: { review_id: id, commit: "4f9c2ab", superseded: 0 }, error: null }));
+  assert.equal(out.review_id, id);
+  assert.equal(out.next_step, `Post this line alone in the chat, exactly, so the desktop helper sends the diff: review ${REVIEW_ID.toLowerCase()} recorded`);
+  assert.ok(out.next_step.endsWith(`review ${REVIEW_ID.toLowerCase()} recorded`));
+});
+
 // s36b (O24): the delete sandbox test data page, as runContract and 259 take it.
 const DELETE_PAGE = (testDataOf = {}) => ({
   page: "delete_test_data", project_code: "cd_fixc-q8d", run_tag: "cd_fixc-q8d-s9-ab12", headline: "DELETE TEST DATA",
   problem: { label: "P1a", sentence: "The rehearsal kept its TEST records." }, side_effects: "None.",
   orgs: [{ alias: "test-sb", org_type: "sandbox", role: "target" }], operation: { kind: "delete", object: "Gift__c", object_label: "Gift" },
-  counts: { expected: 7 }, test_data_of: { request_id: PRE_ID, run_tag: "cd_fixc-q8d-s3-ef56", ...testDataOf },
+  counts: { expected: 7, by_object: [{ object: "Gift__c", count: 7 }] }, test_data_of: { request_id: PRE_ID, run_tag: "cd_fixc-q8d-s3-ef56", ...testDataOf },
   steps: ["find_kept_test", "type_count", "delete_kept_test", "confirm_gone"].map((code) => ({ code })),
 });
 

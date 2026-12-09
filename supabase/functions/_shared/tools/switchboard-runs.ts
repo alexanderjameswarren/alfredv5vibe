@@ -269,6 +269,12 @@ export const recordSwitchboardCodeReviewTool = defineTool({
     }
     const problems = codeReviewProblems(review) as string[];
     if (problems.length) refuseProblems(tool, problems);
-    return await call(tool, "recording the review", ctx.db, "switchboard_record_code_review", { p_request_id: requestId, p_review: review });
+    const out = await call(tool, "recording the review", ctx.db, "switchboard_record_code_review", { p_request_id: requestId, p_review: review });
+    // 2.rp1 (hub m80, 2.dp1): extension 1.2.52 wakes the helper, which then sends the diff, when the chat posts this
+    // line alone: the review's id in lower case, no full stop.
+    if (isObject(out) && typeof out.review_id === "string") {
+      return { ...out, next_step: `Post this line alone in the chat, exactly, so the desktop helper sends the diff: review ${out.review_id.toLowerCase()} recorded` };
+    }
+    return out;
   },
 });

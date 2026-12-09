@@ -94,7 +94,8 @@ export const SF_ID = /^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/;
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 export const isLogic = (r) => r?.operation?.kind === 'logic';
 export const ORG_TYPES = ['production', 'sandbox'];
-export const PHASE_STATES = ['passed', 'waiting', 'not_started', 'interrupted'];
+// 2.rp1 s27: fail, a phase whose run finished FAIL (a pre-check stopped at the rehearsal), worded as runEnd words it.
+export const PHASE_STATES = ['passed', 'waiting', 'not_started', 'interrupted', 'fail'];
 export const UNDO_LEVELS = ['standard', 'backup_only', 'none'];
 export const CHECK_VALID_MS = 24 * 60 * 60 * 1000;
 /** Today's chat lines cap a reason at 200 characters (the extension's POST_LINE); so do these. */
@@ -343,7 +344,10 @@ export function whatChanges(r) {
   }
   if (r?.page === 'check') return 'Nothing: this page only reads.';
   if (r?.page === DELETE_TEST_PAGE) {
-    return `Deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')} of ${obj} that pre-check run ${r.test_data_of?.run_tag ?? '?'} kept in ${targetOrg(r)?.alias ?? '?'}.`;
+    const objs = deleteObjectsView(r);
+    // One object as the operation's own keeps its label; otherwise the objects by_object names, children first.
+    const of = objs && !(objs.length === 1 && objs[0].object === r.operation?.object) ? andList(objs.map((x) => x.object)) : obj;
+    return `Deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')} of ${of} that pre-check run ${r.test_data_of?.run_tag ?? '?'} kept in ${targetOrg(r)?.alias ?? '?'}.`;
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `${removalWords(r)} from ${targetOrg(r)?.alias ?? '?'}, which logic run ${r.removal_of?.run_tag ?? '?'} left. No record changes.`;
   switch (o.kind) {
@@ -407,7 +411,11 @@ export function countSentence(r) {
   // s34 (O24): the terminal asks for the number it finds, so the delete page promises only "up to".
   if (r?.page === DELETE_TEST_PAGE) {
     const e = r.counts?.expected;
-    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')} of ${objectName(r.operation)} in ${targetOrg(r)?.alias ?? '?'}.`;
+    const objs = deleteObjectsView(r);
+    // 2.rp1 s27: several objects, each with its count, children first; one object keeps the label form.
+    const of = objs?.length > 1 ? ` (${objs.map((x) => `${n(x.count)} of ${x.object}`).join(', then ')})`
+      : ` of ${objs && objs[0].object !== r.operation?.object ? objs[0].object : objectName(r.operation)}`;
+    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')}${of} in ${targetOrg(r)?.alias ?? '?'}.`;
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `This removes temporary code from ${targetOrg(r)?.alias ?? '?'}. No record changes.`;
   if (!r || !['dataop', 'undo'].includes(r.page)) return null;
@@ -487,7 +495,7 @@ export function clientOrgLine(r) {
   return [r?.client, ...orgs].filter(Boolean).join(' · ');
 }
 
-const PHASE_WORDS = { passed: 'passed', waiting: 'waiting', not_started: 'not started', interrupted: 'interrupted' };
+const PHASE_WORDS = { passed: 'passed', waiting: 'waiting', not_started: 'not started', interrupted: 'interrupted', fail: 'finished: FAIL' };
 export const phaseWord = (state) => PHASE_WORDS[state] ?? 'not started';
 
 /** "After you approve", one statement per line. The 15-minute pickup is plumbing's; the page only says it. */
@@ -785,25 +793,89 @@ export const PHASE_HEADERS = {
 
 /** s34 (O18): the request keeps its TEST records (only the value true; a pre-check or its correction). */
 export const keepsTestRecords = (r) => r?.keep_test_records === true;
-/** A kept set as the runner reports it, {count, sandbox}: count 1 to 999,999,999, sandbox a name. */
-const keptSet = (k) => isPlain(k) && Number.isInteger(k.count) && k.count >= 1 && k.count <= 999_999_999
-  && typeof k.sandbox === 'string' && k.sandbox.trim() !== '';
+const wholeCount = (c) => Number.isInteger(c) && c >= 1 && c <= 999_999_999;
 /**
- * s34 (O18, spec 17.1): "N TEST records kept in <sandbox>." on a pre-check page, summing every kept set not yet
- * deleted (request.kept_test_records, which the database keeps, one per run), by sandbox; the run's own
- * kept_test_records when the request has none recorded. Null when nothing is kept.
+ * A recorded set (the database's kept_test_records, one per object per run since 2.rp1 M2b): count 1 to 999,999,999,
+ * sandbox a name; object, position and left_after_stop when recorded after M2b.
  */
-export function keptTestLine(r, run) {
-  if (!['precheck', 'correction'].includes(r?.page)) return null;
-  // The run's own set only when the database has recorded none: a recorded set that was deleted stays deleted.
-  const recorded = Array.isArray(r.kept_test_records) && r.kept_test_records.length > 0;
-  const sets = recorded ? r.kept_test_records.filter((k) => keptSet(k) && !k.deleted_by)
-    : keptSet(run?.kept_test_records) ? [run.kept_test_records] : [];
-  if (!sets.length) return null;
-  const by = new Map();
-  sets.forEach((k) => by.set(k.sandbox, (by.get(k.sandbox) ?? 0) + k.count));
-  return [...by].map(([sb, c]) => `${n(c)} TEST ${plural(c, 'record')} kept in ${sb}.`).join(' ');
+const keptSet = (k) => isPlain(k) && wholeCount(k.count) && typeof k.sandbox === 'string' && k.sandbox.trim() !== '';
+/**
+ * Contract 5 (revision 24): the runner's kept_test_records, {sandbox, objects: [{object, count}]} in clean-up order,
+ * 1 to 10 objects, each once (case ignored). The old {count, sandbox} is not one.
+ */
+export function keptBodyOk(k) {
+  if (!isPlain(k) || Object.keys(k).some((x) => x !== 'sandbox' && x !== 'objects')) return false;
+  if (typeof k.sandbox !== 'string' || !k.sandbox.trim() || !Array.isArray(k.objects)) return false;
+  const o = k.objects;
+  return o.length >= 1 && o.length <= 10
+    && o.every((x) => isPlain(x) && Object.keys(x).every((y) => y === 'object' || y === 'count') && text(x.object) && wholeCount(x.count))
+    && new Set(o.map((x) => x.object.toLowerCase())).size === o.length;
 }
+/**
+ * 2.rp1 M2b (Q57), as the database's switchboard_kept_by_object: the sets not yet deleted, merged by object across
+ * runs, children first across all of them, [{object, count}]: an object comes after every object some run cleaned up
+ * before it (a lower position in the same run); among those free to go next, by name, case ignored, then as written;
+ * when runs disagree, by name alone. A set recorded before M2b (no object, no position) counts as `object`.
+ */
+export function keptByObject(sets, object) {
+  const open = (Array.isArray(sets) ? sets : []).filter((k) => keptSet(k) && k.deleted_by == null)
+    .map((k) => ({
+      run: typeof k.run_id === 'string' ? k.run_id : null,
+      object: typeof k.object === 'string' ? k.object : object,
+      pos: Number.isInteger(k.position) && Math.abs(k.position) <= 999_999_999 ? k.position : null,
+      count: k.count,
+    }))
+    .filter((k) => typeof k.object === 'string');
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const byName = (a, b) => cmp(a.toLowerCase(), b.toLowerCase()) || cmp(a, b);
+  const names = [...new Set(open.map((k) => k.object))];
+  const done = new Set();
+  const out = [];
+  while (done.size < names.length) {
+    const left = names.filter((o) => !done.has(o));
+    const after = (o) => open.some((b) => b.object === o && open.some((a) => a.object !== o && !done.has(a.object)
+      && a.run !== null && a.run === b.run && a.pos !== null && b.pos !== null && a.pos < b.pos));
+    const free = left.filter((o) => !after(o));
+    const next = (free.length ? free : left).sort(byName)[0];
+    done.add(next);
+    out.push({ object: next, count: open.filter((k) => k.object === next).reduce((s, k) => s + k.count, 0) });
+  }
+  return out;
+}
+/**
+ * s34 (O18, spec 17.1), 2.rp1 M2b (Q50, Q57): what a pre-check's runs kept, and apart what a stop at the rehearsal
+ * left, by sandbox and object, children first: {kept: ["N TEST records of <object> kept in <sandbox>."],
+ * left: ["N TEST records of <object> left after the stop in <sandbox>."]}, from every set not yet deleted
+ * (request.kept_test_records), or the run's own kept_test_records when the request has none recorded. Null when
+ * there are none.
+ */
+export function keptTestLines(r, run) {
+  if (!['precheck', 'correction'].includes(r?.page)) return null;
+  // The run's own sets only when the database has recorded none: a recorded set that was deleted stays deleted.
+  const recorded = Array.isArray(r.kept_test_records) && r.kept_test_records.length > 0;
+  const own = run?.kept_test_records;
+  const sets = recorded ? r.kept_test_records.filter((k) => keptSet(k) && k.deleted_by == null)
+    : keptBodyOk(own) ? own.objects.map((o, i) => ({ ...o, run_id: 'this run', sandbox: own.sandbox, position: i, left_after_stop: !keepsTestRecords(r) })) : [];
+  if (!sets.length) return null;
+  const lines = (left) => {
+    const mine = sets.filter((k) => (k.left_after_stop === true) === left);
+    return [...new Set(mine.map((k) => k.sandbox))].flatMap((sb) => keptByObject(mine.filter((k) => k.sandbox === sb), r.operation?.object)
+      .map(({ object: o, count: c }) => `${n(c)} TEST ${plural(c, 'record')} of ${o} ${left ? 'left after the stop' : 'kept'} in ${sb}.`));
+  };
+  return { kept: lines(false), left: lines(true) };
+}
+/**
+ * 2.rp1 M2b (Q57): a delete page's counts.by_object, [{object, count}] children first, when well formed (1 to 10
+ * objects, each once, each count whole); else null.
+ */
+export function deleteObjectsView(r) {
+  if (r?.page !== DELETE_TEST_PAGE) return null;
+  const b = r.counts?.by_object;
+  return byObjectOk(b) ? b.map(({ object: o, count }) => ({ object: o, count })) : null;
+}
+const byObjectOk = (b) => Array.isArray(b) && b.length >= 1 && b.length <= 10
+  && b.every((x) => isPlain(x) && Object.keys(x).every((y) => y === 'object' || y === 'count') && text(x.object) && wholeCount(x.count))
+  && new Set(b.map((x) => x.object.toLowerCase())).size === b.length;
 /**
  * s38 (O26): what the undo can't put back, diagnosis's sentences, for its own line before Approve; empty when there
  * are none, on any other page, or when the list is malformed (requestProblems refuses that at queue time).
@@ -1489,7 +1561,8 @@ export function testRecordsSelect(soql) {
   if (!l.startsWith('select ') || at < 7) return null;
   const m = /^([A-Za-z][A-Za-z0-9_]*)( |$)/.exec(n.slice(at + 6));
   if (!m) return null;
-  return { fields: l.slice(7, at).split(',').map((f) => f.trim()), object: m[1] };
+  // As 274's btrim: spaces only (SQL_SPACE made the rest of ASCII white space one space); a no-break space stays.
+  return { fields: l.slice(7, at).split(',').map((f) => f.replace(/^ +| +$/g, '')), object: m[1] };
 }
 /**
  * Contract 5 (revision 22): the rehearsal's own problems, {setup?, test_records, expect}, in
@@ -1786,6 +1859,7 @@ export function requestProblems(r, opts = {}) {
   }
   // s34 (O24, spec 17.2): the delete page, one sandbox, the pre-check it cleans up after, the count, its four steps.
   if (r.test_data_of !== undefined && !del) out.push('Leave test_data_of out: only a delete page names the pre-check whose TEST records it deletes.');
+  if (isPlain(r.counts) && r.counts.by_object !== undefined && !del) out.push('Leave counts.by_object out: only a delete page counts the kept TEST records by object.');
   if (del) {
     const o = Array.isArray(r.orgs) ? r.orgs : [];
     if (!(o.length === 1 && o[0]?.org_type === 'sandbox' && o[0]?.role === 'target')) {
@@ -1799,6 +1873,13 @@ export function requestProblems(r, opts = {}) {
     const ce = r.counts?.expected;
     if (!(Number.isInteger(ce) && ce >= 1)) out.push('Add counts.expected: the TEST records the pre-check kept, a whole number of 1 or more.');
     if (r.counts?.total !== undefined) out.push('Leave counts.total out: a delete page counts only what the pre-check kept.');
+    // 2.rp1 M2b (Q57): by object, children first; the database checks it against the recorded sets.
+    const bo = r.counts?.by_object;
+    if (!byObjectOk(bo)) {
+      out.push('Add counts.by_object: [{object, count}], 1 to 10 objects, each once, children first, each count a whole number from 1 to 999,999,999, the TEST records the pre-check kept by object.');
+    } else if (Number.isInteger(ce) && bo.reduce((a, x) => a + x.count, 0) !== ce) {
+      out.push('Fix counts.by_object: its counts add up to counts.expected.');
+    }
     const extra = ['selected_by', 'undo_of', 'interrupted', 'pre_check_request_id', 'sample', 'undo'].filter((k) => r[k] !== undefined);
     if (extra.length) out.push(`Leave ${extra.join(', ')} out of a delete page.`);
     const sc = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);

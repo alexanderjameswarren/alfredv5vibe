@@ -140,7 +140,7 @@ export type Deps = {
   dropRunSample(requestId: string): Promise<number>;
   /** switchboard_record_run_outcome (254), with the service role. A repeat returns already: true. Throws when refused. */
   recordRunOutcome(runId: string, outcome: Record<string, unknown>): Promise<Record<string, unknown>>;
-  /** s36b: switchboard_record_kept_test_records (259), with the service role. A repeat returns already: true. */
+  /** s36b: switchboard_record_kept_test_records (259; per object since 2.rp1 M2b), with the service role. A repeat returns already: true. */
   recordKeptTestRecords(runId: string): Promise<Record<string, unknown>>;
   // These throw an Error whose `code` is the database's SQLSTATE when it refused (see FINAL_SQLSTATES).
   /** sb3_runpages-w4p: wait between tries of a refused report's outcome; setTimeout when not given (tests fake it). */
@@ -1120,26 +1120,43 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
       return "sample must be an object: {records: [one record, or two for an upsert]}.";
     }
   }
-  // s36b (O18, 17.1, 17.7): the TEST records a keeping pre-check left in its rehearsal sandbox, exactly
-  // {count, sandbox}, on a pass or a FAIL at the rehearsal, never on ok false; 259 records them per run.
+  // s36b (O18, 17.1, 17.7), 2.rp1 M2b (contract 5 revision 24, Q50, Q57): the TEST records a pre-check kept or left in
+  // its rehearsal sandbox, {sandbox, objects: [{object, count}]} in clean-up order (children first), on a pass or a FAIL
+  // at the rehearsal, never on ok false; without keep_test_records only on a stop at the rehearsal. The old
+  // {count, sandbox} is refused. The migration's switchboard_record_kept_test_records records them, one set per object.
   if (body.kept_test_records !== undefined) {
     if (kind !== "pre-check") return "kept_test_records is reported only by a pre-check's run.";
-    if (request && request.request && isPlain(request.request) && request.request.keep_test_records !== true) {
-      return "kept_test_records comes only from a pre-check that keeps its TEST records (keep_test_records true); leave it out.";
-    }
     if (body.ok !== true || !(body.pass === true || (body.pass === false && body.failed_check === "rehearsal"))) {
       return "kept_test_records comes only with a pass, or a FAIL at the rehearsal (ok true, pass false, failed_check rehearsal).";
     }
-    const k = body.kept_test_records;
-    if (!isPlain(k) || Object.keys(k).some((x) => x !== "count" && x !== "sandbox")
-        || !Number.isInteger(k.count) || (k.count as number) < 1 || (k.count as number) > 999_999_999
-        || typeof k.sandbox !== "string" || !k.sandbox.trim()) {
-      return "kept_test_records must be exactly {count, sandbox}: count a whole number from 1 to 999,999,999, sandbox the rehearsal sandbox's alias.";
+    const req = request && isPlain(request.request) ? request.request : null;
+    if (req && req.keep_test_records !== true && body.pass !== false) {
+      return "kept_test_records comes without keep_test_records only from a stop at the rehearsal (ok true, pass false, failed_check rehearsal); leave it out.";
     }
-    const orgs = request && isPlain(request.request) && Array.isArray(request.request.orgs) ? request.request.orgs : [];
-    // As 259: any of the request's rehearsal sandboxes (cold review: not only the first).
+    const k = body.kept_test_records;
+    const objs = isPlain(k) ? k.objects : undefined;
+    const goodObj = (o: unknown) => isPlain(o) && Object.keys(o).every((x) => x === "object" || x === "count")
+      && typeof o.object === "string" && o.object.trim() !== ""
+      && Number.isInteger(o.count) && (o.count as number) >= 1 && (o.count as number) <= 999_999_999;
+    if (!isPlain(k) || Object.keys(k).some((x) => x !== "sandbox" && x !== "objects")
+        || typeof k.sandbox !== "string" || !k.sandbox.trim()
+        || !Array.isArray(objs) || objs.length < 1 || objs.length > 10 || !objs.every(goodObj)
+        || new Set(objs.map((o) => (o as { object: string }).object.toLowerCase())).size !== objs.length) {
+      return "kept_test_records must be exactly {sandbox, objects: [{object, count}]}: the rehearsal sandbox's alias, and 1 to 10 objects in clean-up order, each named once, count a whole number from 1 to 999,999,999. The old {count, sandbox} is refused.";
+    }
+    const orgs = req && Array.isArray(req.orgs) ? req.orgs : [];
+    // As the database: any of the request's rehearsal sandboxes (cold review: not only the first).
     const rehearsals = orgs.filter((o) => isPlain(o) && o.role === "rehearsal" && o.org_type === "sandbox");
     if (rehearsals.length && !rehearsals.some((o) => o.alias === k.sandbox)) return "kept_test_records.sandbox must be the request's rehearsal sandbox.";
+    // Each object is the request's operation.object or a rehearsal.test_records object (case ignored).
+    if (req) {
+      const op = isPlain(req.operation) && typeof req.operation.object === "string" ? [req.operation.object] : [];
+      const tr = isPlain(req.rehearsal) && Array.isArray(req.rehearsal.test_records) ? req.rehearsal.test_records : [];
+      const names = [...op, ...tr.filter((t) => isPlain(t) && typeof t.object === "string").map((t) => (t as { object: string }).object)]
+        .map((m) => m.toLowerCase());
+      const bad = (objs as { object: string }[]).find((o) => !names.includes(o.object.toLowerCase()));
+      if (bad) return `kept_test_records: ${bad.object} is not the request's operation object or a rehearsal.test_records object.`;
+    }
   }
   // s38 (O25, 17.13): what a delete's or an upsert's pre-check read, its shape as runContract's readsProblem (the one
   // copy the page draws from): {knock_on_counts, undo_until} on a delete, {blank_fields} on an upsert. s51: no undelete.
