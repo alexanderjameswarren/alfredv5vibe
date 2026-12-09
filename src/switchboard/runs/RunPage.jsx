@@ -8,7 +8,7 @@ import {
   countDetail, countSentence, groupedSteps, knockOnLines, notStarted, pageExpired, phaseWord, rehearsalOrg,
   rerunRequest, selectedByText, runCancelledLine, runEnd, runLine, runRerunsLine, runResentLine, sampleRoleLabel, stillValid, targetOrg, UNDO_NO_SAMPLE, notOfferedReason,
   checkOutcomeView, outcomeView, undoLine, undoScopeLine, validUntil, whatChanges,
-  DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLine, cannotUndoLines, readsView,
+  DELETE_TEST_PAGE, deletePageOrgProblem, keptTestLines, deleteObjectsView, cannotUndoLines, readsView,
   manifestView, ownManifestProblems, rerunManifestProblems, targetWord, moduleRefusal, MODULE_REFUSAL_LINES,
   REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
   isLogic, selectionView, valuesView, checkView, rehearsalView, writesView, batchScopeLine, freshRetry, checkResultsOffer,
@@ -138,8 +138,25 @@ function ContractRows({ r }) {
   const reh = rehearsalView(r);
   const writes = writesView(r);
   const scope = batchScopeLine(r);
+  const delObjects = deleteObjectsView(r);
   return (
     <>
+      {/* 2.rp1 M2b (Q57): a delete page's TEST records by object, deleted in this order, children first. */}
+      {delObjects && (
+        <>
+          <dt className="font-medium">Deletes</dt>
+          <dd data-testid="run-delete-objects" className="min-w-0 break-words">
+            <span className="block">By object, in this order (children first):</span>
+            <ol className="list-decimal pl-6 m-0">
+              {delObjects.map((o) => (
+                <li key={o.object} data-testid="run-delete-object-row" data-object={o.object}>
+                  {num(o.count)} TEST {o.count === 1 ? 'record' : 'records'} of <span className="font-mono">{o.object}</span>
+                </li>
+              ))}
+            </ol>
+          </dd>
+        </>
+      )}
       {values?.one && (
         <>
           <dt className="font-medium">Values</dt>
@@ -259,8 +276,8 @@ function AllowsRows({ allows }) {
 /** Part 8: the status line. */
 function StatusLine({ r, run, closed, outcome, checkRun, deployRun = null }) {
   const until = validUntil(r.evidence);
-  // s34 (O18): what the pre-check's runs kept in the sandbox, every set summed.
-  const kept = keptTestLine(r, run);
+  // s34 (O18), 2.rp1 M2b (Q50, Q57): what the pre-check's runs kept in the sandbox, and apart what a stop left, by object.
+  const kept = keptTestLines(r, run);
   // s40 (O36): a stopped or failed logic run that kept its temporary class. 7b.1 s8: unless a passed Check results
   // removed it (and the Id file, each on its own).
   const classKept = run ? classKeptLine(r, outcome, checkRun) : null;
@@ -293,7 +310,8 @@ function StatusLine({ r, run, closed, outcome, checkRun, deployRun = null }) {
       })}
       {/* An undo has no 24-hour expiry, only its own deadline (Alex, s6); a check reads only, so nothing expires. */}
       {/* s34 (O18): what the pre-check's runs kept, right after how the run ended. */}
-      {kept && <p data-testid="run-kept-test" className="m-0">{kept}</p>}
+      {kept?.kept.map((k) => <p key={k} data-testid="run-kept-test" className="m-0">{k}</p>)}
+      {kept?.left.map((k) => <p key={k} data-testid="run-left-test" className="m-0 font-bold">{k}</p>)}
       {classKept && <p data-testid="run-class-kept" className="m-0 font-bold">{classKept}</p>}
       {classDeployed && <p data-testid="run-class-deployed" className="m-0 font-bold">{classDeployed}</p>}
       {fileLeft && <p data-testid="run-id-file-left" className="m-0 font-bold">{fileLeft}</p>}

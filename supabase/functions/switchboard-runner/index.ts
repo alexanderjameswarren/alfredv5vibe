@@ -67,9 +67,11 @@ import {
 //                  switchboard_record_run_outcome (254) keeps it on the request, never on the run row. 254's refusals
 //                  (22023, P0002, 55000) are noted in the summary; other errors 503 {retry: true}. The 409 pickup
 //                  refusal carries project_code.
-//                  s36b (O18, O24): a keeping pre-check's body may add kept_test_records {count, sandbox} (a pass or a
-//                  FAIL at the rehearsal); it goes on the run row and switchboard_record_kept_test_records (259) records
-//                  it before the evidence (refusals noted, a missing function noted). A delete_test_data page is a
+//                  s36b (O18, O24), 2.rp1 M2b (Q50, Q57): a pre-check's body may add kept_test_records
+//                  {sandbox, objects: [{object, count}]} in clean-up order (a pass or a FAIL at the rehearsal; without
+//                  keep_test_records only a stop at the rehearsal; the old {count, sandbox} is refused); it goes on the
+//                  run row and switchboard_record_kept_test_records records it, one set per object, before the evidence
+//                  (refusals noted, a missing function noted). A delete_test_data page is a
 //                  write: its succeeded run must send write, whose outcome marks the pre-check's kept sets deleted.
 //   POST /sf-result x-switchboard-pickup-key. { action_id, run_id, ok, summary,
 //                  results: [{index, label, ok, count, rows, truncated, reason?, query?}] } or { ..., ok: false, reason }

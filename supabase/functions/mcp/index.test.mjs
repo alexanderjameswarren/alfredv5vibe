@@ -313,7 +313,14 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   // for word (read from the migration, so they can't drift apart).
   // (s40 added remove_temp_class to the list; asserted below.)
   assert.match(q.cfg.description, /keep_test_records true, only on a pre-check with a rehearsal sandbox org/);
-  assert.match(q.cfg.description, /kept_test_records \{count, sandbox\}/);
+  // 2.rp1 M2b (contract 5 revision 24, Q50, Q57): per object, the old shape refused, by_object, left after the stop.
+  assert.match(q.cfg.description, /kept_test_records \{sandbox, objects: \[\{object, count\}\]\}, in clean-up order \(trigger-made children first, then set-up layers last first\)/);
+  assert.match(q.cfg.description, /The old \{count, sandbox\} is refused\./);
+  assert.match(q.cfg.description, /recorded only when it stopped at the rehearsal \(ok true, pass false, failed_check "rehearsal"; Q50\)/);
+  assert.match(q.cfg.description, /counts\.by_object \[\{object, count\}\], checked by the database against the recorded sets/);
+  assert.match(q.cfg.description, /merge by object .*and delete children first across all of them \(an object after every object some run cleaned up before it, then by name, case ignored\)/);
+  assert.match(q.cfg.description, /a delete is all or nothing/);
+  assert.match(q.cfg.description, /"left after the stop", apart from records kept on purpose/);
   assert.match(q.cfg.description, /request\.kept_test_records/);
   assert.match(q.cfg.description, /test_data_of \{request_id, run_tag\}/);
   assert.match(q.cfg.description, /steps find_kept_test, type_count, delete_kept_test, confirm_gone/);
@@ -429,6 +436,8 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   const rv = registered.find((r) => r.name === "record_switchboard_code_review");
   assert.deepEqual(Object.keys(rv.cfg.inputSchema).sort(), ["request_id", "review"]);
   assert.match(rv.cfg.description, /never send status, acks or answers/);
+  // Hub m80: the chat posts `review <id> recorded` alone, so the helper sends the diff.
+  assert.match(rv.cfg.description, /post one line alone in the chat, exactly: review <review_id in lower case> recorded \(no full stop\)/);
   // s13 (item 5): repo is required; (item 3): still_left counts Check results, never "may name what it removed".
   assert.match(rv.cfg.description, /repo \(required: the client repo's absolute folder the desktop helper diffs in, 1 to 240 characters\)/);
   const qr = registered.find((r) => r.name === "queue_switchboard_run_request");

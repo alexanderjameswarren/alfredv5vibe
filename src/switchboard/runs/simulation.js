@@ -6,7 +6,7 @@ import { structuredPatch } from 'diff';
 import { ANSWERS, simulatedState } from './desktopCheck';
 import {
   DELETE_TEST_STEPS, EDIT_RERUNS, RECORDS_QUERY, REMOVE_CLASS_STEPS, REMOVE_FILE_ONLY_STEPS, logicDataopSteps, logicPhaseGroup, logicPrecheckSteps,
-  idFileName, precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
+  deleteObjectsView, idFileName, precheckCodes, rehearsalOrg, rerunSteps, stepDef, targetOrg,
 } from './runContract';
 
 // ---------------------------------------------------------------------------
@@ -110,7 +110,9 @@ export function simManifest(r) {
   const obj = r.operation?.object ?? 'the records';
   // 7b.1 s8 (item b): every object the run reads or writes: a logic run's writes, and the set-up's inserts in the sandbox.
   const lw = logicWrites(r);
-  const targetObjects = [...new Set([obj, ...lw.map((w) => w.object)])];
+  // 2.rp1 s27: a delete page reads and deletes every object of the kept sets, children first (counts.by_object).
+  const delObjects = deleteObjectsView(r)?.map((x) => x.object) ?? null;
+  const targetObjects = delObjects ?? [...new Set([obj, ...lw.map((w) => w.object)])];
   const sandboxObjects = [...new Set([...targetObjects, ...setupInserts(r).map((s) => s.object)])];
   // 7b.1 s8 (contract 7): a logic data operation's steps are grouped by its three requests.
   const phaseGroup = (code) => (r.page === 'dataop' && r.operation?.kind === 'logic' ? logicPhaseGroup(code, r.operation.class?.input) : null);
@@ -144,11 +146,11 @@ export function simManifest(r) {
   return {
     version: 1,
     orgs: (r.orgs ?? []).map(({ alias, role, org_type }) => ({ alias, role, org_type })),
-    identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user) and the object's description: ${(r.orgs ?? []).map((o) => `${o.alias} (${o.role === 'rehearsal' ? 'rehearsal' : 'target'}, ${o.org_type})`).join(', ')}.`,
+    identity_line: `Before its first step on each org, the run reads the org's identity (its org Id against orgs.json, and the login's user) and ${targetObjects.length > 1 ? "each object's" : "the object's"} description: ${(r.orgs ?? []).map((o) => `${o.alias} (${o.role === 'rehearsal' ? 'rehearsal' : 'target'}, ${o.org_type})`).join(', ')}.`,
     steps,
     reads: [{ org: t?.alias ?? '?', what: `${andList(targetObjects)} records` }, ...(pre && sbx ? [{ org: sbx.alias, what: `TEST ${andList(sandboxObjects)} records` }] : [])],
     // s52: a delete deletes to the recycle bin, and its rehearsal deletes its TEST records there.
-    writes: [...(writes ? [{ org: t?.alias ?? '?', what: del ? `deletes ${obj} records to the recycle bin`
+    writes: [...(writes ? [{ org: t?.alias ?? '?', what: del ? `deletes ${andList(delObjects ?? [obj])} records to the recycle bin`
       : lw.length ? andList(lw.map((w) => `${WRITE_VERBS[w.operation] ?? 'writes'} ${w.object} records`)) : `writes ${obj} records` }] : []),
       ...(pre && sbx ? [{ org: sbx.alias, what: del ? `creates TEST ${obj} records and deletes them to the recycle bin` : `creates and changes TEST ${andList(sandboxObjects)} records` }] : [])],
     counts: {
@@ -327,15 +329,39 @@ const KEPT_RUN_2 = '8b2d3f4a-5c6e-4f70-9b0c-1d2e3f4a5b6c';
 const PRECHECK_ID = '3f2b8c1a-4d5e-4f60-8a7b-9c0d1e2f3a4b';
 const KEEP_STEPS = [...PRECHECK_STEPS.slice(0, -1), 'keep_test'];
 
+/** A recorded set, one object of one run (2.rp1 M2b: per object, its clean-up position, kept or left after a stop). */
+const keptRow = (runId, object, count, position, at, left = false) => ({
+  run_id: runId, run_tag: `${CODE}-s3-ef56`, object, count, sandbox: SANDBOX.alias, position, left_after_stop: left, recorded_at: at, deleted_by: null,
+});
+
 /** s34 (O18): the Id-list pre-check, keeping its TEST records, its run finished with a PASS and `kept` recorded. */
 function keptPrecheck(now, kept) {
   const s = SCENARIOS['precheck-ids'].build(now);
-  const last = kept[kept.length - 1];
+  const lastRun = kept[kept.length - 1].run_id;
   return {
     ...s,
     request: { ...s.request, keep_test_records: true, steps: codes(KEEP_STEPS), kept_test_records: kept },
     run: { consumed_at: iso(now - 40 * MIN), picked_up_at: iso(now - 39 * MIN), finished_at: iso(now - 30 * MIN), status: 'succeeded', ok: true, pass: true,
-      kept_test_records: { count: last.count, sandbox: last.sandbox } },
+      // Contract 5 (revision 24): what the runner sends, the last run's objects in clean-up order.
+      kept_test_records: { sandbox: SANDBOX.alias, objects: kept.filter((k) => k.run_id === lastRun).map((k) => ({ object: k.object, count: k.count })) } },
+  };
+}
+
+/**
+ * 2.rp1 M2b (Q50): the set-up pre-check without keep_test_records, stopped at the rehearsal: its clean-up left 2 TEST
+ * gifts (children, deleted first) and 1 TEST donor, recorded per object as left after the stop.
+ */
+const LEFT_RUN = '9c3e4f5a-6d7f-4a81-8c1d-2e3f4a5b6c7d';
+const LEFT_PRECHECK_ID = '4a3c9d2b-5e6f-4a71-9b8c-0d1e2f3a4b5c';
+function leftPrecheck(now) {
+  const s = SCENARIOS['precheck-rehearsal-setup'].build(now);
+  const at = iso(now - 30 * MIN);
+  return {
+    ...s,
+    request: { ...s.request, kept_test_records: [keptRow(LEFT_RUN, 'Gift__c', 2, 0, at, true), keptRow(LEFT_RUN, 'Account', 1, 1, at, true)],
+      phases: [{ name: 'Pre-check and rehearsal', state: 'waiting' }, { name: 'Data operation', state: 'not_started' }] },
+    run: { consumed_at: iso(now - 40 * MIN), picked_up_at: iso(now - 39 * MIN), finished_at: at, status: 'succeeded', ok: true, pass: false, failed_check: 'rehearsal',
+      kept_test_records: { sandbox: SANDBOX.alias, objects: [{ object: 'Gift__c', count: 2 }, { object: 'Account', count: 1 }] } },
   };
 }
 
@@ -350,7 +376,8 @@ function deleteTestPage(now) {
       headline: `DELETE SANDBOX TEST DATA ${CODE}: DELETES UP TO 7 TEST GIFTS IN ${SANDBOX.alias}`,
       side_effects: 'None: the rehearsal made these TEST records, and nothing else points at them.',
       operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' },
-      counts: { expected: 7 },
+      // 2.rp1 M2b (Q57): by object, children first, as the database merges the pre-check's sets.
+      counts: { expected: 7, by_object: [{ object: 'Gift__c', count: 7 }] },
       test_data_of: { request_id: PRECHECK_ID, run_tag: `${CODE}-s3-ef56` },
       steps: codes(DELETE_TEST_STEPS), evidence: [],
       phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 30 * MIN) }, { name: 'Delete sandbox test data', state: 'waiting' }],
@@ -1302,19 +1329,34 @@ export const SCENARIOS = {
   // status line's kept count from the set the database recorded for that run.
   'precheck-keep-test': {
     title: 'Pre-check and rehearsal that keeps its TEST records, finished: PASS, 4 kept',
-    build: (now) => keptPrecheck(now, [{ run_id: KEPT_RUN_1, run_tag: `${CODE}-s3-ef56`, count: 4, sandbox: SANDBOX.alias, recorded_at: iso(now - 30 * MIN), deleted_by: null }]),
+    build: (now) => keptPrecheck(now, [keptRow(KEPT_RUN_1, 'Gift__c', 4, 0, iso(now - 30 * MIN))]),
   },
   'precheck-keep-test-two-sets': {
     title: 'Pre-check and rehearsal that keeps its TEST records, run twice: two kept sets, 7 in all',
-    build: (now) => keptPrecheck(now, [
-      { run_id: KEPT_RUN_1, run_tag: `${CODE}-s3-ef56`, count: 4, sandbox: SANDBOX.alias, recorded_at: iso(now - 3 * HOUR), deleted_by: null },
-      { run_id: KEPT_RUN_2, run_tag: `${CODE}-s3-ef56`, count: 3, sandbox: SANDBOX.alias, recorded_at: iso(now - 30 * MIN), deleted_by: null },
-    ]),
+    build: (now) => keptPrecheck(now, [keptRow(KEPT_RUN_1, 'Gift__c', 4, 0, iso(now - 3 * HOUR)), keptRow(KEPT_RUN_2, 'Gift__c', 3, 0, iso(now - 30 * MIN))]),
+  },
+  // 2.rp1 M2b (Q50): a pre-check without keep_test_records that stopped at the rehearsal, its leftovers by object.
+  'precheck-left-after-stop': {
+    title: 'Pre-check and rehearsal with set-up, stopped at the rehearsal: 2 TEST gifts and 1 TEST donor left after the stop',
+    build: (now) => leftPrecheck(now),
   },
   // s34 (O24): the delete page for those two sets, on the sandbox only; and the same page as a pretend run.
   'delete-test-data': {
     title: 'Delete sandbox test data: the 7 TEST records a pre-check kept',
     build: (now) => deleteTestPage(now),
+  },
+  // 2.rp1 M2b (Q57): the delete page for what that stop left, two objects, children first.
+  'delete-test-data-two-objects': {
+    title: 'Delete sandbox test data: 3 TEST records a stopped rehearsal left, by object, gifts before donors',
+    build: (now) => {
+      const s = deleteTestPage(now);
+      return { ...s, request: { ...s.request,
+        headline: `DELETE SANDBOX TEST DATA ${CODE}: DELETES UP TO 3 TEST RECORDS (2 GIFTS, THEN 1 DONOR) LEFT AFTER A STOPPED REHEARSAL IN ${SANDBOX.alias}`,
+        counts: { expected: 3, by_object: [{ object: 'Gift__c', count: 2 }, { object: 'Account', count: 1 }] },
+        test_data_of: { request_id: LEFT_PRECHECK_ID, run_tag: `${CODE}-s3-ef56` },
+        // 2.rp1 s27: its pre-check stopped at the rehearsal (FAIL); its sets are left_after_stop (leftPrecheck).
+        phases: [{ name: 'Pre-check and rehearsal', state: 'fail', at: iso(now - 30 * MIN) }, { name: 'Delete sandbox test data', state: 'waiting' }] } };
+    },
   },
   'delete-test-data-pretend': {
     title: 'Pretend delete sandbox test data: marked like a real page, its lines SIMULATION',

@@ -2,12 +2,12 @@ import { createElement as h } from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
-  afterApproveLines, approveLabel, bannerLines, clientOrgLine, checkLine, checksExpired, codeReviewProblems, fileProblemLabels, notesOffChange, countSentence, EDIT_RERUNS, GROUPS, groupedSteps,
+  afterApproveLines, approveLabel, bannerLines, clientOrgLine, checkLine, checksExpired, codeReviewProblems, fileProblemLabels, notesOffChange, countSentence, phaseWord, EDIT_RERUNS, GROUPS, groupedSteps,
   LINE_TEXT_MAX, lineText, requestProblems, reviewChangesLine, reviewQuestionLine, reviewReviewedLine, runCancelledLine, runLine,
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, notOfferedReason, undoLine, validUntil, whatChanges,
   NO_UNDELETE, NO_DELETE_UNDO, NO_LONGER_OFFERED, retiredKind, NO_DELETE_FIELD_EDIT,
   WRITE_CHECKS, outcomeView, whereTopLevel, whereOwnClause, CHECK_JOBS, checkOutcomeView, checkResultProblem,
-  DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLine, stepDef,
+  DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLines, keptByObject, keptBodyOk, deleteObjectsView, stepDef,
   DELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
   manifestProblems, manifestShapeProblems, manifestView, orgWord, targetWord, PRECHECK_ORDER, DELETE_RESTORE, knockOnLines,
   precheckCodes, moduleRefusal, isRerunRow, rerunRunRow, ownManifestProblems,
@@ -347,6 +347,11 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
       // The key field in the operation object's SELECT only.
       expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql: 'SELECT Id FROM Gift' }] } })))
         .toEqual(['Fix rehearsal.test_records: the Gift entry\'s SELECT must include the key field Name.']);
+      // s25 (s22b review): a field's trim is 274's btrim, spaces only, so a no-break space after the key field stays
+      // and the field is not Name; an ASCII tab or space around it is trimmed.
+      expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql: 'SELECT Id, Name  FROM Gift' }] } })))
+        .toEqual(['Fix rehearsal.test_records: the Gift entry\'s SELECT must include the key field Name.']);
+      expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql: 'SELECT Id,\tName\t FROM Gift' }] } }))).toEqual([]);
       const ex = ['Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.'];
       for (const e of [{ key_field: 'Name', pick: [], skip: [] }, { key_field: 'bad name', pick: ['a'], skip: [] }, { key_field: 'Name', pick: [''], skip: [] },
         { key_field: 'Name', pick: ['a'] }, { key_field: 'Name', pick: ['a'], skip: [], extra: 1 }]) {
@@ -1004,19 +1009,69 @@ describe('s34 (O18): keep_test_records, keep_test and the kept line', () => {
     expect(bannerLines(keeping()).sandbox).toBe('TEST records are created and changed, and kept for later. Nothing else changes.');
     expect(bannerLines(precheck()).sandbox).toBe('TEST records are created, changed and deleted. Nothing else changes.');
   });
-  test('keptTestLine sums every set not yet deleted, by sandbox; else the run\'s; malformed sets left out', () => {
-    const set = (count, over = {}) => ({ run_id: 'r', run_tag: 't', count, sandbox: 'example-dev1', recorded_at: '2026-11-27T10:00:00Z', deleted_by: null, ...over });
-    expect(keptTestLine(keeping({ kept_test_records: [set(4)] }))).toBe('4 TEST records kept in example-dev1.');
-    expect(keptTestLine(keeping({ kept_test_records: [set(4), set(3)] }))).toBe('7 TEST records kept in example-dev1.');
-    expect(keptTestLine(keeping({ kept_test_records: [set(1)] }))).toBe('1 TEST record kept in example-dev1.');
-    expect(keptTestLine(keeping({ kept_test_records: [set(1200), set(3, { deleted_by: 'x' }), set(0), set(2.5), { count: 2 }] }))).toBe('1,200 TEST records kept in example-dev1.');
-    expect(keptTestLine(keeping({ kept_test_records: [set(2), set(3, { sandbox: 'other-dev' })] }))).toBe('2 TEST records kept in example-dev1. 3 TEST records kept in other-dev.');
-    expect(keptTestLine(keeping(), { kept_test_records: { count: 5, sandbox: 'example-dev1' } })).toBe('5 TEST records kept in example-dev1.');
-    expect(keptTestLine(keeping(), { kept_test_records: { count: 5 } })).toBeNull();
-    expect(keptTestLine(keeping())).toBeNull();
-    expect(keptTestLine(dataop({ kept_test_records: [set(4)] }))).toBeNull();
+  test('keptTestLines sums every set not yet deleted, by sandbox and object, children first; else the run\'s; malformed sets left out', () => {
+    const set = (count, over = {}) => ({ run_id: 'r', run_tag: 't', object: 'Gift__c', count, sandbox: 'example-dev1', position: 0, left_after_stop: false,
+      recorded_at: '2026-11-27T10:00:00Z', deleted_by: null, ...over });
+    const kept = (...lines) => ({ kept: lines, left: [] });
+    expect(keptTestLines(keeping({ kept_test_records: [set(4)] }))).toEqual(kept('4 TEST records of Gift__c kept in example-dev1.'));
+    expect(keptTestLines(keeping({ kept_test_records: [set(4), set(3, { run_id: 's' })] }))).toEqual(kept('7 TEST records of Gift__c kept in example-dev1.'));
+    expect(keptTestLines(keeping({ kept_test_records: [set(1)] }))).toEqual(kept('1 TEST record of Gift__c kept in example-dev1.'));
+    expect(keptTestLines(keeping({ kept_test_records: [set(1200), set(3, { deleted_by: 'x' }), set(0), set(2.5), { count: 2 }] })))
+      .toEqual(kept('1,200 TEST records of Gift__c kept in example-dev1.'));
+    expect(keptTestLines(keeping({ kept_test_records: [set(2), set(3, { sandbox: 'other-dev' })] })))
+      .toEqual(kept('2 TEST records of Gift__c kept in example-dev1.', '3 TEST records of Gift__c kept in other-dev.'));
+    // Per object, merged across runs, children first (each run's own order), whatever order they were recorded in.
+    expect(keptTestLines(keeping({ kept_test_records: [set(1, { object: 'Account', position: 1 }), set(2, { object: 'Case', position: 0 }),
+      set(3, { run_id: 's', object: 'Account', position: 1 })] })))
+      .toEqual(kept('2 TEST records of Case kept in example-dev1.', '4 TEST records of Account kept in example-dev1.'));
+    // A set recorded before M2b (no object) counts as the request's operation object.
+    expect(keptTestLines(keeping({ kept_test_records: [{ run_id: 'o', count: 2, sandbox: 'example-dev1', deleted_by: null }] })))
+      .toEqual(kept(`2 TEST records of ${keeping().operation.object} kept in example-dev1.`));
+    // The run's own kept_test_records, revision 24's shape only, when nothing is recorded.
+    expect(keptTestLines(keeping(), { kept_test_records: { sandbox: 'example-dev1', objects: [{ object: 'Case', count: 2 }, { object: 'Gift__c', count: 3 }] } }))
+      .toEqual(kept('2 TEST records of Case kept in example-dev1.', '3 TEST records of Gift__c kept in example-dev1.'));
+    expect(keptTestLines(keeping(), { kept_test_records: { count: 5, sandbox: 'example-dev1' } })).toBeNull();
+    expect(keptTestLines(keeping())).toBeNull();
+    expect(keptTestLines(dataop({ kept_test_records: [set(4)] }))).toBeNull();
     // Cold review: once every recorded set is deleted, the run's own set never brings the line back.
-    expect(keptTestLine(keeping({ kept_test_records: [set(4, { deleted_by: 'd' })] }), { kept_test_records: { count: 4, sandbox: 'example-dev1' } })).toBeNull();
+    expect(keptTestLines(keeping({ kept_test_records: [set(4, { deleted_by: 'd' })] }),
+      { kept_test_records: { sandbox: 'example-dev1', objects: [{ object: 'Gift__c', count: 4 }] } })).toBeNull();
+  });
+  test('2.rp1 Q50: what a stop at the rehearsal left reads "left after the stop", apart from what was kept on purpose', () => {
+    const set = (object, count, position, left) => ({ run_id: 'r', run_tag: 't', object, count, sandbox: 'example-dev1', position, left_after_stop: left,
+      recorded_at: '2026-11-27T10:00:00Z', deleted_by: null });
+    expect(keptTestLines(precheck({ kept_test_records: [set('Gift__c', 2, 0, true), set('Account', 1, 1, true)] }))).toEqual({
+      kept: [], left: ['2 TEST records of Gift__c left after the stop in example-dev1.', '1 TEST record of Account left after the stop in example-dev1.'] });
+    expect(keptTestLines(keeping({ kept_test_records: [set('Gift__c', 4, 0, false), { ...set('Gift__c', 2, 0, true), run_id: 's' }] }))).toEqual({
+      kept: ['4 TEST records of Gift__c kept in example-dev1.'], left: ['2 TEST records of Gift__c left after the stop in example-dev1.'] });
+    // The run's own, on a pre-check without keep_test_records: left after the stop.
+    expect(keptTestLines(precheck(), { kept_test_records: { sandbox: 'example-dev1', objects: [{ object: 'Gift__c', count: 2 }] } })).toEqual({
+      kept: [], left: ['2 TEST records of Gift__c left after the stop in example-dev1.'] });
+  });
+  test('2.rp1 Q57: keptByObject merges by object, children first, as switchboard_kept_by_object; keptBodyOk is revision 24\'s shape', () => {
+    const s = (object, count, position, over = {}) => ({ run_id: 'r', object, count, sandbox: 'sb', position, deleted_by: null, ...over });
+    // The migration's smoke check, the same sets and the same answer.
+    expect(keptByObject([s('Account', 1, 1), s('Gift__c', 2, 0), s('Gift__c', 3, 0, { run_id: 'b' }), s('Gift__c', 9, 0, { deleted_by: 'x' }),
+      { run_id: 'd', count: 4, sandbox: 'sb', deleted_by: null }], 'Opportunity'))
+      .toEqual([{ object: 'Gift__c', count: 5 }, { object: 'Account', count: 1 }, { object: 'Opportunity', count: 4 }]);
+    expect(keptByObject(null, 'Gift__c')).toEqual([]);
+    // Cold review: a parent alone at position 0 in a later run still comes after the child an earlier run cleaned up first.
+    expect(keptByObject([s('Gift__c', 2, 0), s('Account', 1, 1), s('Account', 1, 0, { run_id: 'b' })], 'Gift__c'))
+      .toEqual([{ object: 'Gift__c', count: 2 }, { object: 'Account', count: 2 }]);
+    // Children first through a chain across runs: Case before Gift__c (run b), Gift__c before Account (run a).
+    expect(keptByObject([s('Gift__c', 1, 0), s('Account', 1, 1), s('Case', 1, 0, { run_id: 'b' }), s('Gift__c', 1, 1, { run_id: 'b' })], 'Gift__c'))
+      .toEqual([{ object: 'Case', count: 1 }, { object: 'Gift__c', count: 2 }, { object: 'Account', count: 1 }]);
+    // Runs in opposite orders: the name decides.
+    expect(keptByObject([s('Gift__c', 1, 0), s('Account', 1, 1), s('Account', 1, 0, { run_id: 'b' }), s('Gift__c', 1, 1, { run_id: 'b' })], 'Gift__c'))
+      .toEqual([{ object: 'Account', count: 2 }, { object: 'Gift__c', count: 2 }]);
+    // A position that is not a whole number gives no order; deleted_by counts as deleted unless null or missing, as `is null`.
+    expect(keptByObject([s('Gift__c', 1, 0.5), s('Account', 1, 1), s('Case', 1, 0, { deleted_by: '' })], 'Gift__c'))
+      .toEqual([{ object: 'Account', count: 1 }, { object: 'Gift__c', count: 1 }]);
+    expect(keptBodyOk({ sandbox: 'sb', objects: [{ object: 'Case', count: 1 }] })).toBe(true);
+    for (const bad of [{ count: 4, sandbox: 'sb' }, { sandbox: 'sb', objects: [] }, { sandbox: 'sb', objects: [{ object: 'A', count: 1 }, { object: 'a', count: 1 }] },
+      { sandbox: 'sb', objects: [{ object: 'A', count: 0 }] }, { sandbox: ' ', objects: [{ object: 'A', count: 1 }] }, { sandbox: 'sb', objects: [{ object: 'A', count: 1, x: 1 }] }]) {
+      expect(keptBodyOk(bad)).toBe(false);
+    }
   });
 });
 
@@ -1025,7 +1080,7 @@ describe('s34 (O24): the delete sandbox test data page', () => {
   const del = (over = {}) => ({
     page: 'delete_test_data', project_code: 'demo-x1y', run_tag: 'demo-x1y-s9-ab12', headline: 'DELETE SANDBOX TEST DATA',
     problem: { label: 'P1a', sentence: 'The rehearsal kept its TEST records.' }, side_effects: 'None.',
-    orgs: [SB], operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' }, counts: { expected: 7 },
+    orgs: [SB], operation: { kind: 'delete', object: 'Gift__c', object_label: 'Gift' }, counts: { expected: 7, by_object: [{ object: 'Gift__c', count: 7 }] },
     test_data_of: { request_id: '3f2b8c1a-4d5e-4f60-8a7b-9c0d1e2f3a4b', run_tag: 'demo-x1y-s3-ef56' },
     steps: DELETE_TEST_STEPS.map((code) => ({ code })), ...over,
   });
@@ -1051,9 +1106,39 @@ describe('s34 (O24): the delete sandbox test data page', () => {
     expect(rp(del({ keep_test_records: true }))).toContain('Leave keep_test_records out: only a pre-check keeps its TEST records.');
     expect(rp(precheck({ test_data_of: { request_id: 'x', run_tag: 'y' } }))).toContain('Leave test_data_of out: only a delete page names the pre-check whose TEST records it deletes.');
   });
+  test('2.rp1 Q57: counts.by_object, by object, children first, adding up to counts.expected; only on a delete page', () => {
+    const add = 'Add counts.by_object: [{object, count}], 1 to 10 objects, each once, children first, each count a whole number from 1 to 999,999,999, the TEST records the pre-check kept by object.';
+    for (const bo of [undefined, [], [{ object: 'Gift__c', count: 0 }], [{ object: 'Gift__c', count: 2.5 }], [{ object: ' ', count: 7 }],
+      [{ object: 'Gift__c', count: 7, x: 1 }], [{ object: 'Gift__c', count: 3 }, { object: 'gift__c', count: 4 }], { Gift__c: 7 },
+      Array.from({ length: 11 }, (_, i) => ({ object: `O${i}`, count: 1 }))]) {
+      expect(rp(del({ counts: { expected: 7, by_object: bo } }))).toContain(add);
+    }
+    expect(rp(del({ counts: { expected: 7, by_object: [{ object: 'Case', count: 3 }, { object: 'Gift__c', count: 3 }] } })))
+      .toContain('Fix counts.by_object: its counts add up to counts.expected.');
+    const two = del({ counts: { expected: 7, by_object: [{ object: 'Case', count: 3 }, { object: 'Gift__c', count: 4 }] } });
+    expect(rp(two)).toEqual([]);
+    expect(deleteObjectsView(two)).toEqual([{ object: 'Case', count: 3 }, { object: 'Gift__c', count: 4 }]);
+    expect(whatChanges(two)).toBe('Deletes up to 7 TEST records of Case and Gift__c that pre-check run demo-x1y-s3-ef56 kept in example-dev1.');
+    // Cold review: one object that is not the operation's is named as by_object names it.
+    expect(whatChanges(del({ counts: { expected: 7, by_object: [{ object: 'Account', count: 7 }] } })))
+      .toBe('Deletes up to 7 TEST records of Account that pre-check run demo-x1y-s3-ef56 kept in example-dev1.');
+    expect(deleteObjectsView(precheck())).toBeNull();
+    expect(rp(precheck({ counts: { expected: 7, by_object: [{ object: 'Gift__c', count: 7 }] } })))
+      .toContain('Leave counts.by_object out: only a delete page counts the kept TEST records by object.');
+  });
   test('its words: sandbox banner only, "up to", the label, the undo line, the phase header, after you approve', () => {
     expect(bannerLines(del())).toEqual({ production: null, sandbox: 'This deletes up to 7 TEST records. Nothing else changes.' });
     expect(countSentence(del())).toBe('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
+    // s27 fix 1: several objects, each with its count, children first; one other object by its own name.
+    expect(countSentence(del({ counts: { expected: 4, by_object: [{ object: 'Case', count: 1 }, { object: 'Gift__c', count: 2 }, { object: 'Account', count: 1 }] } })))
+      .toBe('This deletes up to 4 TEST records (1 of Case, then 2 of Gift__c, then 1 of Account) in example-dev1.');
+    expect(countSentence(del({ counts: { expected: 1, by_object: [{ object: 'Account', count: 1 }] } })))
+      .toBe('This deletes up to 1 TEST record of Account in example-dev1.');
+    // Cold review: a malformed or missing by_object falls back to the label form.
+    for (const by of [[], [{ object: 'Gift__c', count: 0 }], undefined]) {
+      expect(countSentence(del({ counts: { expected: 7, by_object: by } }))).toBe('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
+    }
+    expect(phaseWord('fail')).toBe('finished: FAIL');
     // s43b: without a label, the API name alone; a label that is the API name, once.
     expect(countSentence({ ...del(), operation: { ...del().operation, object_label: undefined } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');
     expect(countSentence({ ...del(), operation: { ...del().operation, object_label: 'Gift__c' } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');

@@ -2725,9 +2725,15 @@ test("index.ts: the outcome goes by rpc with the run id and the helper's write",
 // s36b (O18, O24; spec 17.1, 17.2, 17.7; migration 259): kept TEST records and the delete sandbox test data page
 // ---------------------------------------------------------------------------
 
-const KEPT = { count: 4, sandbox: "test-sb" };
+// 2.rp1 M2b (contract 5 revision 24): per object, in clean-up order, children first.
+const KEPT = { sandbox: "test-sb", objects: [{ object: "Case", count: 1 }, { object: "Gift__c", count: 3 }] };
 const KEEP_REQ = { ...REQ_ROW, request: { ...REQ_ROW.request, keep_test_records: true,
+  operation: { kind: "update", object: "Gift__c" },
+  rehearsal: { test_records: [{ object: "Gift__c", soql: "SELECT Id, Name FROM Gift__c" }, { object: "Case", soql: "SELECT Id FROM Case" }] },
   orgs: [{ alias: "test-prod", org_type: "production", role: "target" }, { alias: "test-sb", org_type: "sandbox", role: "rehearsal" }] } };
+// Q50: the same pre-check without keep_test_records.
+const { keep_test_records: _k, ...NO_KEEP_BODY } = KEEP_REQ.request;
+const NO_KEEP_REQ = { ...KEEP_REQ, request: NO_KEEP_BODY };
 const DELETE_REQ = { ...REQ_ROW, page: "delete_test_data", base_page: "delete_test_data", total_count: 7,
   request: { headline: "DELETE TEST DATA", orgs: [{ alias: "test-sb", org_type: "sandbox", role: "target" }] } };
 const DELETED = { changed: 7 };
@@ -2754,6 +2760,19 @@ test("s36b O18: a keeping pre-check's kept_test_records is kept on the run row a
   assert.ok(!n.order.some((o) => o.startsWith("kept")));
 });
 
+test("2.rp1 Q50: a pre-check without keep_test_records records what a stop at the rehearsal left, never a pass's", async () => {
+  const f = srFakes({ request: NO_KEEP_REQ });
+  const b = await (await handle(srResult({ ...FAILED_AT_REHEARSAL, kept_test_records: KEPT }), f.deps)).json();
+  assert.equal(b.line, `run ${LINK_ID} done: FAIL`);
+  assert.deepEqual(f.calls.finished[0].result, { ok: true, pass: false, checks: PROD_CHECKS, failed_check: "rehearsal", kept_test_records: KEPT });
+  assert.deepEqual(f.order, [...READS, "finish", "kept run-s", "evidence run-s", "status succeeded"]);
+  const p = srFakes({ request: NO_KEEP_REQ });
+  const res = await handle(srResult({ kept_test_records: KEPT }), p.deps);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /comes without keep_test_records only from a stop at the rehearsal/);
+  assert.ok(!p.order.some((o) => o.startsWith("kept")));
+});
+
 test("s36b O18: a pretend run's kept_test_records goes the same way, its line SIMULATION", async () => {
   const p = pretendFakes({ request: { ...PRETEND_REQ, request: { ...PRETEND_REQ.request, ...KEEP_REQ.request } } });
   const body = await (await handle(srResult({ kept_test_records: KEPT }), p.deps)).json();
@@ -2764,17 +2783,27 @@ test("s36b O18: a pretend run's kept_test_records goes the same way, its line SI
 
 test("s36b O18: kept_test_records in any other place or shape is refused before anything is stored", async () => {
   for (const [request, over, why] of [
-    [REQ_ROW, { kept_test_records: KEPT }, /comes only from a pre-check that keeps its TEST records/],
+    [NO_KEEP_REQ, { kept_test_records: KEPT }, /comes without keep_test_records only from a stop at the rehearsal/],
     [KEEP_REQ, { pass: false, kept_test_records: KEPT }, /comes only with a pass, or a FAIL at the rehearsal/],
     [KEEP_REQ, { ok: false, pass: undefined, checks: undefined, kept_test_records: KEPT }, /comes only with a pass, or a FAIL at the rehearsal/],
-    [KEEP_REQ, { kept_test_records: { count: 0, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { count: 1000000000, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { count: 2.5, sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { count: "4", sandbox: "test-sb" } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { count: 4 } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { ...KEPT, ids: [] } }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: [4] }, /must be exactly \{count, sandbox\}/],
-    [KEEP_REQ, { kept_test_records: { count: 4, sandbox: "test-prod" } }, /must be the request's rehearsal sandbox/],
+    // The old shape is refused, with no legacy branch.
+    [KEEP_REQ, { kept_test_records: { count: 4, sandbox: "test-sb" } }, /must be exactly \{sandbox, objects: \[\{object, count\}\]\}.*The old \{count, sandbox\} is refused/],
+    ...[
+      { ...KEPT, objects: [] },
+      { ...KEPT, objects: Array.from({ length: 11 }, (_, i) => ({ object: `O${i}__c`, count: 1 })) },
+      { ...KEPT, objects: [{ object: "Gift__c", count: 0 }] },
+      { ...KEPT, objects: [{ object: "Gift__c", count: 1000000000 }] },
+      { ...KEPT, objects: [{ object: "Gift__c", count: 2.5 }] },
+      { ...KEPT, objects: [{ object: "Gift__c", count: "4" }] },
+      { ...KEPT, objects: [{ object: " ", count: 4 }] },
+      { ...KEPT, objects: [{ object: "Gift__c", count: 4, ids: [] }] },
+      { ...KEPT, objects: [{ object: "Gift__c", count: 1 }, { object: "gift__c", count: 2 }] },
+      { ...KEPT, count: 4 },
+      { objects: KEPT.objects },
+      [4],
+    ].map((k) => [KEEP_REQ, { kept_test_records: k }, /must be exactly \{sandbox, objects: \[\{object, count\}\]\}/]),
+    [KEEP_REQ, { kept_test_records: { ...KEPT, sandbox: "test-prod" } }, /must be the request's rehearsal sandbox/],
+    [KEEP_REQ, { kept_test_records: { ...KEPT, objects: [{ object: "Account", count: 1 }] } }, /Account is not the request's operation object or a rehearsal\.test_records object/],
     [WRITE_REQ, { kept_test_records: KEPT }, /is reported only by a pre-check's run/],
   ]) {
     const { deps, calls, order } = srFakes({ request });
@@ -2826,7 +2855,10 @@ test("s36b O18: 259's refusal is noted, a missing function noted, a network erro
   // A second rehearsal sandbox on the request: either alias is accepted, as 259 accepts it.
   const two = srFakes({ request: { ...KEEP_REQ, request: { ...KEEP_REQ.request,
     orgs: [...KEEP_REQ.request.orgs, { alias: "test-sb2", org_type: "sandbox", role: "rehearsal" }] } } });
-  assert.equal((await handle(srResult({ kept_test_records: { count: 4, sandbox: "test-sb2" } }), two.deps)).status, 200);
+  assert.equal((await handle(srResult({ kept_test_records: { ...KEPT, sandbox: "test-sb2" } }), two.deps)).status, 200);
+  // Objects are matched case ignored.
+  const lower = srFakes({ request: KEEP_REQ });
+  assert.equal((await handle(srResult({ kept_test_records: { ...KEPT, objects: [{ object: "gift__c", count: 4 }] } }), lower.deps)).status, 200);
 });
 
 test("s36b O24: a delete page runs as a write: its write goes to the outcome, its line is a write's, its sample dropped", async () => {
