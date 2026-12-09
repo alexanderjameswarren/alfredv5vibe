@@ -1170,6 +1170,62 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
   test 7 691e5fc4-6c89-4850-ab8e-66de082d8e52.
 - Test 9's line 2 still names the _pending_ file (a comment); test 9 was not in s26's scope: fix at s27.
 
+## s30d (sb3_runpages-w4p-s30d-v5qa): an insert-only multi's kept objects live (hub m99)
+
+- 278 applied (CONFORMANT); tests passed: 12 17/17, 9 127/127.
+- origin/main (3cd3edf) in HEAD; switchboard-runner deployed, holding db:deploy ("Deployed Functions."). No mcp
+  deploy. check_platform_conformance: CONFORMANT, 123 tables. 2.rp1 is done once Alex's Checkpoint carries s30.
+
+## s30c (sb3_runpages-w4p-s30c-j9xb): 278 numbered and queued, with tests 12 and 9 (hub m99)
+
+- Drift: origin/main (3cd3edf, the s29 Checkpoint) in HEAD; only 277 since 276, not touching
+  record_kept_test_records; the live body still has 275's words. Live md5 5ceaa9671e2be94b6907fedd516b011c.
+- Claimed db:fn:switchboard_record_kept_test_records, db:deploy; number-migration gave 278 (db:migration:278).
+- 278 written (diff against the _pending_ file: header and md5 only); _pending_ deleted; test 12 names 278; test 9's
+  header and kept_other_object_refused pattern now in 278's words.
+- Queued: 278 e0bd7e7b-b9e6-4bbc-bfb5-954bfff2a184; test 12 3fd7839c-1408-4571-b673-a61634f71249; test 9
+  cecb2e11-e79b-46aa-b819-fbda09ef9bce.
+
+## s30b (sb3_runpages-w4p-s30b-w2fk): an insert-only multi's kept objects built (hub m98), not numbered or queued
+
+- supabase/migrations/_pending_sb3_runpages-w4p_multi_kept_objects.sql: 275's record_kept_test_records whole, v_names
+  gaining operation.steps[].object in step order (between operation.object and test_records), refusal and comment
+  reworded (diff checked); guard TO-BE-MEASURED-AT-s30c; grants service_role only; smoke check undone; conformance.
+- Runner core.ts: the same list and words. core.test.mjs: a multi keeping its steps' objects (another spelling),
+  a single insert and an update accepted; a stranger refused on each. Runner 215/215.
+- Test 12 (new): m, q (Q50), i, u cases through queue, link, consume and hand-made runs; comment, grants, conformance.
+- Test 9 pins 275's old refusal words (9_kept_sets_test.sql:219, kept_other_object_refused): it fails once the new
+  migration is applied, and it is not in s30b's scope. s30c's scope must add it (one line) before queueing test 9.
+- Out of scope (hub m98, Loose ends): trigger-made children of an insert.
+
+## s30 (sb3_runpages-w4p-s30-p6jc): plan, an insert-only multi's kept objects (hub m95, m97), read only
+
+Where a kept set's object is limited, and what changes:
+1. Runner, switchboard-runner/core.ts, the kept_test_records check in the result checks (1150-1159): the allowed names
+   become operation.object, then each operation.steps[].object, then rehearsal.test_records' objects; message "is not
+   the request's operation object, a step's object or a rehearsal.test_records object." core.test.mjs: a multi keeps
+   Account and Contact; an object not among its steps is refused.
+2. switchboard_record_kept_test_records (latest body 275_kept_sets.sql:60-185): v_names gains the steps' objects in step
+   order, between operation.object and test_records; the refusal and the comment say so. The sets keep the request's
+   own spelling (v_names), as now.
+3. switchboard_kept_by_object and the trigger switchboard_run_requests_kept_counts (275): no change. A multi's sets
+   always carry their object; p_object (the pre-check's operation.object, null on a multi) is only for sets from
+   before M2b.
+4. run_preview's test_data_sets (276): no change, for the same reason (the fallback is for sets without an object).
+5. runContract.js keptByObject (828) and the delete page (346-352, deleteObjectsView): no change. They read set
+   objects; a delete page for a multi carries kind delete and operation.object (one of the objects, as the helper
+   writes it), and the opening line names every object when there are two or more. No sims or mcp change.
+Clean-up order: the helper reports objects children first; for a multi that is last step first (a step's refs name
+earlier steps). The database orders by each run's positions, so nothing new is needed and nothing checks it against
+the steps.
+Gap for the hub: an insert or upsert whose trigger makes child records (e.g. Allocation__c) used to name them in
+rehearsal.test_records; with no block (revision 25) only operation.object is allowed, so such children are refused.
+Files (s30b): supabase/functions/switchboard-runner/core.ts, core.test.mjs; migration
+supabase/migrations/_pending_sb3_runpages-w4p_multi_kept_objects.sql (replaces record_kept_test_records, md5 guard on
+275's body, TO-BE-MEASURED at s30c); test supabase/tests/sb3_runpages-w4p/12_multi_kept_objects_test.sql. Claims at
+s30c: db:fn:switchboard_record_kept_test_records, db:deploy. Deploys: switchboard-runner after the migration
+is applied; no mcp.
+
 ## s29d (sb3_runpages-w4p-s29d-h3tn): revision 25 live (hub m95)
 
 - 277 applied (CONFORMANT); tests passed: 11 49/49, 8 51/51, 2 87/87.
@@ -1344,31 +1400,33 @@ database step. Deploys: mcp only, after 277 is applied.
 | s29b (to the report) | 12:49:25 | 12:57:42 | 8m 17s |
 | s29c (to the report) | 13:04:38 | 13:08:12 | 3m 34s |
 | s29d (to the report) | 13:12:36 | 13:13:14 | 0m 38s |
+| s30 (to the report) | 13:20:17 | 13:21:14 | 0m 57s |
+| s30b (to the report) | 13:26:45 | 13:32:01 | 5m 16s |
+| s30c (to the report) | 13:35:49 | 13:37:08 | 1m 19s |
+| s30d (to the report) | 13:46:29 | 13:46:49 | 0m 20s |
 
 ## Next step's scope
 
-Before s30: Alex's Checkpoint for s29 with these UNCOMMITTED paths, releasing
-db:fn:switchboard_run_request_shape_problem, db:deploy and db:migration:277:
+Before 2.rp2: Alex's Checkpoint for s30 with these UNCOMMITTED paths, releasing
+db:fn:switchboard_record_kept_test_records, db:deploy and db:migration:278:
 - docs/progress-sb3_runpages-w4p.md
-- src/switchboard/runs/runContract.js
-- src/switchboard/runs/runContract.test.js
-- src/switchboard/runs/simulation.js
-- supabase/functions/mcp/index.ts
-- supabase/functions/mcp/index.test.mjs
-- supabase/functions/_shared/tools/switchboard-runs.test.mjs
-- supabase/migrations/277_insert_no_rehearsal.sql
-- supabase/tests/sb3_runpages-w4p/11_insert_no_rehearsal_test.sql
+- supabase/functions/switchboard-runner/core.ts
+- supabase/functions/switchboard-runner/core.test.mjs
+- supabase/migrations/278_multi_kept_objects.sql
+- supabase/tests/sb3_runpages-w4p/12_multi_kept_objects_test.sql
+- supabase/tests/sb3_runpages-w4p/9_kept_sets_test.sql
 
-s30 (hub m95), a plan only, read only: an insert-only multi's kept TEST records are named by operation.steps[].object.
-Find every place that limits a kept set's object to operation.object or rehearsal.test_records: the runner
-(supabase/functions/switchboard-runner/core.ts, around 1150-1160, and core.test.mjs), record_kept_test_records (latest
-body 275_kept_sets.sql), kept_by_object and the kept-counts trigger (275), run_preview's test_data_sets (276), and
-runContract.js (keptByObject, the delete page) with its tests and sims. Name every file s30b touches, the _pending_
-migration and its test (12), the md5 guards, the claims and the deploys (runner; mcp only if runContract changes).
+2.rp2, first step: a plan only, read only. Rewriting supabase/tests/sb3_pages-h6v/ files 11 to 18
+(11_reads_cannot_undo, 12_logic_runs, 13_logic_fixes, 14_already_gone, 15_keep_left, 16_sf_read_queries,
+17_manifest_words, 18_org_type_label) to today's contract (7b request shapes: values.one/per_row, soql/ids/file
+selection, the rehearsal block by kind (277), kept sets per object (275, 278), delete page by_object). For each file:
+what it covers, which checks are stale and why (the migration or revision that changed it), whether each is already
+covered by a sb3_runpages-w4p test (2 to 12), and whether to rewrite, fold into another file, or retire it. Name the
+new or changed test files, their numbering and run order, and the claims (none on db:, tests only, queued --test).
 
 - create: nothing
 - update: docs/progress-sb3_runpages-w4p.md
 - delete: nothing
 - deploy: nothing
 - SQL: none
-- Estimated run: 6m
+- Estimated run: 10m

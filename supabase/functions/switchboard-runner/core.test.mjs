@@ -2803,7 +2803,7 @@ test("s36b O18: kept_test_records in any other place or shape is refused before 
       [4],
     ].map((k) => [KEEP_REQ, { kept_test_records: k }, /must be exactly \{sandbox, objects: \[\{object, count\}\]\}/]),
     [KEEP_REQ, { kept_test_records: { ...KEPT, sandbox: "test-prod" } }, /must be the request's rehearsal sandbox/],
-    [KEEP_REQ, { kept_test_records: { ...KEPT, objects: [{ object: "Account", count: 1 }] } }, /Account is not the request's operation object or a rehearsal\.test_records object/],
+    [KEEP_REQ, { kept_test_records: { ...KEPT, objects: [{ object: "Account", count: 1 }] } }, /Account is not the request's operation object, a step's object or a rehearsal\.test_records object/],
     [WRITE_REQ, { kept_test_records: KEPT }, /is reported only by a pre-check's run/],
   ]) {
     const { deps, calls, order } = srFakes({ request });
@@ -2820,6 +2820,35 @@ test("s36b O18: kept_test_records in any other place or shape is refused before 
   const res = await handle(checkResult({ kept_test_records: KEPT }), c.deps);
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /reports check, not kept_test_records/);
+});
+
+test("2.rp1 s30b: an insert-only multi's kept objects are its steps'; a single insert and an update as before", async () => {
+  const multi = { ...KEEP_REQ, request: { ...KEEP_REQ.request, rehearsal: undefined,
+    operation: { kind: "multi", steps: [{ object: "Account", kind: "insert", count: 2 }, { object: "Contact", kind: "insert", count: 3 }] } } };
+  const insert = { ...KEEP_REQ, request: { ...KEEP_REQ.request, rehearsal: undefined, operation: { kind: "insert", object: "Gift__c", file: "g.csv" } } };
+  const ok = [
+    [multi, { sandbox: "test-sb", objects: [{ object: "contact", count: 3 }, { object: "Account", count: 2 }] }],
+    [insert, { sandbox: "test-sb", objects: [{ object: "Gift__c", count: 4 }] }],
+    [KEEP_REQ, KEPT],
+  ];
+  for (const [request, kept] of ok) {
+    const { deps, order } = srFakes({ request });
+    const res = await handle(srResult({ kept_test_records: kept }), deps);
+    assert.equal(res.status, 200, JSON.stringify(kept));
+    assert.ok(order.includes("kept run-s"), JSON.stringify(order));
+  }
+  const bad = [
+    [multi, { sandbox: "test-sb", objects: [{ object: "Opportunity", count: 1 }, { object: "Account", count: 2 }] }, "Opportunity"],
+    [insert, { sandbox: "test-sb", objects: [{ object: "Allocation__c", count: 1 }, { object: "Gift__c", count: 4 }] }, "Allocation__c"],
+    [KEEP_REQ, { ...KEPT, objects: [{ object: "Contact", count: 1 }] }, "Contact"],
+  ];
+  for (const [request, kept, name] of bad) {
+    const { deps, order } = srFakes({ request });
+    const res = await handle(srResult({ kept_test_records: kept }), deps);
+    assert.equal(res.status, 400, name);
+    assert.equal((await res.json()).error, `refused by the runner: kept_test_records: ${name} is not the request's operation object, a step's object or a rehearsal.test_records object.`);
+    assert.ok(!order.some((o) => o.startsWith("kept")), name);
+  }
 });
 
 test("s36b O18: 259's refusal is noted, a missing function noted, a network error retried; the run goes on", async () => {
