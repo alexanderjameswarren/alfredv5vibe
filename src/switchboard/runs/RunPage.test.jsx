@@ -135,8 +135,11 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(rows.map((r) => r.dataset.object)).toEqual(['Gift__c', 'Account']);
     expect(rows.map((r) => r.textContent)).toEqual(['2 TEST records of Gift__c', '1 TEST record of Account']);
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent('Deletes up to 3 TEST records of Gift__c and Account that pre-check run');
-    // s27 fix 1: the opening line names every object, children first.
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 3 TEST records (2 of Gift__c, then 1 of Account) in example-dev1.');
+    // s27 fix 1: the opening line names every object, children first; s28: all of them left after the stop.
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 3 TEST records (2 of Gift__c, then 1 of Account) left after the stop in example-dev1.');
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent(`Deletes up to 3 TEST records of Gift__c and Account that pre-check run demo_gift_campaign-x1y-s3-ef56 left after the stop in example-dev1.`);
+    expect(screen.getByTestId('run-selected-by')).toHaveTextContent('The TEST records pre-check run demo_gift_campaign-x1y-s3-ef56 left after the stop, by the Ids saved on your PC.');
+    expect(screen.getByTestId('run-what-changes')).not.toHaveTextContent(' kept ');
     // s27 fix 2: what the run reads and writes names every object, children first.
     expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Reads in example-dev1: Gift__c and Account records');
     expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-dev1: deletes Gift__c and Account records to the recycle bin');
@@ -145,6 +148,16 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(pre).toHaveAttribute('data-state', 'fail');
     expect(pre).toHaveTextContent('Pre-check and rehearsal: finished: FAIL');
     expect(screen.getAllByTestId('run-phase')[1]).toHaveTextContent('Delete sandbox test data: waiting');
+  });
+
+  test('2.rp1 s28: a mix of kept and left-after-the-stop records names each object, in all three places', async () => {
+    await open('delete-test-data-mixed');
+    const parts = '3 of Gift__c: 2 kept and 1 left after the stop; then 1 of Account kept';
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent(`This deletes up to 4 TEST records (${parts}) in example-dev1.`);
+    expect(screen.getByTestId('run-what-changes')).toHaveTextContent(
+      `Deletes up to 4 TEST records of Gift__c and Account that pre-check run demo_gift_campaign-x1y-s3-ef56 kept or left after the stop in example-dev1: ${parts}.`);
+    expect(screen.getByTestId('run-selected-by')).toHaveTextContent(
+      `The TEST records pre-check run demo_gift_campaign-x1y-s3-ef56 kept or left after the stop (${parts}), by the Ids saved on your PC.`);
   });
 
   test('a pre-check that keeps nothing has no kept line and keeps its own banner', async () => {
@@ -158,7 +171,8 @@ describe('s34: kept TEST records (O18) and the delete sandbox test data page (O2
     expect(screen.queryByTestId('run-banner-production')).toBeNull();
     expect(screen.getByTestId('run-banner-sandbox')).toHaveTextContent('This deletes up to 7 TEST records. Nothing else changes.');
     expect(screen.getByTestId('run-phase-header')).toHaveTextContent('Delete sandbox test data');
-    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
+    // s28: every set was kept on purpose.
+    expect(screen.getByTestId('run-count-sentence')).toHaveTextContent('This deletes up to 7 TEST records of Gift (Gift__c) kept in example-dev1.');
     expect(screen.getByTestId('run-what-changes')).toHaveTextContent(`Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo_gift_campaign-x1y-s3-ef56 kept in example-dev1.`);
     expect(screen.getByTestId('run-selected-by')).toHaveTextContent('The TEST records pre-check run demo_gift_campaign-x1y-s3-ef56 kept, by the Ids saved on your PC.');
     expect(screen.getByTestId('run-count')).toHaveTextContent('Up to 7');

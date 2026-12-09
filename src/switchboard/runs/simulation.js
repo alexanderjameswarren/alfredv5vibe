@@ -334,6 +334,10 @@ const keptRow = (runId, object, count, position, at, left = false) => ({
   run_id: runId, run_tag: `${CODE}-s3-ef56`, object, count, sandbox: SANDBOX.alias, position, left_after_stop: left, recorded_at: at, deleted_by: null,
 });
 
+/** 2.rp1 s28: a delete page's request.test_data_sets, as switchboard_run_preview returns its pre-check's sets. */
+const previewSets = (rows) => rows.map(({ run_id: runId, object, count, sandbox, position, left_after_stop: left }) => (
+  { run_id: runId, object, count, sandbox, position, left_after_stop: left }));
+
 /** s34 (O18): the Id-list pre-check, keeping its TEST records, its run finished with a PASS and `kept` recorded. */
 function keptPrecheck(now, kept) {
   const s = SCENARIOS['precheck-ids'].build(now);
@@ -379,6 +383,8 @@ function deleteTestPage(now) {
       // 2.rp1 M2b (Q57): by object, children first, as the database merges the pre-check's sets.
       counts: { expected: 7, by_object: [{ object: 'Gift__c', count: 7 }] },
       test_data_of: { request_id: PRECHECK_ID, run_tag: `${CODE}-s3-ef56` },
+      // 2.rp1 s28: the preview's sets, the two kept runs of 'precheck-keep-test-two-sets'.
+      test_data_sets: previewSets([keptRow(KEPT_RUN_1, 'Gift__c', 4, 0, iso(now - 3 * HOUR)), keptRow(KEPT_RUN_2, 'Gift__c', 3, 0, iso(now - 30 * MIN))]),
       steps: codes(DELETE_TEST_STEPS), evidence: [],
       phases: [{ name: 'Pre-check and rehearsal', state: 'passed', at: iso(now - 30 * MIN) }, { name: 'Delete sandbox test data', state: 'waiting' }],
       details: { run_folder: `data-ops/${CODE}/2026-11-23`, hashes: [{ name: 'rehearsal-ids.csv', sha256: hash(7) }] },
@@ -1354,8 +1360,25 @@ export const SCENARIOS = {
         headline: `DELETE SANDBOX TEST DATA ${CODE}: DELETES UP TO 3 TEST RECORDS (2 GIFTS, THEN 1 DONOR) LEFT AFTER A STOPPED REHEARSAL IN ${SANDBOX.alias}`,
         counts: { expected: 3, by_object: [{ object: 'Gift__c', count: 2 }, { object: 'Account', count: 1 }] },
         test_data_of: { request_id: LEFT_PRECHECK_ID, run_tag: `${CODE}-s3-ef56` },
+        // 2.rp1 s28: the preview's sets, leftPrecheck's, left after the stop.
+        test_data_sets: previewSets(leftPrecheck(now).request.kept_test_records),
         // 2.rp1 s27: its pre-check stopped at the rehearsal (FAIL); its sets are left_after_stop (leftPrecheck).
         phases: [{ name: 'Pre-check and rehearsal', state: 'fail', at: iso(now - 30 * MIN) }, { name: 'Delete sandbox test data', state: 'waiting' }] } };
+    },
+  },
+  // 2.rp1 s28: a mix, the page's defensive path. Real data never makes one: a pre-check's sets share one
+  // left_after_stop, since keep_test_records never changes on a request (cold review s28). Its own run ids.
+  'delete-test-data-mixed': {
+    title: 'Delete sandbox test data: a mix of kept and left-after-the-stop records (a shape real data does not make; the page words it anyway)',
+    build: (now) => {
+      const s = deleteTestPage(now);
+      const sets = [keptRow('5d4e6f7a-8b9c-4d01-9e2f-3a4b5c6d7e8f', 'Gift__c', 1, 0, iso(now - 3 * HOUR), true),
+        keptRow('6e5f7a8b-9c0d-4e12-8f3a-4b5c6d7e8f90', 'Gift__c', 2, 0, iso(now - 30 * MIN)),
+        keptRow('6e5f7a8b-9c0d-4e12-8f3a-4b5c6d7e8f90', 'Account', 1, 1, iso(now - 30 * MIN))];
+      return { ...s, request: { ...s.request,
+        headline: `DELETE SANDBOX TEST DATA ${CODE}: DELETES UP TO 4 TEST RECORDS (3 GIFTS, THEN 1 DONOR), KEPT OR LEFT AFTER A STOP, IN ${SANDBOX.alias}`,
+        counts: { expected: 4, by_object: [{ object: 'Gift__c', count: 3 }, { object: 'Account', count: 1 }] },
+        test_data_sets: previewSets(sets) } };
     },
   },
   'delete-test-data-pretend': {

@@ -333,6 +333,16 @@ describe('simulation', () => {
     expect(del2.phases[0]).toMatchObject({ name: 'Pre-check and rehearsal', state: 'fail' });
     expect((await simSource('precheck-left-after-stop', { now }).load()).run).toMatchObject({ ok: true, pass: false, failed_check: 'rehearsal' });
     // s27 fix 2: the manifest reads and deletes every object, children first.
+    // s28: the preview's sets are the pre-check's, by object as the page's counts.
+    expect(del2.test_data_sets.every((k) => k.left_after_stop === true)).toBe(true);
+    expect(keptByObject(del2.test_data_sets.map((k) => ({ ...k, deleted_by: null })), del2.operation.object)).toEqual(del2.counts.by_object);
+    expect(del.test_data_sets.every((k) => k.left_after_stop === false)).toBe(true);
+    expect(keptByObject(del.test_data_sets, del.operation.object)).toEqual(del.counts.by_object);
+    const mix = (await simSource('delete-test-data-mixed', { now }).load()).request;
+    expect(requestProblems(mix)).toEqual([]);
+    expect(keptByObject(mix.test_data_sets, mix.operation.object)).toEqual(mix.counts.by_object);
+    expect(mix.test_data_sets.map((k) => k.left_after_stop)).toEqual([true, false, false]);
+    expect(mix.test_data_sets.every((k) => Object.keys(k).sort().join() === 'count,left_after_stop,object,position,run_id,sandbox')).toBe(true);
     const m2 = del2.manifest ?? simManifest(del2);
     expect(m2.identity_line).toContain("each object's description");
     expect(m2.reads).toEqual([{ org: 'example-dev1', what: 'Gift__c and Account records' }]);

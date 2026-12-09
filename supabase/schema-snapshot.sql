@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-09 12:06, through migration 275 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-09 12:39, through migration 276 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -13830,7 +13830,7 @@ COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_finger
 CREATE OR REPLACE FUNCTION "public"."switchboard_run_preview"("p_token" "text") RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
-    AS $$
+    AS $_$
 declare
   v_user    uuid := auth.uid();
   v_link    public.switchboard_run_links;
@@ -13851,6 +13851,8 @@ declare
   -- 2.rp1 (contract revision 19): a resend link's stop, and when a resend link resent this link's run.
   v_resend  jsonb;
   v_resent  timestamptz;
+  -- 2.rp1 s28: a delete page's pre-check sets, kept or left after the stop.
+  v_sets    jsonb;
 begin
   if v_user is null then
     raise exception 'switchboard_run_preview: no signed-in user.' using errcode = '28000';
@@ -13921,6 +13923,26 @@ begin
    where l.request_id = v_row.id and l.used_at is not null
      and l.resend_of in (select a.id from public.switchboard_actions a
                           where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text);
+  -- 2.rp1 s28 (contract 5 revision 24): a delete page's pre-check sets it deletes, each kept or left after the stop, in
+  -- the order they were recorded; not those another page deleted.
+  if v_row.base_page = 'delete_test_data' then
+    -- A set from before M2b has no object: it is the pre-check's operation.object, as switchboard_kept_by_object counts it.
+    select coalesce(jsonb_agg(jsonb_build_object('run_id', e->>'run_id',
+                                                 'object', coalesce(e->'object', to_jsonb(p.request->'operation'->>'object')), 'count', e->'count',
+                                                 'sandbox', e->'sandbox', 'position', e->'position',
+                                                 'left_after_stop', coalesce(e->'left_after_stop', 'false'::jsonb))
+                              order by n), '[]'::jsonb)
+      into v_sets
+      from public.switchboard_run_requests p,
+           jsonb_array_elements(case when jsonb_typeof(p.kept_test_records) = 'array' then p.kept_test_records else '[]'::jsonb end)
+             with ordinality x(e, n)
+     where p.id = (case when (v_row.request->'test_data_of'->>'request_id') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                        then (v_row.request->'test_data_of'->>'request_id')::uuid end)
+       and p.user_id = v_row.user_id
+       and jsonb_typeof(e) = 'object'
+       and (e->>'run_id') in (select t::text from unnest(coalesce(v_row.test_run_ids, '{}'::uuid[])) t)
+       and ((e->>'deleted_by') is null or (e->>'deleted_by') = v_row.id::text);
+  end if;
 
   return jsonb_build_object(
     'link_id', v_link.id,
@@ -13928,7 +13950,9 @@ begin
     'request', v_row.request || jsonb_build_object('id', v_row.id, 'page', v_row.page, 'base_page', v_row.base_page, 'version', v_row.version,
                                                    'corrected_at', v_row.corrected_at, 'evidence', v_row.evidence,
                                                    'simulation', v_row.simulation, 'rerun_at', v_link.rerun_at)
-               || case when v_row.kept_test_records is not null then jsonb_build_object('kept_test_records', v_row.kept_test_records) else '{}'::jsonb end,
+               || case when v_row.kept_test_records is not null then jsonb_build_object('kept_test_records', v_row.kept_test_records) else '{}'::jsonb end
+               -- 2.rp1 s28: a delete page's sets, only on a delete page.
+               || case when v_sets is not null then jsonb_build_object('test_data_sets', v_sets) else '{}'::jsonb end,
     'fingerprint', public.switchboard_fingerprint(v_row.request || jsonb_build_object('version', v_row.version)),
     -- The count switchboard_consume_run_link checks; the page sends exactly this with Approve.
     'total_count', v_row.total_count,
@@ -13994,7 +14018,7 @@ begin
                || jsonb_build_object('commit_full', to_jsonb(v_review)->'commit_full', 'base_commit', to_jsonb(v_review)->'base_commit',
                                      'diff', to_jsonb(v_review)->'diff', 'diff_at', to_jsonb(v_review)->'diff_at') end);
 end;
-$$;
+$_$;
 
 
 ALTER FUNCTION "public"."switchboard_run_preview"("p_token" "text") OWNER TO "postgres";

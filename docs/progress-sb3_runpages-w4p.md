@@ -1170,6 +1170,30 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
   test 7 691e5fc4-6c89-4850-ab8e-66de082d8e52.
 - Test 9's line 2 still names the _pending_ file (a comment); test 9 was not in s26's scope: fix at s27.
 
+## s28b (sb3_runpages-w4p-s28b-m4ze): 276 numbered and queued, with tests 10 and 7 (hub m90)
+
+- Drift: none (origin/main 54329ce is in HEAD; nothing since 275 touches switchboard_run_preview).
+- Claimed db:fn:switchboard_run_preview, db:deploy; number-migration gave 276 (db:migration:276).
+- 276_delete_left.sql = the _pending_ file with 276 and the md5 cc0ad137d0f1ae4fec239f5fbb6f3e07; _pending_ deleted;
+  test 10's line 2 names 276. The hub confirmed: a keep_test_records pre-check that stops records "kept".
+- Queued in run order: 276 7b673c21-84e3-424d-aba3-67056008db89; test 10 fd6cbb86-e597-4027-b335-32fd00455ab1;
+  test 7 a81c1260-d3be-4551-a985-1ecee4fc42f8. No function deploy.
+
+## s28 (sb3_runpages-w4p-s28-g6tc): fix 3 built (hub m89): the delete page says kept or left after the stop
+
+- _pending_sb3_runpages-w4p_delete_left.sql: switchboard_run_preview = 273's body plus, on a delete page only,
+  request.test_data_sets: the pre-check's sets in the page's test_run_ids, deleted_by null or this page's id, each
+  {run_id, object, count, sandbox, position, left_after_stop}; a pre-M2b set gets the pre-check's operation.object.
+  md5 guard TO-BE-MEASURED-AT-s28b; grants; smoke check; conformance. Test 10 written.
+- runContract.js: deleteStatesView, deleteLeftWording; the opening line, What changes and Selected by say "kept",
+  "left after the stop", or for a mix each object's. No sets, or sets and objects that don't match: today's words.
+- simulation.js: delete-test-data (kept), delete-test-data-two-objects (left after the stop), delete-test-data-mixed.
+- Cold review 12:20:52-12:24:19. Fixed: the pre-M2b object on the server, a fallback when sets and objects
+  don't match, no nested brackets, the mixed sim's own run ids. Not fixed: finding 1, a mix never happens with real
+  data (keep_test_records never changes; one pre-check per page), so the mix is a defensive path and its sim says so;
+  and a keep_test_records pre-check that stops at the rehearsal records "kept", not "left after the stop" (Q50 as
+  written): for the hub. Finding 2 (the guard's placeholder) is s28b's md5.
+
 ## s27 (sb3_runpages-w4p-s27-v8nt): delete-page wording, 3 of 4 fixes; fix 3 needs data the page lacks
 
 - Fix 1: countSentence names each object with its count, children first ("(2 of Gift__c, then 1 of Account)"); one
@@ -1250,35 +1274,21 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
 | s26 (to the report) | 11:42:19 | 11:44:16 | 1m 57s |
 | s26b (to the report) | 11:53:18 | 11:53:51 | 0m 33s |
 | s27 (to the report) | 11:55:59 | 12:02:30 | 6m 31s |
+| s28 (to the report) | 12:14:58 | 12:26:14 | 11m 16s |
+| s28b (to the report) | 12:32:17 | 12:33:36 | 1m 19s |
 
 ## Next step's scope
 
-Alex: gitpush Checkpoint now, with these UNCOMMITTED paths only (fix 3 is a later step, after the hub decides):
+s28c: once 276 is applied and tests 10 and 7 pass, Alex runs gitpush Checkpoint with these UNCOMMITTED paths only:
 - docs/progress-sb3_runpages-w4p.md
-- src/switchboard/runs/: RunPage.jsx, RunPage.test.jsx, runContract.js, runContract.test.js, simulation.js,
-  simulation.test.js
-- supabase/functions/mcp/: index.ts, index.test.mjs
-- supabase/functions/switchboard-runner/: core.ts, core.test.mjs, index.ts
-- supabase/functions/_shared/tools/: switchboard-runs.ts, switchboard-runs.test.mjs
-- supabase/migrations/275_kept_sets.sql
-- supabase/tests/sb3_runpages-w4p/9_kept_sets_test.sql
-- supabase/tests/sb3_pages-h6v/10_slice2b_test.sql (deleted)
-Checkpoint releases the db: claims (db:table:switchboard_run_requests, the three db:fn, db:deploy,
-db:migration:275); then claims.cmd status, and release any still held.
-
-s28 (2.rp1), after the Checkpoint and the hub's choice for fix 3: check claims.cmd status (db: claims gone);
-then fix 3 by the hub's route. If run_preview: a _pending_ migration replacing 273's switchboard_run_preview
-(md5-guarded) to add, on a delete page, its pre-check's open sets; the page words "kept" / "left after the stop"
-per object; tests. Database items (db:fn:switchboard_run_preview, db:deploy) at its own database step.
-
-- create: supabase/migrations/_pending_sb3_runpages-w4p_delete_left.sql, a supabase/tests/sb3_runpages-w4p/ test
-- update: src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js,
-  src/switchboard/runs/RunPage.jsx, src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js,
-  src/switchboard/runs/simulation.test.js, docs/progress-sb3_runpages-w4p.md
-- delete: nothing
-- deploy: nothing
-- SQL: none
-- Estimated run: 30m
+- src/switchboard/runs/RunPage.test.jsx
+- src/switchboard/runs/runContract.js
+- src/switchboard/runs/runContract.test.js
+- src/switchboard/runs/simulation.js
+- src/switchboard/runs/simulation.test.js
+- supabase/migrations/276_delete_left.sql
+- supabase/tests/sb3_runpages-w4p/10_delete_left_test.sql
+Checkpoint releases db:fn:switchboard_run_preview, db:deploy and db:migration:276; then claims.cmd status.
 
 (Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
 (checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:
