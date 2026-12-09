@@ -3,7 +3,7 @@ import '@testing-library/jest-dom';
 import RunPage from './RunPage';
 import { scenarioNames, simSource, withManifests } from './simulation';
 import { BUTTON } from './look';
-import { manifestView } from './runContract';
+import { manifestView, resendShown, resendStop } from './runContract';
 
 jest.mock('../../supabaseClient', () => ({ supabaseUrl: 'https://db.example', supabaseAnonKey: 'anon', supabase: { auth: {} } }));
 
@@ -514,7 +514,9 @@ describe('the red bar and the Approve button always appear together', () => {
     // 7b.1 s8: a resend waiting, Deploy and count waiting, a moved count, a used link after Check results, and Start,
     // which waits for the typed count; s8b: Start ended, offering only Check results (their own tests are below).
     'dataop-resent-new-count', 'pretend-logic-deploy-waiting', 'pretend-logic-started', 'pretend-logic-count-moved',
-    'pretend-logic-check-results-partial', 'pretend-logic-deploy-passed'].includes(n));
+    'pretend-logic-check-results-partial', 'pretend-logic-deploy-passed',
+    // 2.rp1: stops, the stopped page once resent, and resend links: only a resend link's typed count (own tests below).
+    'dataop-stopped-left-out', 'dataop-stopped-resent', 'dataop-stopped-resent-done', 'dataop-resend-link', 'dataop-resend-link-replaced', 'dataop-resend-done', 'dataop-resend-link-done'].includes(n));
   test.each(approvable)('%s, desktop ready, then approved', async (name) => {
     await open(name, { desktop: ['running'] });
     together();
@@ -778,7 +780,10 @@ describe('s50 (6.pg2b): the module\'s words, and what the run reads and writes, 
   const known = scenarioNames().filter((n) => !['dataop-no-manifest', 'undo-closed'].includes(n));
   test.each(known)('%s: every step in the manifest\'s words, word for word, under its heading; the section before Approve', async (name) => {
     const source = simSource(name, { desktop: ['running'] });
-    const { request } = await source.load();
+    const page = await source.load();
+    // s18d: a resend link shows its fresh count in the module's words (resendShown), every other word as they are.
+    const count = page.resend ? resendStop(page.resend)?.count ?? page.run?.count ?? null : null;
+    const request = count !== null ? resendShown(page.request, count) : page.request;
     render(<RunPage source={source} />);
     await waitFor(() => expect(screen.getByTestId('run-headline')).toHaveAttribute('data-settled', 'true'));
     const shown = screen.getByTestId('run-will');
@@ -1379,36 +1384,143 @@ describe('7b.1 s7: option B (contract 6) and Check results (contract 7)', () => 
     await screen.findByTestId(testid);
     return source;
   };
-  test('a stop before the write shows the fresh count; the button waits for that count typed, then resends at it', async () => {
-    await openExtra('dataop-stopped-fresh', 'run-retry-button');
-    expect(screen.getByTestId('run-retry-fresh')).toHaveTextContent('The checks found 47 records now, inside the failure tolerance.');
-    expect(screen.getByTestId('run-retry-fresh')).toHaveAttribute('data-inside', 'true');
-    expect(screen.getByTestId('run-outcome-fresh')).toBeInTheDocument();
+  test('2.rp1: a stop before the write shows the fresh count and takes no count; it says to ask Claude for a resend link', async () => {
+    await openExtra('dataop-stopped-fresh', 'run-resend-ask');
+    expect(screen.getByTestId('run-outcome-fresh')).toHaveTextContent('The checks found 47 records now, inside the failure tolerance.');
+    expect(screen.getByTestId('run-resend-ask')).toHaveTextContent('ask Claude for a resend link; you type the count there.');
+    expect(screen.getByTestId('run-resend-ask')).toHaveAttribute('data-resent', 'false');
+    expect(screen.queryByTestId('run-retry')).toBeNull();
+    expect(screen.queryByTestId('run-retry-count')).toBeNull();
+    expect(document.querySelector('[data-action]')).toBeNull();
+  });
+  test('2.rp1 (hub m65): outside the tolerance, neutral words; changed records are named and listed', async () => {
+    // s18e (hub m65): the neutral sentence inside and outside the tolerance; a resend is offered outside it too, as
+    // the contract (section 6) and switchboard_resend_stop allow.
+    await openExtra('dataop-stopped-fresh-outside', 'run-resend-ask');
+    expect(screen.getByTestId('run-outcome-fresh')).toHaveTextContent(
+      'Some records changed after the pre-check, so the count no longer matches. The checks found 61 records now, OUTSIDE the failure tolerance.');
+    expect(screen.queryByText(/diagnosis allowed/)).toBeNull();
+    expect(screen.getByTestId('run-resend-ask')).toHaveAttribute('data-resent', 'false');
+    // Cold review s18e: the sentence appears once.
+    expect(screen.getByTestId('run-outcome-fresh').textContent.split('Some records changed after the pre-check').length).toBe(2);
+    cleanup();
+    await openExtra('dataop-stopped-fresh', 'run-resend-ask');
+    expect(screen.getByTestId('run-outcome-fresh')).toHaveTextContent(
+      'Some records changed after the pre-check, so the count no longer matches. The checks found 47 records now, inside the failure tolerance.');
+    cleanup();
+    await openExtra('dataop-stopped-left-out', 'run-outcome-left-out');
+    expect(screen.getByTestId('run-outcome-fresh')).toHaveTextContent(
+      'Some records changed after the pre-check, so the count no longer matches. They are listed below. The checks found 43 records now, inside the failure tolerance.');
+    // The sentence comes before the list.
+    // eslint-disable-next-line no-bitwise
+    expect(screen.getByTestId('run-outcome-fresh').compareDocumentPosition(screen.getByTestId('run-outcome-left-out')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const rows = screen.getAllByTestId('run-left-out-row');
+    expect(rows.map((x) => x.getAttribute('data-kind'))).toEqual(['edited', 'gone']);
+    expect(rows[0]).toHaveTextContent('a0B5e00000AbCdEAA1');
+    expect(rows[0]).toHaveTextContent('Jo Smith');
+    expect(screen.getByTestId('run-outcome-left-out')).toHaveTextContent('2 records');
+  });
+  test('2.rp1: once a resend link of it was used, the stopped page says it is closed', async () => {
+    await openExtra('dataop-stopped-resent', 'run-resend-ask');
+    expect(screen.getByTestId('run-resend-ask')).toHaveAttribute('data-resent', 'true');
+    expect(screen.getByTestId('run-resend-ask')).toHaveTextContent('Resent on its own link');
+    expect(document.querySelector('[data-action]')).toBeNull();
+    cleanup();
+    // Cold review s18b: after the resend recorded its own outcome, this page has none, and still says it was resent.
+    await openExtra('dataop-stopped-resent-done', 'run-resend-ask');
+    expect(screen.getByTestId('run-resend-ask')).toHaveAttribute('data-resent', 'true');
+    expect(screen.queryByTestId('run-outcome')).toBeNull();
+  });
+  test('2.rp1: an unused resend link shows no "After you approve" once nothing can be resent', async () => {
+    await openExtra('dataop-resend-link-replaced', 'run-resend-gone');
+    expect(screen.queryByTestId('run-after')).toBeNull();
+  });
+  test('2.rp1: a resend link shows the stop and what it leaves out; the button waits for the fresh count typed, then resends', async () => {
+    const source = await openExtra('dataop-resend-link', 'run-retry-button');
+    const sentCounts = [];
+    const retry = source.retryCount;
+    source.retryCount = async (count) => { sentCounts.push(count); return retry(count); };
+    expect(screen.getByTestId('run-retry-fresh')).toHaveTextContent('The last run stopped before the write: nothing changed. Some records changed after the pre-check, so the count no longer matches. They are listed below. The checks found 43 records now, inside the failure tolerance.');
+    expect(screen.getByTestId('run-retry-fresh').textContent.split('Some records changed after the pre-check').length).toBe(2);
+    // Cold review s18e: the sentence comes before the list here too.
+    // eslint-disable-next-line no-bitwise
+    expect(screen.getByTestId('run-retry-fresh').compareDocumentPosition(screen.getByTestId('run-retry-left-out')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('run-retry-left-out')).toHaveTextContent('The resend leaves out: 2 records');
+    // No Approve and no Don't run: consume refuses Approve on a resend link.
+    expect(screen.queryByTestId('run-approve')).toBeNull();
+    expect(screen.queryByTestId('run-dont')).toBeNull();
     const button = screen.getByTestId('run-retry-button');
-    expect(button).toHaveTextContent('Run the data operation again at 47');
+    expect(button).toHaveTextContent('Run the data operation again at 43');
     expect(button).toBeDisabled();
     fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '45' } });
     expect(button).toBeDisabled();
-    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '47' } });
+    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '43' } });
     expect(button).toBeEnabled();
     together();
     fireEvent.click(button);
     const sent = await screen.findByTestId('run-sent');
     expect(sent).toHaveAttribute('data-mode', 'retry_count');
-    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-dataop-stopped-fresh resent at count 47');
+    expect(sentCounts).toEqual([43]);
+    expect(screen.getAllByTestId('run-sent')).toHaveLength(1);
+    expect(screen.getByTestId('run-result-line')).toHaveTextContent('SIMULATION run sim-dataop-resend-link resent at count 43');
     expect(document.querySelector('[data-action]')).toBeNull();
   });
-  test('outside the tolerance the page warns, and still takes the count', async () => {
-    await openExtra('dataop-stopped-fresh-outside', 'run-retry-button');
-    expect(screen.getByTestId('run-retry-fresh')).toHaveTextContent('61 records now, OUTSIDE the failure tolerance.');
-    expect(screen.getByTestId('run-retry')).toHaveTextContent('The count moved further than diagnosis allowed.');
-    fireEvent.change(screen.getByTestId('run-retry-count'), { target: { value: '61' } });
-    expect(screen.getByTestId('run-retry-button')).toBeEnabled();
+  test('s18d: a resend link shows the fresh count, 43, everywhere, and no approve wording; the original page still shows 45', async () => {
+    await openExtra('dataop-resend-link', 'run-retry-button');
+    // The selection still lists its 45 Ids (the resend leaves 2 out), and the shell's red bar (look.js, the extension's
+    // cue that the page waits on a click, as on Check results) is outside the card; everything else says 43.
+    const card = screen.getByTestId('run-card');
+    const selection = screen.getByTestId('run-selection').textContent;
+    const page = card.textContent.replace(selection, '').replace(/The 45 Ids diagnosis listed from the import log\./, '');
+    expect(page).not.toMatch(/(?<!\d|\d,)45(?!\d|,\d)/);
+    expect(page).not.toMatch(/approv/i);
+    expect(screen.getByTestId('run-headline')).toHaveTextContent('UPDATES 43 LIVE GIFTS');
+    const steps = screen.getAllByTestId('run-step');
+    expect(steps.find((s) => s.getAttribute('data-code') === 'type_count')).toHaveTextContent('You type the count, 43, in the terminal');
+    expect(steps.find((s) => s.getAttribute('data-code') === 'write')).toHaveTextContent('Write the 43 records.');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Known before you send: records to change: 43');
+    const after = screen.getByTestId('run-after');
+    expect(after).toHaveTextContent('After you send');
+    expect(after).toHaveTextContent('runs the checks before the write again, then asks you to type the count you typed here, 43.');
+    cleanup();
+    await openExtra('dataop-update', 'run-approve');
+    const steps45 = screen.getAllByTestId('run-step');
+    expect(steps45.find((s) => s.getAttribute('data-code') === 'type_count')).toHaveTextContent('You type the count, 45, in the terminal');
+    expect(steps45.find((s) => s.getAttribute('data-code') === 'write')).toHaveTextContent('Write the 45 records.');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Known before you approve: records to change: 45');
+    expect(screen.getByTestId('run-after')).toHaveTextContent('After you approve');
+    expect(screen.getByTestId('run-after')).toHaveTextContent('asks you to type the count, 45.');
   });
-  test('desktop not ready: Check again in place of the button', async () => {
-    await openExtra('dataop-stopped-fresh', 'run-desktop-not-ready', ['not_running']);
+  test('2.rp1: a resend link whose stop another run replaced offers nothing', async () => {
+    await openExtra('dataop-resend-link-replaced', 'run-resend-gone');
+    expect(screen.getByTestId('run-resend-gone')).toHaveTextContent('another run replaced the stop it resends');
+    expect(screen.queryByTestId('run-retry-count')).toBeNull();
+    expect(document.querySelector('[data-action]')).toBeNull();
+  });
+  test("2.rp1 (Q42): a used resend link shows the resend's own outcome", async () => {
+    await openExtra('dataop-resend-done', 'run-outcome-resend');
+    const out = screen.getByTestId('run-outcome-resend');
+    expect(out).toHaveAttribute('data-backup-retaken', 'true');
+    expect(out).toHaveTextContent('Resent at count 43. The backup was retaken just before the write.');
+    expect(screen.getByTestId('run-outcome-resend-left-out')).toHaveTextContent('Left out of the resend: 2 records');
+    expect(document.querySelector('[data-action]')).toBeNull();
+  });
+  test('s18e: the finished resend link page lists three kinds, and the +0000 time shows as a time', async () => {
+    await openExtra('dataop-resend-link-done', 'run-outcome-resend');
+    const list = screen.getByTestId('run-outcome-resend-left-out');
+    expect(list).toHaveTextContent('Left out of the resend: 3 records');
+    expect(new Set([...list.querySelectorAll('[data-kind]')].map((e) => e.getAttribute('data-kind')))).toEqual(new Set(['edited', 'gone', 'new']));
+    expect(list).toHaveTextContent('Sam Ortiz');
+    expect(list.textContent).not.toContain('+0000');
+    const when = list.querySelector('[data-kind="new"]').querySelectorAll('td')[3].textContent;
+    expect(when).toMatch(/\d/);
+    expect(when).not.toMatch(/Invalid|2026-11-23T/);
+    expect(document.querySelector('[data-action]')).toBeNull();
+  });
+  test('desktop not ready on a resend link: Check again in place of the button', async () => {
+    await openExtra('dataop-resend-link', 'run-desktop-not-ready', ['not_running']);
     expect(screen.queryByTestId('run-retry-button')).toBeNull();
-    expect(screen.getByTestId('run-check-again')).toBeInTheDocument();
+    expect(screen.getAllByTestId('run-check-again')).toHaveLength(1);
   });
   test('a finished logic run offers Check results; the click sends it, with its own line', async () => {
     await openExtra('pretend-logic-check-results', 'run-check-results-button');

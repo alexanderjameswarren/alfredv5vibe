@@ -839,6 +839,128 @@ level in reads and org-setup links, so s12's deploy and Switchboard's reinstall 
 - Every other setup row in s, o and r already met every constraint. No check's expectation changed.
 - Queued (--test): test 6 4e77ce2c-82ef-46f3-9e54-e1225c8a736f.
 
+## s17 (sb3_runpages-w4p-s17-k8t3): 2.rp1 plan, read-only (contract revision 20)
+
+1. Records: in main and live. Runner retry of {report_refused} (core.ts :1246, 0e89d92); 269's code_reviews columns
+   and switchboard_record_code_diff exist; 268's multi-undo refusal is in the live queue_run_request (270 carries it).
+   Runner v43, mcp v254, run-pages v5 deployed 2026-12-06 13:04-13:05, after 0661cfe; no function change since.
+2. Left-out list and outcome.resend: outcome keys stopped and resend aren't whitelisted by 272, so no SQL. Runner:
+   shape check for stopped.left_out and write.resend {backup_retaken, count, left_out} (Id 15/18, kind gone|edited|
+   new|unknown, changed_by name or User Id, changed_at ISO), else {report_refused}. runContract outcomeView + RunPage
+   list (stopped and resend pages); backupRetakenLine reads outcome.resend.backup_retaken. Simulations for both.
+3. Wording: RunPage :996 "moved further than diagnosis allowed" -> a stop from Alex's own edit says so. Needs the
+   signal: a left_out record changed_by Alex (by User Id); confirm with the hub.
+4. Resend link (rev 19): migration M1. switchboard_run_links.resend_of (action id); issue_run_link takes p_resend
+   (allowed on an approved request only when the outcome is a resendable stop, retry_run's v_fresh test, and no live
+   link); consume_run_link p_mode 'resend' runs retry_run's p_count gates (shared helper fn) and inserts the sf_run
+   action = stopped action's payload || {count, link_id: new link}; retry_run keeps "not started" only, p_count refused
+   with a pointer to the resend link; run_preview returns link kind and the stop. Pages: stopped page drops the count
+   box, closes once the resend's run starts; resend page shows stop, left-out, count box. mcp issue tool + skill.
+5. Q49: retry_run's raise rolls back, so a refused retry keeps stopped.fresh. Gap: once a resend is accepted and the
+   module refuses the count, the link's newest action is the resend, whose run isn't outcome_run_id, so v_fresh is null
+   and the count can't be typed again (the page's freshRetry still offers it). Fix in M1 (fresh read from the
+   request's outcome, not tied to the newest action) and a test 7 case.
+6. Q50/Q57: 259 :1515 and runner core.ts :1128 both require keep_test_records; drop it for ok true, pass false,
+   failed_check rehearsal. Per-object sets (children first) change kept_test_records' shape, the delete page's sums
+   (retry_run, consume) and its steps: M2, with item 8; the delete page's steps wait on 2.sw7.
+7. Selection: exists: WHERE correction reruns the full pre-check (records_filter); per_row values change is refused by
+   every edit kind (a new request). Missing: OFFSET, GROUP BY, HAVING, FOR UPDATE|VIEW|REFERENCE, UPDATE TRACKING|
+   VIEWSTAT, WITH: add to whereOwnClause and switchboard_where_own_clause (quoted text already ignored) and the
+   message in run_request_shape_problem :215, mcp description. In M1.
+8. 2.sw3 queue side (confirm shape with the hub): rehearsal.test_records [{object, soql}] in 270 :345 and
+   runContract; expect pick/skip values unique (Q58). M2.
+
+Steps: s18 build M1 side (items 2, 3, 4, 5, 7; _pending_ SQL + test 7, not queued), s19 db (sync, claim, number,
+queue M1 + test 7, then deploy runner, mcp, run-pages), s20 Checkpoint; s21-s23 the same for M2 (items 6, 8) after
+the hub's shape and 2.sw7.
+
+## s18 (sb3_runpages-w4p-s18-j6n2): stopped at the plan guard
+
+- Claimed: the _pending_ resend_link file, test 7, salesforce-workflow SKILL.md (one claim).
+- Live md5s read (get_sql_read) and matched against the repo text: where_own_clause 429d58e6…, shape_problem
+  bb2b0ab2…, retry_run 617285fb…, run_preview c7eeab7d… (all 270), issue_run_link d3682ce2… (250).
+- The Write of the _pending_ migration was refused by the plan guard: the full bodies it copies unchanged read
+  switchboard_run_samples (run_preview deletes an expired sample), switchboard_code_reviews (preview, retry_run, the
+  resend function) and switchboard_settings (issue_run_link's link_base_url), none named under SQL.
+- Design within M1 (for the follow-up): a new switchboard_resend_run_link(token, fingerprint, desktop, count) is the
+  resend link's Approve, not a consume_run_link mode, so consume's 35,000-character body isn't copied and changed. With
+  a used link on the request, consume's "already approved through another link" check already refuses Approve and
+  Deploy and count on a resend link. switchboard_resend_stop(uuid) is the shared test (Q49's fix inside it). /resend
+  with a count goes to the new function when the preview shows link.resend_of, so liveSource.js and its test (not in
+  scope) stay as they are.
+
+## s18b (sb3_runpages-w4p-s18b-w3d5): M1 built, not queued, not deployed
+
+- M1, `_pending_sb3_runpages-w4p_resend_link.sql`: resend_of on run links; switchboard_resend_stop (Q49 inside);
+  issue_run_link with p_resend; switchboard_resend_run_link (the resend link's Approve, every write gate again);
+  retry_run refuses p_count; run_preview adds link.resend_of, resend, resent_at; the WHERE words in where_own_clause
+  and shape_problem. md5 guards, a self-undoing smoke check, then conformance. Test 7 written, not queued.
+- Cold review fixes: resend_stop needs the stopped link used at the request's current version (consume's "another
+  link" refusal is per version); "nothing ran" counts only with nothing changed; resent_at matches any of the link's
+  actions; the resend function raises if the stopped action is gone; the page says "resent" after the resend recorded
+  its own outcome, and drops "After you approve" on a resend link with nothing to resend. Test 7 adds i5b and q1b.
+- Pages: stopped page takes no count (neutral stopReason, left-out list, "ask Claude for a resend link"); an unused
+  resend link takes the typed count, with no Approve and no Don't run; outcome.resend shown. Runner checks
+  write.stopped.left_out and write.resend. run-pages sends a count to switchboard_resend_run_link on a resend link.
+  issue tool takes resend; mcp description and salesforce-workflow (2026-12-08a) say when to offer it.
+- Open: test 2's f-checks (retry_run with a count) and its '7b.1' comment check fail once M1 is applied; test 7 calls
+  switchboard_resend_stop (service_role only) directly; an unused resend link has no Don't run, so a lost one blocks
+  a new link until the checks expire; changed_at must be Z or +HH:MM (Salesforce gives +0000): confirm the module's.
+
+## s18c (sb3_runpages-w4p-s18c-h7q1): Alex's answers to s18b's open points
+
+- changed_at accepts Salesforce's +HHMM (+0000) as well as Z and +HH:MM (runContract ISO_AT; the runner uses the
+  same check). The migration doesn't check the format. Tests in runContract.test.js and the runner's core.test.mjs.
+- No cancel on an unused resend link (Alex): it expires on its own.
+- Test 7's role: a --test run goes through switchboard-runner's runSql, on SUPABASE_DB_URL as postgres, the
+  functions' owner; tests set only the JWT claims. Test 6 calls the service-role-only switchboard_refresh_still_left
+  the same way and passed, so test 7 is unchanged apart from a comment saying so.
+- Local test (worktree folder, `npm start`): http://localhost:3000/run-sim/dataop-stopped-left-out,
+  /run-sim/dataop-resend-link, /run-sim/dataop-resend-done (and -stopped-fresh-outside, -stopped-resent,
+  -stopped-resent-done, -resend-link-replaced).
+- Short review (15:50:45-15:51:46): Safari may not parse +0000 or 4 to 6 fraction digits, so outcomeView now gives
+  the page changed_at in the strict form (isoStrict: .sss and +HH:MM); a missing space in test 7 fixed. The role claim
+  was confirmed. The guard refused `node -e` (a Date.parse check); not retried, covered by the unit tests instead.
+
+## s18d (sb3_runpages-w4p-s18d-b2x6): the resend link's page says its fresh count
+
+- Alex's local test of s18c: the stopped page and the resend's outcome pass; the resend link's page still said 45
+  (the approved count) in its steps, "Known before" and "After you approve".
+- runContract `resendShown(r, count)`: a display copy with counts, the manifest's records count, the type_count and
+  write steps' words and the headline at the fresh count; "Known before you send"; "After you send" says the terminal
+  runs the checks before the write again, then asks for the count typed here. RunPage draws `shown` for display only;
+  the stored request still drives every check. The original page is unchanged.
+- The helper on a resend (switchboard repo, read only): sfrun.mjs:342-348 refuses link.resend_count unless it is the
+  stop's fresh count, before any org; write.mjs:667-681 type_count then asks in the terminal for
+  state.toWrite.length, the resend's fresh Ids, i.e. the same fresh count. So Alex types 43 twice.
+- Left: the selection's own words ("The 45 Ids diagnosis listed", "45 Ids listed") stay, since the resend selects from
+  them; the shell's "Approval required" bar (look.js, out of scope) still shows, as on Check results.
+- Short review (16:06:11-16:07:30): the swap skipped a number beside a letter, hyphen, colon or decimal point only
+  partly, and missed expected when it differs from total; both fixed with tests. Upsert and multi keep their split
+  counts (30 to update, 15 to create) beside the fresh total; the module resends only a single-object update
+  (write.mjs:607), so those pages don't arise today.
+- Waits on 2.sw7: the resend's own step words (the backup retaken just before the write) come from the module's
+  manifest; not built here.
+
+## s18e (sb3_runpages-w4p-s18e-q7nd): the stop's neutral sentence, and a finished resend link page
+
+- Item 1, a resend outside the tolerance: allowed, so unchanged. docs/7b-run-contract.md:63 (the prompt's
+  claude/7b-run-contract.md doesn't exist; no revision 20 text is in this repo or switchboard's): "On a stop, the page
+  comes back to the same screen with `outcome.stopped.fresh {count, inside_tolerance}` (7b.2 supplies it) and Alex may
+  type the correct count". switchboard_resend_stop only needs inside_tolerance to be a boolean; switchboard's
+  org.test.mjs:10 resends at inside_tolerance false. The second offer on dataop-stopped-fresh-outside is the
+  simulated outcome.next (the module's words), left as it is.
+- Item 2 (hub m65): runContract `STOP_CHANGED`; `stopReason` now always opens "Some records changed after the
+  pre-check, so the count no longer matches.", adds "They are listed below." when there is a list, then the found
+  count, inside or OUTSIDE. Drawn above the left-out list and in the retry box. No "diagnosis allowed".
+- Item 3: the finished resend link page existed (dataop-resend-done, Z times only); added dataop-resend-link-done,
+  3 left out (edited, gone, new), the new one at 2026-11-23T14:09:02.000+0000, shown as a local time.
+- s17 item 3's "a stop from Alex's own edit says so" is superseded: the sentence never says who changed them.
+- Cold review (16:20:23-16:21:51, read only): no bugs; fixed four test gaps (the strict +0000 form, the retry box's
+  order and full sentence, the sentence once, a leftOut not an array) and the new scenario's summary (3 left out).
+  Left: "nothing changed. Some records changed" in the retry box (wording not in this step's brief), and
+  docs/7b-run-contract.md:63 still says the stopped page takes the count (out of scope; stale since revision 19).
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -870,10 +992,37 @@ level in reads and org-setup links, so s12's deploy and Switchboard's reinstall 
 | s12b (to the progress) | 12:47:46 | 12:52:39 | 4m 53s |
 | s12c (to the progress) | 13:04:15 | 13:07:26 | 3m 11s |
 | s12d (to the progress) | 13:14:00 | 13:15:48 | 1m 48s |
+| s17 (to the report) | 14:58:01 | 15:01:40 | 3m 39s |
+| s18 (to the plan guard stop) | 15:08:18 | 15:15:35 | 7m 17s |
+| s18b (to the report) | 15:17:37 | 15:43:34 | 25m 57s |
+| s18c (to the report) | 15:48:29 | 15:53:12 | 4m 43s |
+| s18d (to the report) | 16:00:48 | 16:08:32 | 7m 44s |
+| s18e (to the report) | 16:17:35 | 16:22:55 | 5m 20s |
 
 ## Next step's scope
 
-Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
+First, Alex: gitcom in this worktree for s18 to s18e (every changed file in git status except
+supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql, which is numbered at s19 and has no place in history).
+
+s19 (2.rp1): M1's database step. Ask Alex for gitsync; drift check (any migration or function change since 272 on
+switchboard_run_links or the seven functions: stop and re-plan); `claims.cmd check` then claim db:table:switchboard_run_links,
+db:fn:switchboard_issue_run_link, db:fn:switchboard_resend_run_link, db:fn:switchboard_resend_stop,
+db:fn:switchboard_retry_run, db:fn:switchboard_run_preview, db:fn:switchboard_where_own_clause,
+db:fn:switchboard_run_request_shape_problem, db:deploy; `claims.cmd number-migration
+supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql`; check the five md5s live (get_sql_read); queue M1, then
+test 7 with --test; deploy switchboard-runner, mcp (--no-verify-jwt), switchboard-run-pages; then Checkpoint.
+Test 2's f-checks are retired or updated here (they call retry_run with a count).
+
+- create: supabase/migrations/NNN_resend_link.sql (the number from number-migration)
+- update: supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql, supabase/tests/sb3_runpages-w4p/7_resend_link_test.sql,
+  docs/progress-sb3_runpages-w4p.md
+- delete: supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql
+- deploy: switchboard-runner, mcp, switchboard-run-pages
+- SQL: switchboard_run_links, switchboard_actions, switchboard_run_requests, switchboard_runs, switchboard_run_samples,
+  switchboard_code_reviews, switchboard_settings
+- Estimated run: 30m
+
+(Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
 (checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:
 - supabase/migrations/271_reads.sql, supabase/migrations/272_still_left_repo.sql
 - supabase/migrations/_pending_sb3_runpages-w4p_reads.sql (deleted),

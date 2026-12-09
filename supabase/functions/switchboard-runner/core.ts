@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 // s32 (item e): the check line and the check result's shape, from the pages' one copy of the contract (as mcp's
 // tools import it). Pure functions: no client, no network.
-import { checkLine, checkResultProblem, classKeptProblem, readsProblem, removeResultProblem, rerunRunRow } from "../../../src/switchboard/runs/runContract.js";
+import { checkLine, checkResultProblem, classKeptProblem, leftOutProblem, readsProblem, removeResultProblem, rerunRunRow, resendResultProblem } from "../../../src/switchboard/runs/runContract.js";
 
 export const MAX_SQL_CHARS = 512 * 1024;
 const MAX_DESCRIPTION = 300;
@@ -1194,6 +1194,21 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
         return "write.remove.removed and write.remove.already_gone may name only the Id file: with only the Id file left, this page removes no class.";
       }
     }
+  }
+  // 2.rp1 (contract 6, Q52 and Q42): a data operation's write reports the records a resend leaves out, on its stop
+  // (write.stopped.left_out) and on a resend's own outcome (write.resend); each exactly as the page draws it.
+  const dataopWrite = kind === "write" && request?.base_page === "dataop";
+  const ws = isPlain(body.write) ? body.write : null;
+  const leftOut = ws && isPlain(ws.stopped) ? ws.stopped.left_out : undefined;
+  if (leftOut !== undefined) {
+    if (!dataopWrite) return "write.stopped.left_out is reported only by a data operation's write.";
+    const p = leftOutProblem(leftOut, "write.stopped.left_out") as string | null;
+    if (p) return p;
+  }
+  if (ws && ws.resend !== undefined) {
+    if (!dataopWrite) return "write.resend is reported only by a data operation's write, on a resend.";
+    const p = resendResultProblem(ws.resend, "write.resend") as string | null;
+    if (p) return p;
   }
   return logicWriteProblem(body, kind, request);
 }

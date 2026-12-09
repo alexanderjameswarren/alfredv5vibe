@@ -232,14 +232,21 @@ export const issueSwitchboardRunLinkTool = defineTool({
   name: "issue_switchboard_run_link",
   tier: 2,
   tables: {
-    reads: ["switchboard_run_requests", "switchboard_run_links", "switchboard_code_reviews", "switchboard_settings"],
+    // 2.rp1: a resend link reads the stop it resends (switchboard_resend_stop: the request's runs and actions).
+    reads: ["switchboard_run_requests", "switchboard_run_links", "switchboard_code_reviews", "switchboard_settings", "switchboard_actions", "switchboard_runs"],
     writes: ["switchboard_run_links"],
   },
   handler: async (args: Record<string, unknown>, ctx) => {
     const tool = "issue_switchboard_run_link";
     const requestId = requireUuid(tool, "request_id", args.request_id);
     const reviewId = args.review_id === undefined || args.review_id === null ? null : requireUuid(tool, "review_id", args.review_id);
-    return await call(tool, "issuing the link", ctx.db, "switchboard_issue_run_link", { p_request_id: requestId, p_review_id: reviewId });
+    // 2.rp1 (contract revision 19): resend true issues a resend link, on a data operation that stopped before its write
+    // with a fresh count; Alex types that count on its page. Never with review_id.
+    if (args.resend !== undefined && args.resend !== null && typeof args.resend !== "boolean") throw fail(tool, "`resend` must be true or false.");
+    const resend = args.resend === true;
+    if (resend && reviewId) throw fail(tool, "a resend link is not a code review link: leave review_id out. No link was issued.");
+    return await call(tool, "issuing the link", ctx.db, "switchboard_issue_run_link",
+      { p_request_id: requestId, p_review_id: reviewId, p_resend: resend });
   },
 });
 

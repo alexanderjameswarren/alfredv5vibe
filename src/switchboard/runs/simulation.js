@@ -237,14 +237,25 @@ const UNDO_HEADLINES = {
   upsert: (up, c) => `UNDO ${CODE}: PUTS BACK UP TO ${c.update} UPDATED GIFTS AND DELETES UP TO ${c.create} CREATED IN example-prod`,
 };
 /** 7b.1 s7 (option B): a data operation whose run stopped at the fresh count, before the write, changing nothing. */
-function freshStop(now, count, inside) {
+// 2.rp1 (contract 6, Q52): records changed since the pre-check, which a resend leaves out.
+const LEFT_OUT = [
+  { Id: 'a0B5e00000AbCdEAA1', kind: 'edited', changed_by: 'Jo Smith', changed_at: '2026-11-23T14:02:11Z' },
+  { Id: 'a0B5e00000AbCdEAA2', kind: 'gone', changed_by: 'Integration User', changed_at: '2026-11-23T14:05:40Z' },
+];
+function freshStop(now, count, inside, leftOut = []) {
   return {
     ...SCENARIOS['dataop-update'].build(now),
     run: { consumed_at: iso(now - 20 * MIN), picked_up_at: iso(now - 19 * MIN), finished_at: iso(now - 17 * MIN), status: 'succeeded', ok: true, pass: false,
       summary: `The fresh count was ${count}, not the 45 approved, so the run stopped before the write with nothing changed.` },
     outcome: { changed: 0, stopped: { already_changed: 0, fresh: { count, inside_tolerance: inside },
-      saved_on_pc: [`data-ops/${CODE}/2026-11-23/backup.csv`], next: 'Retype the fresh count on this page to run it again, or ask Claude to correct the request.' } },
+      ...(leftOut.length ? { left_out: leftOut } : {}),
+      saved_on_pc: [`data-ops/${CODE}/2026-11-23/backup.csv`], next: 'Ask Claude for a resend link to run it again at the fresh count, or to correct the request.' } },
   };
+}
+/** 2.rp1 (contract revision 19): an unused resend link of a stop; current false once another run replaced that stop. */
+function resendLinkOf(now, count, inside, leftOut, current = true) {
+  const stop = freshStop(now, count, inside, leftOut);
+  return { ...SCENARIOS['dataop-update'].build(now), resend: { action_id: 'sim-stopped-action', outcome: stop.outcome, current } };
 }
 const UNDONE_REQUEST_ID ='9e5f1a4c-2b3d-4e5f-8a6b-7c8d9e0f1a2b';
 const GONE_AGAIN = (label) => ({ role: 'record', id_label: label, fields: [{ name: 'IsDeleted', now: 'false', after: 'true' }] });
@@ -632,14 +643,55 @@ export const SCENARIOS = {
     ] }]),
   },
   // 7b.1 s7 (contract 6, option B): the run stopped before the write because the fresh count wasn't the approved one;
-  // the page shows the fresh count and takes a retyped one, inside the tolerance or not.
+  // the page shows the fresh count, inside the tolerance or not. 2.rp1: it takes no count; a resend link does.
   'dataop-stopped-fresh': {
-    title: 'Data operation stopped before the write: the fresh count is 47, inside the tolerance; retype it to run again',
+    title: 'Data operation stopped before the write: the fresh count is 47, inside the tolerance; ask Claude for a resend link',
     build: (now) => freshStop(now, 47, true),
   },
   'dataop-stopped-fresh-outside': {
-    title: 'Data operation stopped before the write: the fresh count is 61, outside the tolerance; the page warns',
+    title: 'Data operation stopped before the write: the fresh count is 61, outside the tolerance',
     build: (now) => freshStop(now, 61, false),
+  },
+  // 2.rp1 (hub m65, Q52): records changed since the pre-check, listed with who changed each and when.
+  'dataop-stopped-left-out': {
+    title: 'Data operation stopped before the write: 2 records changed since the pre-check, listed; the fresh count is 43',
+    build: (now) => freshStop(now, 43, true, LEFT_OUT),
+  },
+  // 2.rp1 (contract revision 19): the stopped run's page once a resend link of it was used: it is closed.
+  'dataop-stopped-resent': {
+    title: 'Data operation stopped before the write, since resent on its own resend link: this page is closed',
+    build: (now) => ({ ...freshStop(now, 43, true, LEFT_OUT), resent_at: iso(now - 5 * MIN) }),
+  },
+  // Once the resend recorded its own outcome, the stopped page has none; resent_at still says it was resent.
+  'dataop-stopped-resent-done': {
+    title: 'Data operation stopped before the write, resent, and the resend finished: this page says it was resent',
+    build: (now) => ({ ...freshStop(now, 43, true, LEFT_OUT), outcome: null, resent_at: iso(now - 5 * MIN) }),
+  },
+  // 2.rp1 (contract revision 19): a resend link, unused: the stop it resends, the left-out list and the typed count.
+  'dataop-resend-link': {
+    title: 'Resend link: the run stopped at a fresh count of 43, leaving 2 records out; type 43 to resend',
+    build: (now) => resendLinkOf(now, 43, true, LEFT_OUT),
+  },
+  'dataop-resend-link-replaced': {
+    title: 'Resend link whose stop another run replaced: nothing to resend',
+    build: (now) => resendLinkOf(now, 43, true, LEFT_OUT, false),
+  },
+  // 2.rp1 (contract 6, Q42): a resend's own outcome: the count it was sent at, the backup, what it left out.
+  'dataop-resend-done': {
+    title: 'Resend link, used: the resend wrote 43 records at count 43, retook the backup and left 2 out',
+    build: (now) => ({ ...SCENARIOS['dataop-update'].build(now),
+      resend: { action_id: 'sim-stopped-action', outcome: null, current: false },
+      run: { consumed_at: iso(now - 10 * MIN), picked_up_at: iso(now - 9 * MIN), finished_at: iso(now - 6 * MIN), status: 'succeeded', ok: true, pass: true,
+        summary: 'Resent at count 43: wrote 43 records; 2 left out.', count: 43 },
+      outcome: { changed: 43, resend: { backup_retaken: true, count: 43, left_out: LEFT_OUT } } }),
+  },
+  // s18e: the same finished resend, with a third, new record whose changed_at is Salesforce's +0000 form.
+  'dataop-resend-link-done': {
+    title: 'Resend link, finished: wrote 43 at count 43, retook the backup, left 3 out (edited, gone, new; one time in +0000)',
+    build: (now) => ({ ...SCENARIOS['dataop-resend-done'].build(now),
+      run: { ...SCENARIOS['dataop-resend-done'].build(now).run, summary: 'Resent at count 43: wrote 43 records; 3 left out.' },
+      outcome: { changed: 43, resend: { backup_retaken: true, count: 43, left_out: [...LEFT_OUT,
+        { Id: 'a0B5e00000AbCdEAA3', kind: 'new', changed_by: 'Sam Ortiz', changed_at: '2026-11-23T14:09:02.000+0000' }] } } }),
   },
   // 7b.1 s8 (contract 6): resent at the retyped 47, which retakes the backup; the undo restores from that latest one.
   'dataop-resent-new-count': {
@@ -1332,7 +1384,8 @@ export function simSource(name, { now = Date.now(), desktop } = {}) {
     kind: scenario.kind ?? 'sim',
     name,
     load: async () => ({ link_id: linkId, request: built.request, sample: built.sample ?? null, run: built.run ?? null, outcome: built.outcome ?? null,
-      check_results: built.check_results ?? null, deploy_count: built.deploy_count ?? null }),
+      check_results: built.check_results ?? null, deploy_count: built.deploy_count ?? null,
+      resend: built.resend ?? null, resent_at: built.resent_at ?? null }),
     checkDesktop: async () => {
       return simulatedState(answers.length > 1 ? answers.shift() : answers[0]);
     },
@@ -1345,7 +1398,8 @@ export function simSource(name, { now = Date.now(), desktop } = {}) {
     rerun: async () => ({ sent: true, rerun: true, link_id: linkId }),
     // Not started: resend the same run, same link id (spec 4.5).
     resend: async () => ({ sent: true, resent: true, link_id: linkId }),
-    // 7b.1 s7: option B's resend at the retyped count (contract 6), and a logic run's Check results (contract 7).
+    // 7b.1 s7: option B's resend at the retyped count (contract 6; 2.rp1: on a resend link), and a logic run's Check
+    // results (contract 7).
     retryCount: async (count) => ({ sent: true, resent: true, count, link_id: linkId }),
     checkResults: async () => ({ sent: true, check_results: true, link_id: linkId }),
     // 7b.1 s8: a logic run's Deploy and count (contract 7).

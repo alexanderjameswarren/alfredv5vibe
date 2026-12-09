@@ -9,7 +9,8 @@
 //   /approve  { token, fingerprint, desktop, count }          -> switchboard_consume_run_link (approve)
 //   /rerun    { token, fingerprint, desktop }                 -> switchboard_consume_run_link (rerun)
 //   /resend   { token, fingerprint, desktop, count? }         -> switchboard_run_preview, then switchboard_retry_run
-//             (7b.1 s7, option B: count is the count Alex retyped after a stop before the write)
+//             (7b.1 s7, option B: count is the count Alex retyped after a stop before the write; 2.rp1: with a count
+//             on a resend link, the preview's link.resend_of, switchboard_resend_run_link instead)
 //   /deploy-count  { token, fingerprint, desktop }           -> switchboard_consume_run_link (deploy_count, 7b.1 s8:
 //             a logic data operation's first request; Approve is its second, Start)
 //   /check-results { token, fingerprint, desktop }           -> switchboard_consume_run_link (check_results, 7b.1 s7:
@@ -150,7 +151,13 @@ async function handleUser(route: string, req: Request, deps: Deps): Promise<Resp
     // none); the preview says which, so a pretend resend's line starts SIMULATION. It was hard-coded false.
     const preview = await call("switchboard_run_preview", { p_token: token });
     if (preview.error) return refusal(preview.error);
-    const res = await call("switchboard_retry_run", { p_token: token, p_fingerprint: fingerprint, p_desktop: desktop, p_count: count });
+    // 2.rp1 (contract revision 19): a count goes to the resend link's own Approve, switchboard_resend_run_link, when
+    // the preview says this is a resend link; anywhere else switchboard_retry_run gets it, and refuses it.
+    const p = preview.data;
+    const resendLink = isObject(p) && isObject(p.link) && typeof (p.link as Record<string, unknown>).resend_of === "string";
+    const res = resendLink && count !== null
+      ? await call("switchboard_resend_run_link", { p_token: token, p_fingerprint: fingerprint, p_desktop: desktop, p_count: count })
+      : await call("switchboard_retry_run", { p_token: token, p_fingerprint: fingerprint, p_desktop: desktop, p_count: count });
     if (res.error) return refusal(res.error);
     const out = res.data as { link_id: string };
     const simulated = simulationOf(preview.data);

@@ -107,13 +107,17 @@ export function liveRunSource(token, preview, deps = {}) {
       // 7b.1 s7 (contract 7): a logic run's Check results run, kept apart from the link's own run.
       check_results: preview.check_results ?? null,
       // 7b.1 s8: and its Deploy and count run, the first of its three.
-      deploy_count: preview.deploy_count ?? null }),
+      deploy_count: preview.deploy_count ?? null,
+      // 2.rp1 (contract revision 19): a resend link's stop, and when the stopped run was resent on a link of its own.
+      resend: typeof preview.link?.resend_of === 'string' ? preview.resend ?? { action_id: preview.link.resend_of, outcome: null, current: false } : null,
+      resent_at: preview.resent_at ?? null }),
     // The page asks at open, on Check again and at the click (Q9); the click sends the newest answer.
     checkDesktop: async () => { desktop = await ask(); return desktop; },
     approve: async () => ({ sent: true, ...(await call('approve', { ...clickBody(), count: approveCount(preview) })) }),
     rerun: async () => ({ sent: true, rerun: true, ...(await call('rerun', clickBody())) }),
     resend: async () => ({ sent: true, resent: true, ...(await call('resend', clickBody())) }),
-    // 7b.1 s7: option B (contract 6), the count Alex typed, which switchboard_retry_run checks against the fresh count.
+    // 7b.1 s7: option B (contract 6), the count Alex typed. 2.rp1: typed on a resend link only; the run pages function
+    // sends it to switchboard_resend_run_link, which checks it against the fresh count.
     retryCount: async (count) => ({ sent: true, resent: true, ...(await call('resend', { ...clickBody(), count })) }),
     // Contract 7: the logic run's first and third requests.
     deployCount: async () => ({ sent: true, deploy_count: true, ...(await call('deploy-count', clickBody())) }),

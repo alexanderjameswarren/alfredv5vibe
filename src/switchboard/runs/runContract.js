@@ -507,6 +507,11 @@ export function afterApproveLines(r) {
     lines.push(codes.has('save_backup')
       ? 'Back to Alfred: the counts, pass or fail for each step, and one sample record, held for at most 24 hours. The backup stays on your PC.'
       : 'Back to Alfred: pass or fail for each step.');
+  } else if (r?.page === 'dataop' && r.resend_shown) {
+    // s18d: a resend link (resendShown). The module refuses a sent count that isn't the stop's fresh count before any
+    // org, then its type_count asks for that same count in the terminal (switchboard sb/lib/sfrun.mjs, write.mjs).
+    lines.push(`A terminal window on your desktop runs the checks before the write again, then asks you to type the count you typed here, ${n(r.counts?.total ?? r.counts?.expected)}. Anything else stops it with nothing changed.`);
+    lines.push('Back to Alfred: the counts and pass or fail for each step. The run\'s results are saved on your PC and in Alfred.');
   } else if (r?.page === 'dataop' || r?.page === 'undo') {
     lines.push(r.page === 'undo'
       ? 'A terminal window on your desktop runs the checks before the write, lists any records skipped, then asks you to type the exact count left. Anything else stops it with nothing changed.'
@@ -1239,7 +1244,7 @@ export function manifestView(r) {
   return [
     ...m.reads.map((x) => `Reads in ${x.org}: ${x.what}`),
     ...m.writes.map((x) => `Writes in ${x.org}: ${x.what}`),
-    ...(counts.length ? [`Known before you approve: ${counts.join('; ')}`] : []),
+    ...(counts.length ? [`Known before you ${r.resend_shown ? 'send' : 'approve'}: ${counts.join('; ')}`] : []),
     `On your PC: ${m.pc.files.join(', ')}${m.pc.file_of_rows ? `; the file of rows read from ${m.pc.file_of_rows}` : ''}`,
     `To Alfred: ${m.alfred.join('; ')}`,
     m.identity_line,
@@ -1329,8 +1334,11 @@ export function whereTopLevel(where) {
   }
   return out;
 }
-const OWN_CLAUSE = /(^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY)([^A-Za-z0-9_]|$)/i;
-/** The first SELECT, FROM, LIMIT or ORDER BY a WHERE clause has of its own, upper-cased, or null. */
+// 2.rp1 (contract 1 and 14, revisions 12 and 13): every clause SOQL puts after the WHERE, and WITH. The queue
+// function's switchboard_where_own_clause takes the same words.
+const OWN_CLAUSE = /(^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY|OFFSET|GROUP\s+BY|HAVING|FOR\s+(?:UPDATE|VIEW|REFERENCE)|UPDATE\s+(?:TRACKING|VIEWSTAT)|WITH)([^A-Za-z0-9_]|$)/i;
+export const OWN_CLAUSE_WORDS = 'SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH';
+/** The first clause word (OWN_CLAUSE_WORDS) a WHERE clause has of its own, upper-cased, one space, or null. */
 export const whereOwnClause = (where) => {
   const m = OWN_CLAUSE.exec(whereTopLevel(where));
   return m ? m[2].toUpperCase().replace(/\s+/g, ' ') : null;
@@ -1351,7 +1359,7 @@ function selectionProblems(r) {
     else if (s.where.length > WHERE_MAX) out.push(`Fix selected_by.where: at most ${n(WHERE_MAX)} characters (it has ${n(s.where.length)}).`);
     else {
       const own = whereOwnClause(s.where);
-      if (own) out.push(`Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has ${own}); the code adds them.`);
+      if (own) out.push(`Fix selected_by.where: no ${OWN_CLAUSE_WORDS} of its own (it has ${own}); only the condition goes here, the code adds the rest.`);
     }
   }
   if (s.kind === 'ids') {
@@ -2177,7 +2185,10 @@ export function reviewQuestionLine(id, question) {
  *   skipped  [{kind, count}]: kind short text, count a count; one row each (s32, item d)
  *   job, input, class_kept  a logic run's batch job {batches_done, batches, errors}, ids or search, and {name, why} (s40, O36)
  *   id_file, remove  a logic write's Id file (deleted, left, none), a removal page's {removed, test_count, id_file} (s40b)
- * Counts and names only, never field values. Null when there is nothing to show.
+ *   stopped.fresh, stopped.left_out  a stop before the write's fresh count (7b.1 s7) and (2.rp1, Q52) every record a
+ *            resend won't write, [{Id, kind, changed_by, changed_at}] ([] when absent or malformed)
+ *   resend   (2.rp1, Q42) a resend's own outcome {backup_retaken, count, left_out}
+ * Counts, Ids and names only, never field values. Null when there is nothing to show.
  */
 export function outcomeView(outcome) {
   if (!isPlain(outcome)) return null;
@@ -2200,8 +2211,14 @@ export function outcomeView(outcome) {
   // 7b.1 s7 (contract 6, option B): a stop before the write, with the fresh count and whether it is inside the tolerance.
   const f = s && isPlain(s.fresh) ? s.fresh : null;
   const fresh = f && count(f.count) !== null && typeof f.inside_tolerance === 'boolean' ? { count: f.count, inside_tolerance: f.inside_tolerance } : null;
-  const stopped = s && (count(s.already_changed) !== null || saved.length || next || byStep || fresh)
-    ? { already_changed: count(s.already_changed), saved_on_pc: saved, next, by_step: byStep, fresh } : null;
+  // 2.rp1 (contract 6, Q52): every record the resend won't write, with who changed it and when; drawn whole or not at all.
+  const leftOut = s && leftOutProblem(s.left_out) === null ? s.left_out.map(leftOutRow) : [];
+  const stopped = s && (count(s.already_changed) !== null || saved.length || next || byStep || fresh || leftOut.length)
+    ? { already_changed: count(s.already_changed), saved_on_pc: saved, next, by_step: byStep, fresh, left_out: leftOut } : null;
+  // 2.rp1 (contract 6, Q42): a resend's own outcome, {backup_retaken, count, left_out}.
+  const rs = isPlain(outcome.resend) ? outcome.resend : null;
+  const resend = rs && resendResultProblem(rs) === null
+    ? { backup_retaken: rs.backup_retaken, count: rs.count, left_out: rs.left_out.map(leftOutRow) } : null;
   const skipped = (Array.isArray(outcome.skipped) ? outcome.skipped : [])
     .filter((k) => isPlain(k) && short(k.kind) && count(k.count) !== null)
     .map((k) => ({ kind: k.kind, count: k.count }));
@@ -2220,20 +2237,109 @@ export function outcomeView(outcome) {
   // s43b: and what find_kept_class found already gone (263), empty when the run didn't say.
   const remove = rm && removeResultProblem(rm) === null
     ? { removed: [...rm.removed], already_gone: [...(rm.already_gone ?? [])], test_count: rm.test_count, id_file: rm.id_file } : null;
-  if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept && !idFile && !remove) return null;
-  return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept, id_file: idFile, remove };
+  if (changed === null && !ordered.length && !stopped && !skipped.length && !job && !input && !classKept && !idFile && !remove && !resend) return null;
+  return { changed, rows: ordered, stopped, skipped, job, input, class_kept: classKept, id_file: idFile, remove, resend };
+}
+
+/** 2.rp1 (contract 6, Q52): the kinds of record a resend leaves out, and the most a list may hold. */
+export const LEFT_OUT_KINDS = ['gone', 'edited', 'new', 'unknown'];
+export const LEFT_OUT_MAX = 10_000;
+const LEFT_OUT_KEYS = ['Id', 'kind', 'changed_by', 'changed_at'];
+const SF_RECORD_ID = /^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$/;
+// s18c (Alex): Z, +HH:MM, or Salesforce's +HHMM (2026-11-23T14:02:11.000+0000).
+const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})$/;
+/**
+ * 2.rp1 (contract 6, Q52): why a left-out list can't be kept, or null. A list of at most LEFT_OUT_MAX records, each
+ * exactly {Id (a Salesforce Id), kind (LEFT_OUT_KINDS), changed_by (a name or a User Id, 1 to 120 characters),
+ * changed_at (an ISO time)}. The runner refuses a report that breaks it; the page draws only a list that keeps it.
+ */
+export function leftOutProblem(list, where = 'left_out') {
+  if (!Array.isArray(list) || list.length > LEFT_OUT_MAX) return `${where} must be a list of at most ${n(LEFT_OUT_MAX)} records.`;
+  const i = list.findIndex((x) => !isPlain(x) || Object.keys(x).some((k) => !LEFT_OUT_KEYS.includes(k))
+    || typeof x.Id !== 'string' || !SF_RECORD_ID.test(x.Id) || !LEFT_OUT_KINDS.includes(x.kind)
+    || typeof x.changed_by !== 'string' || !x.changed_by.trim() || x.changed_by.length > 120
+    || typeof x.changed_at !== 'string' || !ISO_AT.test(x.changed_at) || Number.isNaN(Date.parse(x.changed_at)));
+  return i < 0 ? null
+    : `${where}[${i}] must be {Id (a 15 or 18 character Salesforce Id), kind (gone, edited, new or unknown), changed_by (a name or a User Id, 1 to 120 characters), changed_at (an ISO time)}.`;
+}
+/**
+ * s18c (cold review): changed_at in the strict ES form every browser parses: milliseconds as 3 digits and the offset
+ * as +HH:MM, so Salesforce's .000+0000 (which V8 reads and Safari may not) shows as a time, not raw text.
+ */
+export function isoStrict(at) {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:?\d{2})$/.exec(at);
+  if (!m) return at;
+  const ms = m[2] ? `.${m[2].padEnd(3, '0').slice(0, 3)}` : '';
+  const off = m[3] === 'Z' ? 'Z' : `${m[3].slice(0, 3)}:${m[3].slice(-2)}`;
+  return `${m[1]}${ms}${off}`;
+}
+const leftOutRow = (x) => ({ ...x, changed_at: isoStrict(x.changed_at) });
+/** 2.rp1 (contract 6, Q42): why a resend's outcome {backup_retaken, count, left_out} can't be kept, or null. */
+export function resendResultProblem(r, where = 'resend') {
+  if (!isPlain(r) || Object.keys(r).some((k) => !['backup_retaken', 'count', 'left_out'].includes(k))
+      || typeof r.backup_retaken !== 'boolean' || !checkCount(r.count)) {
+    return `${where} must be {backup_retaken (true or false), count (the count it was sent at, a whole number), left_out (the records it left out)}.`;
+  }
+  return leftOutProblem(r.left_out, `${where}.left_out`);
 }
 
 /**
- * 7b.1 s7 (contract 6, option B): the fresh count a data operation's stop before the write reported, when this page
- * may take a retyped count for it (switchboard_retry_run): {count, inside_tolerance}, else null. Only on a data
- * operation whose run ended and changed nothing, and while its checks are in date.
+ * 7b.1 s7 (contract 6): the fresh count a data operation's stop before the write reported: {count, inside_tolerance},
+ * else null. Only on a data operation whose run ended and changed nothing, and while its checks are in date. 2.rp1
+ * (contract revision 19): the stopped run's page no longer takes the count; it says a resend link takes it.
  */
 export function freshRetry(r, run, outcome, now = Date.now()) {
   if (r?.page !== 'dataop' || !runEnd(run) || pageExpired(r, now)) return null;
   const s = outcomeView(outcome)?.stopped;
   if (!s?.fresh || (s.already_changed !== null && s.already_changed !== 0)) return null;
   return s.fresh;
+}
+
+/**
+ * 2.rp1 (contract revision 19): a resend link's stop, from the preview's resend {action_id, outcome, current}:
+ * {count, inside_tolerance, left_out, current}, or null when it is no resend link or its stop isn't one that may be
+ * resent. current is false once another run replaced that stop (switchboard_resend_stop), and then nothing is offered.
+ */
+export function resendStop(resend) {
+  if (!isPlain(resend)) return null;
+  const s = outcomeView(resend.outcome)?.stopped;
+  if (!s?.fresh || (s.already_changed !== null && s.already_changed !== 0)) return null;
+  return { ...s.fresh, left_out: s.left_out, current: resend.current === true };
+}
+
+/**
+ * s18d: a resend link's request as its page shows it: every count is the stop's fresh count, not the approved one, so
+ * the page never says the count Alex must not type. counts, the manifest's records count and the type_count and write
+ * steps' words take it (the module's own resend words wait on 2.sw7); resend_shown makes "Known before you send" and
+ * "After you send". Display only: the page's checks and its fingerprint use the stored request.
+ */
+export function resendShown(r, count) {
+  if (!isPlain(r) || !checkCount(count)) return r;
+  // The number on its own: not inside a longer one ("145", "1,450", "3.45", "10:45", "tix-45a"), though a comma or a
+  // full stop may follow it ("count, 45, in", "the count, 45."). Both total and expected, when they differ.
+  const olds = [...new Set([r.counts?.total, r.counts?.expected].filter(Number.isInteger))];
+  const at = olds.length ? new RegExp(`(?<![\\w.:-]|\\d,)(?:${olds.map(n).join('|')})(?![\\w:-]|[.,]\\d)`, 'g') : null;
+  const swap = (t) => (at && typeof t === 'string' ? t.replace(at, n(count)) : t);
+  const counts = isPlain(r.counts) ? { ...r.counts, expected: count, ...(r.counts.total !== undefined ? { total: count } : {}) } : r.counts;
+  const m = isPlain(r.manifest) ? r.manifest : null;
+  const manifest = m ? { ...m,
+    ...(isPlain(m.counts) && m.counts.records !== undefined ? { counts: { ...m.counts, records: count } } : {}),
+    ...(Array.isArray(m.steps) ? { steps: m.steps.map((s) => (isPlain(s) && ['type_count', 'write'].includes(s.code) ? { ...s, text: swap(s.text) } : s)) } : {}) } : r.manifest;
+  // The headline names the count too ("UPDATES 45 LIVE GIFTS"); the selection's own words (the Ids listed) stay.
+  return { ...r, headline: swap(r.headline), counts, manifest, resend_shown: true };
+}
+
+/**
+ * 2.rp1 (hub m65): why a stop before the write stopped, in neutral words, inside the tolerance or not: some records
+ * changed after the pre-check, so the count no longer matches (never who changed them; the list, when there is one,
+ * says that, and comes after this), then the fresh count against the tolerance.
+ */
+export const STOP_CHANGED = 'Some records changed after the pre-check, so the count no longer matches.';
+export function stopReason(fresh, leftOut) {
+  if (!fresh) return null;
+  const found = `The checks found ${n(fresh.count)} ${fresh.count === 1 ? 'record' : 'records'} now, ${fresh.inside_tolerance ? 'inside' : 'OUTSIDE'} the failure tolerance.`;
+  const listed = Array.isArray(leftOut) && leftOut.length ? ' They are listed below.' : '';
+  return `${STOP_CHANGED}${listed} ${found}`;
 }
 
 /**
