@@ -102,7 +102,9 @@ const precheck = (over = {}) => ({
   // 7b.1 s6 (contract 1, 2, 5): values under operation.values, the Ids inline, and the rehearsal's TEST records.
   operation: { kind: 'update', object: 'Gift', values: { one: { fields: { Campaign__c: 'Spring 2026' } } } },
   selected_by: { kind: 'ids', text: '45 Ids listed by diagnosis', ids: ['a0B000000000001AAA', 'a0B000000000002'] },
-  rehearsal: { test_records: "SELECT Id FROM Gift WHERE Name LIKE 'TEST-%'", expect: { key_field: 'Name', pick: ['TEST-1'], skip: ['TEST-2'] } },
+  // Contract 5 (revision 22): one entry, for the operation's object, whichever the test names.
+  rehearsal: ((o) => ({ test_records: [{ object: o, soql: `SELECT Id, Name FROM ${o} WHERE Name LIKE 'TEST-%'` }], expect: { key_field: 'Name', pick: ['TEST-1'], skip: ['TEST-2'] } }))(
+    typeof over.operation?.object === 'string' ? over.operation.object : 'Gift'),
   counts: { expected: 45, total: 45 },
   steps: ['count_listed', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']
     .map((code) => ({ code })),
@@ -315,21 +317,56 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
         .toEqual(['Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.']);
       const h = precheck().rehearsal;
       const setup = [{ insert: { object: 'actblue__Data__c', file: 'fake.csv', sha256: 'c'.repeat(64) } }];
-      expect(rp(precheck({ rehearsal: { ...h, setup } }))).toEqual([]);
-      expect(rp(precheck({ rehearsal: { ...h, expect: { key_field: 'AB_Number__c', pick: ['TEST-Q8D-REH-1'], skip: [] } } }))).toEqual([]);
+      const ab = { object: 'actblue__Data__c', soql: 'SELECT Id FROM actblue__Data__c' };
+      const withAb = [...h.test_records, ab];
+      expect(rp(precheck({ rehearsal: { ...h, setup, test_records: withAb } }))).toEqual([]);
+      expect(rp(precheck({ rehearsal: { test_records: [{ object: 'Gift', soql: 'SELECT Id, AB_Number__c FROM Gift' }],
+        expect: { key_field: 'AB_Number__c', pick: ['TEST-Q8D-REH-1'], skip: [] } } }))).toEqual([]);
       expect(rp(precheck({ rehearsal: { ...h, extra: 1 } }))).toEqual(['Fix rehearsal: {setup?, test_records, expect}, nothing else.']);
-      expect(rp(precheck({ rehearsal: { ...h, test_records: 'Name = 1' } })))
-        .toEqual(['Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.']);
+      // s21b (revision 22, Q2): the single SELECT is refused, with no legacy branch; so is any list not one per object.
+      const tl = ['Fix rehearsal.test_records: a list of {object, soql}, one entry per object, no object twice.'];
+      for (const t of ["SELECT Id FROM Gift WHERE Name LIKE 'TEST-%'", 'Name = 1', [], [{ object: 'Gift' }], [{ object: 'bad name', soql: 'SELECT Id FROM x' }],
+        [{ ...h.test_records[0], extra: 1 }], [h.test_records[0], { ...h.test_records[0], object: 'gift' }], ['SELECT Id FROM Gift']]) {
+        expect(rp(precheck({ rehearsal: { ...h, test_records: t } }))).toEqual(tl);
+      }
+      // Each soql a SELECT that includes Id, FROM its entry's object (brackets and line breaks read as the database reads them).
+      for (const soql of ['SELECT Name FROM Gift', 'SELECT Id FROM Account', 'Id FROM Gift', 'SELECT Id', 'SELECT Ids, Name FROM Gift', 'SELECT Id FROMGift',
+        // Review (s21b): a no-break space is not white space, as in the database.
+        'SELECT Id, Name FROM Gift']) {
+        expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql }] } })))
+          .toEqual(['Fix rehearsal.test_records[0]: soql must be a SELECT that includes Id, FROM Gift.']);
+      }
+      for (const soql of ["select  name ,\n ID from gift where Name like 'TEST-%'", 'SELECT Id, Name, (SELECT Id FROM Children__r) FROM Gift']) {
+        expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql }] } }))).toEqual([]);
+      }
+      // An entry for the operation's object and every set-up step's object.
+      expect(rp(precheck({ rehearsal: { ...h, test_records: [ab] } })))
+        .toEqual(['Add rehearsal.test_records: an entry for Gift; the operation\'s object and every set-up step\'s object need one.']);
+      expect(rp(precheck({ rehearsal: { ...h, setup } })))
+        .toEqual(['Add rehearsal.test_records: an entry for actblue__Data__c; the operation\'s object and every set-up step\'s object need one.']);
+      // The key field in the operation object's SELECT only.
+      expect(rp(precheck({ rehearsal: { ...h, test_records: [{ object: 'Gift', soql: 'SELECT Id FROM Gift' }] } })))
+        .toEqual(['Fix rehearsal.test_records: the Gift entry\'s SELECT must include the key field Name.']);
       const ex = ['Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.'];
       for (const e of [{ key_field: 'Name', pick: [], skip: [] }, { key_field: 'bad name', pick: ['a'], skip: [] }, { key_field: 'Name', pick: [''], skip: [] },
         { key_field: 'Name', pick: ['a'] }, { key_field: 'Name', pick: ['a'], skip: [], extra: 1 }]) {
         expect(rp(precheck({ rehearsal: { ...h, expect: e } }))).toEqual(ex);
       }
-      const st = ['Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).'];
-      for (const s of [[], Array(11).fill(setup[0]), [{ update: setup[0].insert }], [{ insert: { object: 'A', file: 'f' } }], [{ insert: { ...setup[0].insert, x: 1 } }]]) {
-        expect(rp(precheck({ rehearsal: { ...h, setup: s } }))).toEqual(st);
+      // Q58: each key value once, across pick and skip together, compared as text.
+      for (const e of [{ key_field: 'Name', pick: ['a', 'a'], skip: [] }, { key_field: 'Name', pick: ['a'], skip: ['a'] }, { key_field: 'Name', pick: [1], skip: ['1'] }]) {
+        expect(rp(precheck({ rehearsal: { ...h, expect: e } }))).toEqual(['Fix rehearsal.expect: each key value once, across pick and skip together.']);
       }
-      expect(rp(precheck({ rehearsal: { ...h, setup: Array(10).fill(setup[0]) } }))).toEqual([]);
+      const st = ['Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}}: file a bare file name (no folder), sha256 64 lower-case hex.'];
+      for (const s of [[], Array(11).fill(setup[0]), [{ update: setup[0].insert }], [{ insert: { object: 'A', file: 'f' } }], [{ insert: { ...setup[0].insert, x: 1 } }],
+        [{ insert: { ...setup[0].insert, file: 'data-ops/x/fake.csv' } }], [{ insert: { ...setup[0].insert, file: 'a\\fake.csv' } }], [{ insert: { ...setup[0].insert, file: '..fake.csv' } }]]) {
+        expect(rp(precheck({ rehearsal: { ...h, setup: s, test_records: withAb } }))).toEqual(st);
+      }
+      expect(rp(precheck({ rehearsal: { ...h, setup: Array(10).fill(setup[0]), test_records: withAb } }))).toEqual([]);
+      // Refused for now: set-up on a logic run, and set-up with keep_test_records.
+      expect(rp(precheck({ operation: { kind: 'logic', object: 'Gift' }, rehearsal: { ...h, setup, test_records: withAb } })))
+        .toContain('Leave rehearsal.setup out of a logic run: set-up is not taken on a logic run yet.');
+      expect(rp(precheck({ keep_test_records: true, rehearsal: { ...h, setup, test_records: withAb } })))
+        .toContain('Leave rehearsal.setup out, or keep_test_records: set-up and kept TEST records are not taken together yet.');
     });
     test('batch_size is a logic run\'s only', () => {
       expect(rp(dataop({ batch_size: { size: 1, why: 'w' } }))).toEqual(['Leave batch_size out: only a logic run has a batch size.']);
@@ -389,6 +426,31 @@ describe('s50 (6.pg2b): request.manifest, the module\'s step texts and what the 
     expect(requestProblems(whole(precheck()))).toEqual([]);
     expect(requestProblems(precheck())[0]).toMatch(/^Add manifest: run `sb manifest <request\.json>`/);
     expect(requestProblems(precheck(), { manifest: false })).toEqual([]);
+  });
+  test('s21b (contract 5, revision 22): manifest.setup {layers}, only and always with a set-up, each step 1 to n once', () => {
+    const S = { insert: { object: 'Gift', file: 'g.csv', sha256: 'c'.repeat(64) } };
+    const withSetup = (n) => precheck({ rehearsal: { ...precheck().rehearsal, setup: Array(n).fill(S) } });
+    const three = withSetup(3);
+    const at = (r, setup) => manifestProblems({ ...r, manifest: { ...simManifest(r), setup } });
+    for (const layers of [[[1, 2, 3]], [[1], [2], [3]], [[2], [1, 3]]]) expect(at(three, { layers })).toEqual([]);
+    expect(manifestProblems(whole(three))).toEqual([]);
+    const bad = [/^Fix manifest: setup must be \{layers: \[\[step numbers\], \.\.\.\]\}: non-empty layers, each step 1 to 3 exactly once;/];
+    for (const s of [undefined, {}, { layers: [] }, { layers: [[1, 2]] }, { layers: [[1, 2, 2, 3]] }, { layers: [[1, 2], []] }, { layers: [[0, 1, 2]] },
+      { layers: [[1, 2, 4]] }, { layers: [[1, 2, 3.5]] }, { layers: [['1', 2, 3]] }, { layers: [[1, 2, 3]], extra: 1 }, { layers: [1, 2, 3] }]) {
+      const p = at(three, s);
+      expect(p).toHaveLength(1);
+      expect(p[0]).toMatch(bad[0]);
+    }
+    // Without a set-up the manifest is unchanged, and a setup in it is refused.
+    expect(at(precheck(), { layers: [[1]] })).toEqual([expect.stringMatching(/^Fix manifest: leave out setup: only a request with rehearsal\.setup has one;/)]);
+    // The same rule for a correction's base_manifest and a data operation's rerun_manifest.
+    const c = { ...three, page: 'correction', base_steps: three.steps, steps: [{ code: 'create_test' }] };
+    expect(manifestProblems(whole(c))).toEqual([]);
+    const w = whole(c);
+    expect(manifestProblems({ ...w, base_manifest: { ...w.base_manifest, setup: undefined } })[0]).toMatch(/^Fix base_manifest: setup must be/);
+    const d = whole(dataop({ rehearsal: three.rehearsal }));
+    expect(manifestProblems(d)).toEqual([]);
+    expect(manifestProblems({ ...d, rerun_manifest: { ...d.rerun_manifest, setup: { layers: [[1]] } } })[0]).toMatch(/^Fix rerun_manifest: setup must be/);
   });
   test('the share\'s refusal list, one sentence each', () => {
     const r = precheck();
@@ -1347,7 +1409,7 @@ describe("s39 (data runs' w24): the undo page's \"What changes\", by the kind of
 describe('s40 (O31 to O40): a logic run, by a temporary batch class', () => {
   const NOW = Date.parse('2026-11-28T12:00:00Z');
   // 7b.1 s6: simulation.js's scenarios still use the old shapes, which s7 moves; until then these tests convert them.
-  const REH = { test_records: "SELECT Id FROM Gift__c WHERE Name LIKE 'TEST-%'", expect: { key_field: 'Name', pick: ['TEST-1'], skip: [] } };
+  const REH = { test_records: [{ object: 'Gift__c', soql: "SELECT Id, Name FROM Gift__c WHERE Name LIKE 'TEST-%'" }], expect: { key_field: 'Name', pick: ['TEST-1'], skip: [] } };
   const to7b = (req) => {
     const x = JSON.parse(JSON.stringify(req));
     const o = x.operation ?? {};
@@ -1665,11 +1727,14 @@ describe('7b.1 s7: what a run page shows of contract sections 1 to 8', () => {
     expect(checkView(dataop({ operation: { kind: 'delete', object: 'Gift' } }))).toBeNull();
   });
   test('rehearsalView: set-up steps, the TEST records query and expect', () => {
-    expect(rehearsalView(precheck({ rehearsal: { setup: [{ insert: { object: 'Account', file: 'a.csv', sha256: H } }], test_records: 'SELECT Id FROM Gift',
+    const tr = [{ object: 'Gift', soql: 'SELECT Id, Name FROM Gift' }, { object: 'Account', soql: 'SELECT Id FROM Account' }];
+    expect(rehearsalView(precheck({ rehearsal: { setup: [{ insert: { object: 'Account', file: 'a.csv', sha256: H } }], test_records: tr,
       expect: { key_field: 'Name', pick: ['T1', 2], skip: [] } } }))).toEqual({ setup: [{ object: 'Account', file: 'a.csv', sha256: H }],
-      test_records: 'SELECT Id FROM Gift', key_field: 'Name', pick: ['T1', '2'], skip: [] });
+      test_records: tr, key_field: 'Name', pick: ['T1', '2'], skip: [] });
     expect(rehearsalView(precheck()).setup).toEqual([]);
     expect(rehearsalView(precheck({ rehearsal: { test_records: 'x', expect: {} } }))).toBeNull();
+    // s21b (revision 22): the single SELECT no longer draws.
+    expect(rehearsalView(precheck({ rehearsal: { ...precheck().rehearsal, test_records: 'SELECT Id, Name FROM Gift' } }))).toBeNull();
     expect(rehearsalView(precheck({ page: 'undo' }))).toBeNull();
   });
   const logic = (over = {}) => precheck({

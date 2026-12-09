@@ -1003,6 +1003,100 @@ the hub's shape and 2.sw7.
 - Hub m67: docs/7b-run-contract.md is now one line; the contract lives only in the Project doc claude/7b-run-contract.md.
 - M2 (s21 to s23: s17 items 6 and 8) waits on the hub's revision 22 of contract section 5 (2.sw3's shape).
 
+## s21 (sb3_runpages-w4p-s21-k8pz): M2a plan, read only (hub m69: M2a now, M2b Q50/Q57 after)
+
+M1 is in main (a9f89dd). M2a is the queue's side of 2.sw3, revision 22 of section 5.
+1. Where the rehearsal, keep_test_records and the manifest are checked today:
+   - DB switchboard_run_request_shape_problem (live from 273): rehearsal {setup?, test_records, expect};
+     test_records a string SELECT (273:1047); expect key_field, pick, skip, values not checked for duplicates; setup
+     1 to 10 {insert: {object, file, sha256}}, file any text. Called by switchboard_queue_run_request (270:668) and
+     switchboard_correct_run_request (270:1521, as the base page). Both are live from 270.
+   - DB queue (270): keep_test_records (270:611-636). The data operation's rehearsal must equal its pre-check's
+     (270:1205, jsonb_strip_nulls compare): shape-blind, unchanged. The manifest isn't checked in the database
+     (270:1329-1334: "their shape is the tool's").
+   - runContract.js: rehearsalShapeProblems (1460-1477), the same rules; keep_test_records (1715-1720, 1824);
+     manifestShapeProblems (1126-1168): MANIFEST_KEYS has no setup, so any manifest.setup is "leave out setup";
+     rehearsalView (1519-1526) and RunPage.jsx:195-217 draw test_records as one SELECT.
+   - The mcp tool (switchboard-runs.ts:122, 174, 205) runs requestProblems and manifestProblems first;
+     mcp/index.ts:3672 describes the rehearsal. The runner bundles runContract but checks only kept_test_records
+     (core.ts:1125-1142, M2b). simulation.js:191 and 566 use the string shape.
+2. Changes: the shape function's rehearsal section and runContract's rehearsalShapeProblems get revision 22's rules
+   (list, one per object, operation.object present, SELECT ... Id ... FROM that object, unique pick/skip, bare set-up
+   file name, no set-up on a logic run or with keep_test_records); manifestShapeProblems adds setup {layers} only
+   with rehearsal.setup: a non-empty list of non-empty lists of whole numbers, 1 to setup's length, each once; refused
+   without set-up. The same rule for rerun_manifest and base_manifest. Page and simulation show a list.
+3. tA1 to tA3: the words match runContract run in the mcp tool (rehearsalShapeProblems' string test, and
+   manifestShapeProblems' "leave out setup"), so no request row was written. The exact refusal needs the helper's
+   report (its run tag), which I didn't have.
+4. Old string-shape data: a pre-check queued before M2a whose data operation is queued after would be refused,
+   since the data operation carries the string unchanged; so would a correction of it, or a "Run the pre-check and
+   rehearsal again". Whether any such live request exists needs a read of switchboard_run_requests (not run: no SQL).
+5. Tests: new 8_rehearsal_shape_test.sql; tests 2 (fixtures 43, 57) and 7 (fixture 34) use the string shape on
+   pre-checks and would fail after M2a; runContract.test.js, simulation.test.js, RunPage.test.jsx,
+   switchboard-runs.test.mjs:99, mcp index.test.mjs. h6v's tests 10 to 18 also use it (another thread's, history).
+
+## s21b (sb3_runpages-w4p-s21b-t3wq): M2a built (contract 5, revision 22; hub m72), not queued, not deployed
+
+- runContract.js: testRecordsSelect (brackets dropped, white space one space, "select <fields> from <Object>");
+  rehearsalShapeProblems in the database's order: keys; setup (1 to 10, bare file name, hex sha256); set-up on a
+  logic run; set-up with keep_test_records; test_records a list (one per object, case ignored); the first entry not
+  a SELECT with Id FROM its object; a missing entry (operation's object, then each set-up step's, once the set-up is
+  whole); the key field in the operation object's SELECT; expect; Q58 (compared as text). The string is refused.
+  setupLayersOk, and manifestShapeProblems takes setup {layers} only with rehearsal.setup (each step once), on
+  manifest, rerun_manifest and base_manifest. Assumption: a request with set-up needs manifest.setup in a whole
+  manifest (simManifest gives one step per layer).
+- RunPage.jsx: "The TEST records it made, by object:", one row per object with its SELECT.
+- simulation.js: list fixtures; precheck-rehearsal-setup now donors then gifts, two layers; the logic-writes
+  scenario lost its set-up (refused on a logic run); delete_test says "queries find"; keep_test one wording.
+- mcp/index.ts: the REHEARSAL paragraph in revision 22's words.
+- _pending_sb3_runpages-w4p_rehearsal_shape.sql: shape_problem only, 273's body with section 5 replaced; md5 guard
+  placeholder TO-BE-MEASURED-AT-s22 (fails on purpose until filled); grants, comment, smoke check, conformance.
+- Test 8 (every rule, accepted and refused, the queue's words, comment, grants, conformance); tests 2 (fixtures, a4,
+  a6, r_setup_11's words) and 7 (fixture, case p) on the list shape.
+- Not touched: h6v's tests under supabase/tests/sb3_pages-h6v/ (10, 11, 12, 13, 14, 15, 17, 18) use the string
+  shape and will fail after M2a: the hub's to route.
+- Cold review (17:34:29 to 17:39:13): 6 findings. Fixed: ASCII-only white space and lower case in JS and SQL (a
+  no-break space case in both tests), the mcp key-field wording. Noted: Q58 with exponent numbers (migration
+  comment); old string-shape requests (a read in s22); h6v's tests (above).
+
+## s22 (sb3_runpages-w4p-s22-n5rb): M2a's database step begun (hub m74 gave the slot), the read queued
+
+- Drift: origin/main is a9f89dd, already this branch's HEAD; nothing since 273 touches shape_problem, queue, correct
+  or switchboard_run_requests. No re-plan.
+- Claimed (all free): db:fn:switchboard_run_request_shape_problem, db:deploy, and h6v's eight tests (10, 11, 12, 13,
+  14, 15, 17, 18 under supabase/tests/sb3_pages-h6v/; the hub gave them to this thread).
+- The read, queued with --test from a scratchpad file (no repo file in scope, as at s19): action
+  f9985067-e260-4bab-bd9f-545ae2dc1fa7. It returns shape_problem's live md5 and every request with a string
+  test_records (id, project_code, page, created_at, simulation) and their count. The hub expects only
+  helper_runs-m6t's ten finished requests of Dec 7 and 8; anything else stops for Alex.
+
+## s22b (sb3_runpages-w4p-s22b-w9gc): 274 written and queued, with tests 8, 2 and 7
+
+- The read (run 5286313b): md5 9bd183a818ad8a5de70a7668c03c2812; 10 string-shape requests, all helper_runs-m6t,
+  finished (hub m74). number-migration gave 274 (db:migration:274 claimed).
+- supabase/migrations/274_rehearsal_shape.sql: the _pending_ file with the md5 in its guard and 274 in its header,
+  nothing else; the _pending_ file deleted; test 8's header names 274.
+- h6v's eight tests: not changed, not queued. None has a rehearsal block or rehearsal.test_records (s21's count
+  matched keep_test_records, kept_test_records and predicted.test_records). They use pre-7b shapes
+  (operation.field/value; logic with fields, no writes or batch_size) that 270 already refuses, so they need more
+  than the list form: the hub's to decide.
+- Queued, in run order: 274 3b3df2a0-5556-46fc-a45b-872c316ef353; test 8 18f84896-6d9c-449b-b0b2-c19bebda5471;
+  test 2 2c7221a7-1750-416b-a231-7f62ee9cd49a; test 7 2b2c8cf1-8c6e-4ad3-817c-e5f9b1b73cca.
+- Cold review (07:30:52 to 07:34:11): nothing blocking; the h6v claims confirmed file by file. Open, not fixed (274
+  unchanged): runContract.js trims each SELECT field with JS trim(), which drops a no-break space that 274's btrim
+  keeps, so "SELECT Id<NBSP>, Name" passes the page and is refused by the queue (fails safe; runContract.js is not
+  in s22b's scope: a later step). Noted: non-ASCII lower case (negligible); the queue runner's one-transaction
+  behaviour, which 273's guard already relied on.
+
+## s22c (sb3_runpages-w4p-s22c-d4hx): M2a deployed
+
+- 274 applied (run 4ee28137: guard matched, smoke check passed, CONFORMANT); tests 8 51/51 (652709f8), 2 87/87
+  (e1d7e9b1), 7 44/44 (26b48595).
+- origin/main (a9f89dd) is in this branch. Deployed, in order: mcp (--no-verify-jwt), then switchboard-runner; both
+  "Deployed Functions." Conformance: CONFORMANT, all 123 non-exempt public tables.
+- Still open for a later step: runContract.js's field trim and the no-break space (s22b review); h6v's eight stale
+  tests (hub to retire or rewrite).
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -1044,30 +1138,39 @@ the hub's shape and 2.sw7.
 | s19b (to the report) | 16:50:46 | 16:59:12 | 8m 26s |
 | s19c (to the report) | 17:01:53 | 17:03:11 | 1m 18s |
 | s20 (to the report) | 17:05:21 | 17:05:50 | 0m 29s |
+| s21 (to the report) | 17:11:58 | 17:13:31 | 1m 33s |
+| s21b (to the report) | 17:20:55 | 17:40:28 | 19m 33s |
+| s22 (to the report) | 07:21:15 | 07:25:56 | 4m 41s |
+| s22b (to the report) | 07:28:37 | 07:34:11 | 5m 34s |
+| s22c (to the report) | 07:44:05 | 07:44:43 | 0m 38s |
 
 ## Next step's scope
 
-WAITING ON THE HUB: s21 starts only once the hub sends revision 22 of contract section 5 (2.sw3's rehearsal shape) and
-the per-object kept_test_records shape (s17 items 6 and 8); the delete page's steps also wait on 2.sw7.
+s23 (2.rp1): M2a's Checkpoint. Alex runs gitcom, then gitpush Checkpoint in this worktree, with these uncommitted
+paths (git status at s22c; the _pending_ file was never committed, so git doesn't show it and it isn't named):
+docs/progress-sb3_runpages-w4p.md
+src/switchboard/runs/RunPage.jsx
+src/switchboard/runs/RunPage.test.jsx
+src/switchboard/runs/runContract.js
+src/switchboard/runs/runContract.test.js
+src/switchboard/runs/simulation.js
+supabase/functions/_shared/tools/switchboard-runs.test.mjs
+supabase/functions/mcp/index.test.mjs
+supabase/functions/mcp/index.ts
+supabase/migrations/274_rehearsal_shape.sql
+supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql
+supabase/tests/sb3_runpages-w4p/7_resend_link_test.sql
+supabase/tests/sb3_runpages-w4p/8_rehearsal_shape_test.sql
 
-s21 (2.rp1): M2's build side, read-only plan first if revision 22 changes s17's items 6 or 8. First, `claims.cmd
-status`: the s19 db: claims, db:deploy and db:migration:273 should be gone after s20's Checkpoint; release any still held.
-- Item 6 (Q50/Q57): drop keep_test_records as required for an ok true, pass false, failed_check rehearsal (259's rule and
-  runner core.ts), and per-object kept sets, children first, with the delete page's sums (retry_run, consume).
-- Item 8 (2.sw3, Q58): rehearsal.test_records as [{object, soql}] and unique expect pick/skip values, in
-  switchboard_run_request_shape_problem and runContract.
-- New SQL under supabase/migrations/_pending_sb3_runpages-w4p_kept_sets.sql with its test
-  supabase/tests/sb3_runpages-w4p/8_kept_sets_test.sql; not queued (s22 numbers, queues and deploys; s23 Checkpoint).
+The Checkpoint releases db:fn:switchboard_run_request_shape_problem, db:deploy and db:migration:274; the next step
+checks with `claims.cmd status` and releases any still held.
 
-- create: supabase/migrations/_pending_sb3_runpages-w4p_kept_sets.sql, supabase/tests/sb3_runpages-w4p/8_kept_sets_test.sql
-- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs,
-  src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx,
-  src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js,
-  docs/progress-sb3_runpages-w4p.md
+- create: nothing
+- update: docs/progress-sb3_runpages-w4p.md
 - delete: nothing
 - deploy: nothing
 - SQL: none
-- Estimated run: 30m (to be confirmed against revision 22)
+- Estimated run: 5m
 
 (Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
 (checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:

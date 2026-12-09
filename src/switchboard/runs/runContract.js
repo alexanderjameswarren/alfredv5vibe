@@ -1119,6 +1119,13 @@ const onlyKeys = (o, keys) => isPlain(o) && Object.keys(o).every((k) => keys.inc
 const orgsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length
   && a.every((o, i) => onlyKeys(o, ['alias', 'role', 'org_type']) && o.alias === b[i]?.alias && o.role === b[i]?.role && o.org_type === b[i]?.org_type);
 
+/** manifest.setup's layers: a non-empty list of non-empty lists, every step 1 to n exactly once. */
+export function setupLayersOk(s, n) {
+  if (!onlyKeys(s, ['layers']) || !Array.isArray(s.layers) || !s.layers.length) return false;
+  if (s.layers.some((l) => !Array.isArray(l) || !l.length || l.some((x) => !Number.isInteger(x) || x < 1 || x > n))) return false;
+  const all = s.layers.flat();
+  return all.length === n && new Set(all).size === n;
+}
 /**
  * Why `m` isn't a version 1 manifest of request `r` (the share's refusal list), one sentence each; [] when it is.
  * `key` names it in the sentences: manifest, rerun_manifest or base_manifest.
@@ -1128,8 +1135,14 @@ export function manifestShapeProblems(m, r, key = 'manifest') {
   if (!isPlain(m)) return [`Add ${key}: ${SB_MANIFEST} request.${key}; the page shows the steps and what the run reads and writes from it. ${NO_LINK}`];
   const out = [];
   if (m.version !== 1) out.push(fix('version must be 1'));
-  const extra = Object.keys(m).filter((k) => !MANIFEST_KEYS.includes(k));
-  if (extra.length) out.push(fix(`leave out ${extra.join(', ')}: version 1 has only ${MANIFEST_KEYS.join(', ')}`));
+  const extra = Object.keys(m).filter((k) => !MANIFEST_KEYS.includes(k) && k !== 'setup');
+  if (extra.length) out.push(fix(`leave out ${extra.join(', ')}: version 1 has only ${MANIFEST_KEYS.join(', ')}, and setup with a set-up`));
+  // Contract 5 (revision 22): setup {layers: [[step numbers], ...]}, only and always when the request has set-up.
+  const steps = Array.isArray(r?.rehearsal?.setup) ? r.rehearsal.setup.length : 0;
+  if (!steps && m.setup !== undefined) out.push(fix('leave out setup: only a request with rehearsal.setup has one'));
+  else if (steps && !setupLayersOk(m.setup, steps)) {
+    out.push(fix(`setup must be {layers: [[step numbers], ...]}: non-empty layers, each step 1 to ${steps} exactly once`));
+  }
   if (!orgsEqual(m.orgs, r?.orgs)) out.push(fix("orgs must be the request's orgs, {alias, role, org_type}, in the same order"));
   if (!text(m.identity_line)) out.push(fix('identity_line must be the line shown before step 1'));
   const want = (Array.isArray(r?.steps) ? r.steps : []).map((s) => s?.code);
@@ -1448,7 +1461,7 @@ function runPartsProblems(r) {
     out.push('Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.');
   } else if (h === undefined && ['precheck', 'correction'].includes(r.page) && codes.includes('rehearse_operation')) {
     out.push('Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.');
-  } else if (h !== undefined) out.push(...rehearsalShapeProblems(h));
+  } else if (h !== undefined) out.push(...rehearsalShapeProblems(h, r));
   return out;
 }
 
@@ -1456,22 +1469,72 @@ function runPartsProblems(r) {
 const checkOk = (c) => isPlain(c) && ((c.mode === 'read_back' && Object.keys(c).length === 1)
   || (c.mode === 'separate' && Object.keys(c).every((k) => ['mode', 'query', 'reason'].includes(k)) && isSelect(c.query) && whyText(c.reason)));
 
-/** Contract 5: the rehearsal's own problems, {setup?, test_records, expect}. */
-function rehearsalShapeProblems(h) {
+/** A set-up file: a bare file name in the client repo's data-ops/<project code>/ folder (no slash, backslash or ..). */
+// White space as the database's [ \t\n\r\f\v] reads it (ASCII only), and ASCII lower case, so lengths keep.
+const SQL_SPACE = /[ \t\n\r\f\v]+/g;
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const bareFile = (f) => typeof f === 'string' && /[^ \t\n\r\f\v]/.test(f) && !/[\\/]/.test(f) && !f.includes('..');
+/**
+ * Contract 5 (revision 22): a test_records SOQL read as switchboard_run_request_shape_problem reads it. Brackets
+ * (subqueries) are dropped, white space made one space; then "select <fields> from <Object>". Returns the field list
+ * (lower case) and the object, or null.
+ */
+export function testRecordsSelect(soql) {
+  if (typeof soql !== 'string') return null;
+  let s = soql;
+  for (let prev = null; prev !== s;) { prev = s; s = s.replace(/\([^()]*\)/g, ''); }
+  const n = s.replace(SQL_SPACE, ' ').replace(/^ | $/g, '');
+  const l = asciiLower(n);
+  const at = l.indexOf(' from ');
+  if (!l.startsWith('select ') || at < 7) return null;
+  const m = /^([A-Za-z][A-Za-z0-9_]*)( |$)/.exec(n.slice(at + 6));
+  if (!m) return null;
+  return { fields: l.slice(7, at).split(',').map((f) => f.trim()), object: m[1] };
+}
+/**
+ * Contract 5 (revision 22): the rehearsal's own problems, {setup?, test_records, expect}, in
+ * switchboard_run_request_shape_problem's words and order (it returns the first).
+ */
+function rehearsalShapeProblems(h, r = {}) {
   if (!isPlain(h) || Object.keys(h).some((k) => !['setup', 'test_records', 'expect'].includes(k))) return ['Fix rehearsal: {setup?, test_records, expect}, nothing else.'];
   const out = [];
-  if (!(typeof h.test_records === 'string' && /^\s*select\s/i.test(h.test_records))) out.push('Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.');
+  const st = h.setup;
+  const setupBad = st !== undefined && (!Array.isArray(st) || !st.length || st.length > SETUP_STEPS_MAX || st.some((x) => !isPlain(x) || Object.keys(x).join() !== 'insert'
+    || !isPlain(x.insert) || Object.keys(x.insert).some((k) => !['object', 'file', 'sha256'].includes(k)) || typeof x.insert.object !== 'string'
+    || !API_NAME.test(x.insert.object) || !bareFile(x.insert.file) || typeof x.insert.sha256 !== 'string' || !FILE_SHA256.test(x.insert.sha256)));
+  if (setupBad) {
+    out.push(`Fix rehearsal.setup: 1 to ${SETUP_STEPS_MAX} steps, each {insert: {object, file, sha256}}: file a bare file name (no folder), sha256 64 lower-case hex.`);
+  }
+  if (st !== undefined && r.operation?.kind === 'logic') out.push('Leave rehearsal.setup out of a logic run: set-up is not taken on a logic run yet.');
+  if (st !== undefined && r.keep_test_records !== undefined) out.push('Leave rehearsal.setup out, or keep_test_records: set-up and kept TEST records are not taken together yet.');
+  const t = h.test_records;
+  const objs = Array.isArray(t) ? t.map((x) => (isPlain(x) && typeof x.object === 'string' ? x.object.toLowerCase() : null)) : [];
+  if (!Array.isArray(t) || !t.length || t.some((x) => !isPlain(x) || Object.keys(x).some((k) => !['object', 'soql'].includes(k))
+    || typeof x.object !== 'string' || !API_NAME.test(x.object) || typeof x.soql !== 'string') || new Set(objs).size !== objs.length) {
+    out.push('Fix rehearsal.test_records: a list of {object, soql}, one entry per object, no object twice.');
+  } else {
+    const bad = t.findIndex((x) => { const q = testRecordsSelect(x.soql); return !q || q.object.toLowerCase() !== x.object.toLowerCase() || !q.fields.includes('id'); });
+    if (bad >= 0) out.push(`Fix rehearsal.test_records[${bad}]: soql must be a SELECT that includes Id, FROM ${t[bad].object}.`);
+    // A set-up's objects count only once the set-up itself is whole.
+    const need = [r.operation?.object, ...(st !== undefined && !setupBad ? st.map((x) => x.insert.object) : [])].filter((o) => typeof o === 'string' && o);
+    const missing = need.find((o) => !objs.includes(o.toLowerCase()));
+    if (missing) out.push(`Add rehearsal.test_records: an entry for ${missing}; the operation's object and every set-up step's object need one.`);
+    const key = h.expect?.key_field;
+    const own = t.find((x) => typeof r.operation?.object === 'string' && x.object.toLowerCase() === r.operation.object.toLowerCase());
+    const ownQ = own && testRecordsSelect(own.soql);
+    if (bad < 0 && ownQ && typeof key === 'string' && API_NAME.test(key) && !ownQ.fields.includes(key.toLowerCase())) {
+      out.push(`Fix rehearsal.test_records: the ${own.object} entry's SELECT must include the key field ${key}.`);
+    }
+  }
   const e = h.expect;
   const vals = (xs) => Array.isArray(xs) && xs.every((x) => (typeof x === 'string' && x.trim() !== '') || Number.isFinite(x));
   if (!isPlain(e) || Object.keys(e).some((k) => !['key_field', 'pick', 'skip'].includes(k)) || typeof e.key_field !== 'string' || !API_NAME.test(e.key_field)
     || !vals(e.pick) || !vals(e.skip) || e.pick.length + e.skip.length < 1) {
     out.push('Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.');
-  }
-  const st = h.setup;
-  if (st !== undefined && (!Array.isArray(st) || !st.length || st.length > SETUP_STEPS_MAX || st.some((x) => !isPlain(x) || Object.keys(x).join() !== 'insert'
-    || !isPlain(x.insert) || Object.keys(x.insert).some((k) => !['object', 'file', 'sha256'].includes(k)) || typeof x.insert.object !== 'string'
-    || !API_NAME.test(x.insert.object) || !text(x.insert.file) || typeof x.insert.sha256 !== 'string' || !FILE_SHA256.test(x.insert.sha256)))) {
-    out.push(`Fix rehearsal.setup: 1 to ${SETUP_STEPS_MAX} steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).`);
+  } else {
+    // Q58: each key value once, across pick and skip together (compared as text, as the database does).
+    const all = [...e.pick, ...e.skip].map(String);
+    if (new Set(all).size !== all.length) out.push('Fix rehearsal.expect: each key value once, across pick and skip together.');
   }
   return out;
 }
@@ -1515,13 +1578,14 @@ export function checkView(r) {
   return r.check.mode === 'read_back' ? { mode: 'read_back', default: false } : { mode: 'separate', query: r.check.query, reason: r.check.reason.trim() };
 }
 
-/** Contract 5: {setup: [{object, file, sha256}], test_records, key_field, pick, skip}. */
+/** Contract 5 (revision 22): {setup: [{object, file, sha256}], test_records: [{object, soql}], key_field, pick, skip}. */
 export function rehearsalView(r) {
   const h = r?.rehearsal;
-  if (!WRITE_PAGES.includes(r?.page) || h === undefined || rehearsalShapeProblems(h).length) return null;
+  if (!WRITE_PAGES.includes(r?.page) || h === undefined || rehearsalShapeProblems(h, r).length) return null;
   return {
     setup: (h.setup ?? []).map((s) => ({ object: s.insert.object, file: s.insert.file, sha256: s.insert.sha256 })),
-    test_records: h.test_records, key_field: h.expect.key_field, pick: h.expect.pick.map(String), skip: h.expect.skip.map(String),
+    test_records: h.test_records.map((t) => ({ object: t.object, soql: t.soql })),
+    key_field: h.expect.key_field, pick: h.expect.pick.map(String), skip: h.expect.skip.map(String),
   };
 }
 

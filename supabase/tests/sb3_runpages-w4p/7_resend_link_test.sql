@@ -31,7 +31,7 @@ declare
     "operation": {"kind": "update", "object": "Gift__c", "values": {"one": {"fields": {"Campaign__c": "Spring"}}}},
     "selected_by": {"kind": "soql", "text": "Open gifts.", "where": "Status__c = 'Open'"},
     "counts": {"expected": 45, "total": 45},
-    "rehearsal": {"test_records": "SELECT Id FROM Gift__c WHERE Name LIKE 'TEST-%'", "expect": {"key_field": "Name", "pick": ["TEST-1"], "skip": ["TEST-2"]}},
+    "rehearsal": {"test_records": [{"object": "Gift__c", "soql": "SELECT Id, Name FROM Gift__c WHERE Name LIKE 'TEST-%'"}], "expect": {"key_field": "Name", "pick": ["TEST-1"], "skip": ["TEST-2"]}},
     "steps": [{"code": "count_filter"}, {"code": "login_can_change"}, {"code": "list_automation"}, {"code": "save_backup"},
               {"code": "create_test"}, {"code": "rehearse_operation"}, {"code": "rehearse_undo"}, {"code": "delete_test"}]}$j$;
   c_word  constant text := 'Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own (it has %s); only the condition goes here, the code adds the rest.';
@@ -98,7 +98,10 @@ begin
     -- ---- p. a correction that changes a per_row values file needs a new pre-check ----
     v_req := c_pre || jsonb_build_object('run_tag', 'w4p-rp1-test-s3-ab12', 'selected_by', '{"kind": "file", "text": "40 rows."}'::jsonb,
       'operation', jsonb_build_object('kind', 'update', 'object', 'actblue__Data__c', 'values', jsonb_build_object('per_row',
-        jsonb_build_object('file', 'rows.csv', 'columns', '["Id", "actblue__opportunityid__c"]'::jsonb, 'sha256', c_sha))));
+        jsonb_build_object('file', 'rows.csv', 'columns', '["Id", "actblue__opportunityid__c"]'::jsonb, 'sha256', c_sha))),
+      -- s21b (contract 5, revision 22): test_records names the operation's object.
+      'rehearsal', jsonb_build_object('test_records', jsonb_build_array(jsonb_build_object('object', 'actblue__Data__c',
+        'soql', 'SELECT Id, Name FROM actblue__Data__c WHERE Name LIKE ''TEST-%''')), 'expect', c_pre->'rehearsal'->'expect'));
     v_reply := public.switchboard_queue_run_request(v_req);
     v_pre := (v_reply->>'request_id')::uuid;
     v_req := jsonb_set(v_req, '{operation,values,per_row,sha256}', to_jsonb(repeat('cd', 32)));

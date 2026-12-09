@@ -39,9 +39,10 @@ const SIM_TEXTS = {
   rehearse_undo: () => 'Run the standard undo and confirm each one is back.',
   delete_test: (r) => (r.operation?.kind === 'delete'
     ? "Delete any TEST record still live (for a filter, the 1 that doesn't match) and confirm none is; the rest stay in the sandbox's recycle bin until Salesforce empties it."
-    : setupInserts(r).length ? 'Delete everything the TEST-records query finds, children before parents, and confirm none is left.'
+    : setupInserts(r).length ? 'Delete everything the TEST-records queries find, children before parents, and confirm none is left.'
       : 'Delete the TEST records.'),
-  keep_test: (r) => (setupInserts(r).length ? 'Keep everything the TEST-records query finds in the sandbox for later.' : 'Keep the TEST records in the sandbox for later.'),
+  // s21b (revision 22): set-up and keep_test_records are refused together, so keep_test has one wording.
+  keep_test: () => 'Keep the TEST records in the sandbox for later.',
   // 7b.1 s8 (contract 7): a logic data operation's three requests, in plain words.
   validate_class: (r) => `Validate ${r.operation?.class?.name ?? 'the class'} and its test class against production, running the named tests; nothing is deployed yet.`,
   deploy_class: () => 'Deploy the class and its test class, each file taken at the reviewed commit, never from the working copy.',
@@ -158,6 +159,9 @@ export function simManifest(r) {
     pc: { files: [...(codes.includes('save_backup') ? ['backup.csv'] : []), 'results.json'], file_of_rows: r.operation?.file ? `C:\\Users\\you\\Switchboard\\files\\${r.operation.file}` : null },
     alfred: ['the counts and pass or fail of each step', ...(codes.includes('save_backup') ? ['one sample record (its fields named in the window), kept 24 hours'] : []),
       'where it stopped and why, if it stops (names and counts only)'],
+    // Contract 5 (revision 22): the set-up's layers, one step per layer (a step's rows may name the step before).
+    ...(Array.isArray(r.rehearsal?.setup) && r.rehearsal.setup.length
+      ? { setup: { layers: r.rehearsal.setup.map((_, i) => [i + 1]) } } : {}),
   };
 }
 /** A scenario's request with its manifests: its own; a data operation's rerun_manifest; a correction's base_manifest. */
@@ -188,7 +192,8 @@ const FILTER_TEXT = "Source__c = 'Spring import', created before 20 November 202
 const soqlQueries = (where) => [{ label: RECORDS_QUERY, soql: `SELECT Id, Campaign__c FROM Gift__c\nWHERE ${where}` }];
 /** Contract 5: how the rehearsal finds its TEST records, and which of them the selection must pick and skip. */
 const REHEARSAL = {
-  test_records: "SELECT Id, Name, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'",
+  // Contract 5 (revision 22): one {object, soql} per object.
+  test_records: [{ object: 'Gift__c', soql: "SELECT Id, Name, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'" }],
   expect: { key_field: 'Name', pick: ['TEST-1', 'TEST-2'], skip: ['TEST-3'] },
 };
 const VALUES_ONE = (fields) => ({ one: { fields } });
@@ -554,8 +559,9 @@ export const SCENARIOS = {
     }),
   },
   // 7b.1 s7 (contract 5): a rehearsal that inserts its own TEST records first, then names which the WHERE picks and skips.
+  // s21b (revision 22): test_records one SELECT per object; the manifest's set-up in two layers, donors then gifts.
   'precheck-rehearsal-setup': {
-    title: 'Pre-check and rehearsal: the rehearsal sets up its TEST records, and says which the WHERE must pick and skip',
+    title: 'Pre-check and rehearsal: the rehearsal sets up TEST donors then gifts (two layers), finds them by object, and says which the WHERE must pick and skip',
     build: () => ({
       request: base({
         page: 'precheck', version: 1, orgs: [PROD, SANDBOX],
@@ -563,7 +569,10 @@ export const SCENARIOS = {
         selected_by: { kind: 'soql', text: FILTER_TEXT, where: FILTER_WHERE },
         rehearsal: {
           setup: [{ insert: { object: 'Account', file: 'test-donors.csv', sha256: hash(5) } }, { insert: { object: 'Gift__c', file: 'test-gifts.csv', sha256: hash(6) } }],
-          test_records: "SELECT Id, Name, Source__c, CreatedDate, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'",
+          test_records: [
+            { object: 'Gift__c', soql: "SELECT Id, Name, Source__c, CreatedDate, Campaign__c FROM Gift__c WHERE Name LIKE 'TEST-%'" },
+            { object: 'Account', soql: "SELECT Id, Name FROM Account WHERE Name LIKE 'TEST-%'" },
+          ],
           expect: { key_field: 'Name', pick: ['TEST-1', 'TEST-2'], skip: ['TEST-3 (created after the cutoff)', 'TEST-4 (has a campaign)'] },
         },
         steps: codes(PRECHECK_FILTER_STEPS), evidence: [],
@@ -909,8 +918,8 @@ export const SCENARIOS = {
       return { request: { ...s.request,
         operation: LOGIC_OPERATION('ids', [...LOGIC_WRITES, { object: 'Payment_Allocation__c', operation: 'insert', fields: ['Gift__c', 'Amount__c'] },
           { object: 'Pledge_Reminder__c', operation: 'delete' }]),
-        // 7b.1 s8 (items b, c): the set-up inserts donors (Account) and gifts; the triggers build the reminders.
-        rehearsal: { ...REHEARSAL, setup: [{ insert: { object: 'Account', file: 'test-donors.csv', sha256: hash(5) } }, { insert: { object: 'Gift__c', file: 'test-gifts.csv', sha256: hash(6) } }] },
+        // s21b (contract 5, revision 22): set-up isn't taken on a logic run yet, so this rehearsal has none.
+        rehearsal: REHEARSAL,
         batch_size: { size: 1, why: 'Each gift closes its pledge reminders in a flow that is not bulk-safe, so one gift per batch.' },
         pretend: { scenario: 'logic_precheck_writes_ok' } } };
     },

@@ -72,6 +72,10 @@ describe('the run page, on sample data', () => {
     expect(setup).toHaveTextContent('Insert Account from test-donors.csv');
     expect(setup).toHaveTextContent('Insert Gift__c from test-gifts.csv');
     expect(screen.getByTestId('run-rehearsal-test-records')).toHaveTextContent("WHERE Name LIKE 'TEST-%'");
+    // s21b (contract 5, revision 22): one line per object, the object then its SELECT.
+    const rows = screen.getAllByTestId('run-rehearsal-test-records-row');
+    expect(rows.map((x) => x.getAttribute('data-object'))).toEqual(['Gift__c', 'Account']);
+    expect(rows[1]).toHaveTextContent("AccountSELECT Id, Name FROM Account WHERE Name LIKE 'TEST-%'");
     expect(screen.getByTestId('run-rehearsal-expect')).toHaveTextContent(/Name.*TEST-1, TEST-2.*TEST-3 \(created after the cutoff\), TEST-4 \(has a campaign\)/);
     expect(screen.getAllByTestId('run-step')[0]).toHaveTextContent("Count what the filter matches now, against diagnosis's expected 45.");
   });
@@ -1699,12 +1703,18 @@ describe('7b.1 s8: the logic run in three phases (contract 7), the backup retake
     await settled('pretend-precheck-logic-writes');
     const rw = screen.getByTestId('run-reads-writes');
     expect(rw).toHaveTextContent('Reads in example-prod: Gift__c, Payment_Allocation__c and Pledge_Reminder__c records');
-    expect(rw).toHaveTextContent('Reads in example-dev1: TEST Gift__c, Payment_Allocation__c, Pledge_Reminder__c and Account records');
-    expect(rw).toHaveTextContent('Writes in example-dev1: creates and changes TEST Gift__c, Payment_Allocation__c, Pledge_Reminder__c and Account records');
+    // s21b (contract 5, revision 22): no set-up on a logic run, so no Account here; the set-up is on precheck-rehearsal-setup.
+    expect(rw).toHaveTextContent('Reads in example-dev1: TEST Gift__c, Payment_Allocation__c and Pledge_Reminder__c records');
+    expect(rw).toHaveTextContent('Writes in example-dev1: creates and changes TEST Gift__c, Payment_Allocation__c and Pledge_Reminder__c records');
     const step = (code) => document.querySelector(`[data-code="${code}"]`);
-    expect(step('create_test')).toHaveTextContent("Insert the set-up's TEST records, in order: Account from test-donors.csv and Gift__c from test-gifts.csv");
-    expect(step('delete_test')).toHaveTextContent('Delete everything the TEST-records query finds, children before parents');
+    expect(step('create_test')).not.toHaveTextContent('set-up');
+    expect(step('delete_test')).toHaveTextContent('Delete the TEST records.');
     expect(step('check_search_count')).toBeNull();
+    cleanup();
+    await settled('precheck-rehearsal-setup');
+    expect(step('create_test')).toHaveTextContent("Insert the set-up's TEST records, in order: Account from test-donors.csv and Gift__c from test-gifts.csv");
+    expect(step('delete_test')).toHaveTextContent('Delete everything the TEST-records queries find, children before parents');
+    expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Reads in example-dev1: TEST Gift__c and Account records');
     cleanup();
     await settled('pretend-logic-deploy-passed');
     expect(screen.getByTestId('run-reads-writes')).toHaveTextContent('Writes in example-prod: updates Gift__c records');
