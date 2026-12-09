@@ -1170,6 +1170,70 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
   test 7 691e5fc4-6c89-4850-ab8e-66de082d8e52.
 - Test 9's line 2 still names the _pending_ file (a comment); test 9 was not in s26's scope: fix at s27.
 
+## s29d (sb3_runpages-w4p-s29d-h3tn): revision 25 live (hub m95)
+
+- 277 applied (CONFORMANT); tests passed: 11 49/49, 8 51/51, 2 87/87.
+- origin/main (45a484a) in HEAD; mcp deployed with --no-verify-jwt, holding db:deploy ("Deployed Functions.").
+  No runner deploy. check_platform_conformance: CONFORMANT, 123 tables.
+- Next (hub m95): an insert-only multi's kept TEST records named by operation.steps[].object, in the runner and
+  record_kept_test_records (s29b review finding 1); s30 plans it.
+
+## s29c (sb3_runpages-w4p-s29c-m8vz): 277 numbered and queued, with tests 11, 8 and 2 (hub m95)
+
+- Drift: origin/main (45a484a) is in HEAD; no migration after 276. The live function's md5 is
+  225bfd103cfe513f82d6b290deed2c84, its body has 274's section 5 comment and not revision 25's words.
+- The plan guard refused a read-only node check of 274's body md5 from the file ("undeclared update:
+  supabase/migrations/274_rehearsal_shape.sql (via code it can't read)"); not retried. The guard in 277 is the live
+  md5, so 277 runs only on the body that is live now.
+- Claimed db:fn:switchboard_run_request_shape_problem, db:deploy; number-migration gave 277 (db:migration:277).
+- Queued: 277 05741b80-7177-4068-91af-c3bb08a4d553; test 11 6e728e06-f82b-4663-babc-db156282c46d; test 8
+  592e6a14-e423-4e1b-be98-e9b7212f7d2f; test 2 10b6cb53-1774-4fc8-88ba-fbb635f03206.
+
+## s29b (sb3_runpages-w4p-s29b-r4wd): revision 25 built (hub m93), not numbered, not queued, not deployed
+
+- Rule, database and app alike: "inserting" is an insert, an upsert, or a multi whose every step is one (by s39 a
+  multi's steps are all inserts, so a multi is always inserting today). An inserting request with a rehearsal block,
+  on a pre-check, data operation or correction, is refused: "Leave rehearsal out: an insert or an upsert carries no
+  rehearsal block." "Add rehearsal" only when not inserting. A page that doesn't write keeps its own words first.
+- supabase/migrations/_pending_sb3_runpages-w4p_insert_no_rehearsal.sql: 274's function whole, plus v_ins and
+  section 5's two changes (checked with diff). Guard md5 TO-BE-MEASURED-AT-s29c. The comment keeps "section 5
+  revision 22" (test 8 looks for it) and adds revision 25. Smoke check (undone), conformance.
+- runContract.js requestProblems: the same. Sims: the dataop() helper drops REHEARSAL on insert, upsert and multi,
+  so dataop-insert, -upsert, -multi, pretend-dataop-multi-refs and the pretend pre-checks made from them carry none.
+- mcp index.ts: the REHEARSAL text says it; index.test.mjs asserts it. switchboard-runs.test.mjs: BY_FILE carries
+  no block, and a new test refuses an insert with one before the database.
+- Test 11 (new). Tests 2 and 8 unchanged: test 2's only insert case is refused in section 2 first; test 8 has none.
+
+## s29 (sb3_runpages-w4p-s29-k7qm): plan for contract revision 25 (hub m90), read only
+
+Rule: update, delete and logic pre-checks (and corrections) carry the rehearsal block, as now. An insert or
+upsert carries none, and one that has it is refused. Today the block is required by page and step
+(rehearse_operation), whatever the kind, so the helper's tB1-pre, tB2-base-pre and tB3-pre were refused.
+
+Where it is checked, and what changes:
+1. switchboard_run_request_shape_problem, section 5 (latest body 274_rehearsal_shape.sql:265-271; called by
+   switchboard_queue_run_request and switchboard_correct_run_request, which stay as they are): refuse rehearsal when
+   operation.kind is insert or upsert, on any page; "Add rehearsal" only when the kind is update, delete or logic.
+2. runContract.js requestProblems (1580-1586): the same two changes, in the same words. rehearsalShapeProblems (1621)
+   and the rehearsal view (1707, null without a block) are unchanged.
+3. The data operation's copy (270 queue, line 1205) compares the two with nulls stripped, so none against none
+   passes: no change.
+4. Runner, switchboard-runner/core.ts:1154: reads req.rehearsal.test_records, defaulting to []: no change, no deploy.
+   275's record_kept_test_records takes the operation's object without test_records: no change.
+5. mcp: index.ts:3672, the queue tool's REHEARSAL text, says the block is needed on any pre-check with
+   rehearse_operation: reword. switchboard-runs.ts imports requestProblems, so it ships in the same mcp deploy.
+6. Sims: dataop-insert and dataop-upsert (simulation.js:745-767) take the update frame's REHEARSAL (213): drop it.
+
+Proposed words: "Leave rehearsal out: an insert or an upsert carries no rehearsal block." (the hub may reword).
+Open for the hub: multi (sims 788 and 844 are all inserts; proposal: no block, as insert); a correction of an insert
+or upsert follows the same rule (proposal: yes).
+
+Files: migration supabase/migrations/277_insert_no_rehearsal.sql (built as
+_pending_sb3_runpages-w4p_insert_no_rehearsal.sql; number-migration at the database step, expected 277); test
+supabase/tests/sb3_runpages-w4p/11_insert_no_rehearsal_test.sql. Guard: switchboard_run_request_shape_problem is not
+md5-guarded today (275 and 276 guard other functions); 277 adds a guard on 274's body, TO-BE-MEASURED at the
+database step. Deploys: mcp only, after 277 is applied.
+
 ## s28b (sb3_runpages-w4p-s28b-m4ze): 276 numbered and queued, with tests 10 and 7 (hub m90)
 
 - Drift: none (origin/main 54329ce is in HEAD; nothing since 275 touches switchboard_run_preview).
@@ -1276,42 +1340,35 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
 | s27 (to the report) | 11:55:59 | 12:02:30 | 6m 31s |
 | s28 (to the report) | 12:14:58 | 12:26:14 | 11m 16s |
 | s28b (to the report) | 12:32:17 | 12:33:36 | 1m 19s |
+| s29 (to the report) | 12:40:09 | 12:42:37 | 2m 28s |
+| s29b (to the report) | 12:49:25 | 12:57:42 | 8m 17s |
+| s29c (to the report) | 13:04:38 | 13:08:12 | 3m 34s |
+| s29d (to the report) | 13:12:36 | 13:13:14 | 0m 38s |
 
 ## Next step's scope
 
-s28c: once 276 is applied and tests 10 and 7 pass, Alex runs gitpush Checkpoint with these UNCOMMITTED paths only:
+Before s30: Alex's Checkpoint for s29 with these UNCOMMITTED paths, releasing
+db:fn:switchboard_run_request_shape_problem, db:deploy and db:migration:277:
 - docs/progress-sb3_runpages-w4p.md
-- src/switchboard/runs/RunPage.test.jsx
 - src/switchboard/runs/runContract.js
 - src/switchboard/runs/runContract.test.js
 - src/switchboard/runs/simulation.js
-- src/switchboard/runs/simulation.test.js
-- supabase/migrations/276_delete_left.sql
-- supabase/tests/sb3_runpages-w4p/10_delete_left_test.sql
-Checkpoint releases db:fn:switchboard_run_preview, db:deploy and db:migration:276; then claims.cmd status.
+- supabase/functions/mcp/index.ts
+- supabase/functions/mcp/index.test.mjs
+- supabase/functions/_shared/tools/switchboard-runs.test.mjs
+- supabase/migrations/277_insert_no_rehearsal.sql
+- supabase/tests/sb3_runpages-w4p/11_insert_no_rehearsal_test.sql
 
-(Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
-(checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:
-- supabase/migrations/271_reads.sql, supabase/migrations/272_still_left_repo.sql
-- supabase/migrations/_pending_sb3_runpages-w4p_reads.sql (deleted),
-  supabase/migrations/_pending_sb3_runpages-w4p_still_left_repo.sql (deleted)
-- supabase/tests/sb3_runpages-w4p/5_reads_test.sql, supabase/tests/sb3_runpages-w4p/6_still_left_repo_test.sql
-- .claude/skills/salesforce-workflow/SKILL.md, .claude/skills/sf-diagnose/SKILL.md
-- docs/7b-run-contract.md, docs/progress-sb3_runpages-w4p.md
-- src/switchboard/ApproveFixture.jsx, ApproveFixture.test.jsx, ApprovePage.jsx, ApprovePage.test.jsx, readLabel.js,
-  readLabel.test.js; src/switchboard/runs/CodeReviewPage.test.jsx, RunPage.test.jsx, look.js, runContract.js,
-  runContract.test.js, simulation.js, simulation.test.js
-- supabase/functions/_shared/tools/switchboard.ts, switchboard.test.mjs, switchboard-runs.test.mjs;
-  supabase/functions/mcp/index.ts, index.test.mjs; supabase/functions/switchboard-run-pages/core.ts, core.test.mjs,
-  index.ts; supabase/functions/switchboard-runner/core.ts, core.test.mjs, index.ts
-
-gitcom message: "sb3_runpages-w4p 7b.1 s12c: reads by link live (271), still_left and code review repo (272),
-runner, mcp and run pages deployed; tests 5 and 6 setup fixed (s12c, s12d)". Checkpoint releases the db: claims; the next step
-checks with `claims.cmd status` and releases any still held.
+s30 (hub m95), a plan only, read only: an insert-only multi's kept TEST records are named by operation.steps[].object.
+Find every place that limits a kept set's object to operation.object or rehearsal.test_records: the runner
+(supabase/functions/switchboard-runner/core.ts, around 1150-1160, and core.test.mjs), record_kept_test_records (latest
+body 275_kept_sets.sql), kept_by_object and the kept-counts trigger (275), run_preview's test_data_sets (276), and
+runContract.js (keptByObject, the delete page) with its tests and sims. Name every file s30b touches, the _pending_
+migration and its test (12), the md5 guards, the claims and the deploys (runner; mcp only if runContract changes).
 
 - create: nothing
 - update: docs/progress-sb3_runpages-w4p.md
 - delete: nothing
-- deploy: none
+- deploy: nothing
 - SQL: none
-- Estimated run: 5m
+- Estimated run: 6m
