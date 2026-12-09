@@ -2,7 +2,7 @@ import { createElement as h } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { codeReviewProblems, requestProblems } from './runContract';
+import { codeReviewProblems, leftOutProblem, requestProblems, resendResultProblem } from './runContract';
 import { DESKTOP_ANSWERS, SCENARIOS, reviewScenarioNames, reviewSimSource, scenarioNames, simSource } from './simulation';
 import { ANSWERS, simulatedState } from './desktopCheck';
 import RunSimulation from './RunSimulation';
@@ -124,6 +124,30 @@ describe('simulation', () => {
     expect(requestProblems(page.request, { real: true })[0]).toMatch(/simulation/);
     expect(page.link_id).toMatch(/^sim-[a-z0-9-]{1,40}$/);
     expect(typeof SCENARIOS[name].title).toBe('string');
+  });
+
+  test("2.rp1: the stop and resend scenarios carry left-out lists and resend outcomes the runner would keep", async () => {
+    const now = Date.parse('2026-11-23T12:00:00Z');
+    const stop = await simSource('dataop-stopped-left-out', { now }).load();
+    expect(leftOutProblem(stop.outcome.stopped.left_out)).toBeNull();
+    expect(stop.outcome.stopped.left_out).toHaveLength(2);
+    expect(stop.resend).toBeNull();
+    const link = await simSource('dataop-resend-link', { now }).load();
+    expect(link.run).toBeNull();
+    expect(link.outcome).toBeNull();
+    expect(link.resend.current).toBe(true);
+    expect(leftOutProblem(link.resend.outcome.stopped.left_out)).toBeNull();
+    expect((await simSource('dataop-resend-link-replaced', { now }).load()).resend.current).toBe(false);
+    const done = await simSource('dataop-resend-done', { now }).load();
+    expect(resendResultProblem(done.outcome.resend)).toBeNull();
+    // s18e: the finished resend link page, with at least two kinds and one +0000 time.
+    const linkDone = await simSource('dataop-resend-link-done', { now }).load();
+    expect(resendResultProblem(linkDone.outcome.resend)).toBeNull();
+    expect(new Set(linkDone.outcome.resend.left_out.map((r) => r.kind)).size).toBeGreaterThanOrEqual(2);
+    expect(linkDone.outcome.resend.left_out.some((r) => r.changed_at.endsWith('+0000'))).toBe(true);
+    expect(typeof (await simSource('dataop-stopped-resent', { now }).load()).resent_at).toBe('string');
+    // A resend link's count goes back with the reply, as the real source's does.
+    expect(await simSource('dataop-resend-link', { now }).retryCount(43)).toEqual(expect.objectContaining({ sent: true, resent: true, count: 43 }));
   });
 
   test('s40: the logic scenarios are pretend runs, each on its own scenario name, and touch nothing', async () => {

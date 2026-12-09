@@ -13,6 +13,7 @@ import {
   precheckCodes, moduleRefusal, isRerunRow, rerunRunRow, ownManifestProblems,
   selectionView, valuesView, checkView, rehearsalView, writesView, batchScopeLine, freshRetry, checkResultsOffer, checkResultsFound,
   runRetriedLine, runCheckResultsLine, runDeployCountLine, undoScopeLine,
+  LEFT_OUT_KINDS, LEFT_OUT_MAX, leftOutProblem, isoStrict, resendShown, resendResultProblem, resendStop, stopReason,
 } from './runContract';
 import { simManifest, withManifests } from './simulation';
 import { BUTTON, RunShell, SECOND_BUTTON, localTime } from './look';
@@ -43,24 +44,24 @@ describe('outcomeView (s17): only the named parts, a missing or malformed part l
       changed: 3,
       rows: [{ label: 'A', before: 3, goal: 0, after: 0, knock_on: false }, { label: 'B', before: null, goal: 'none', after: null, knock_on: false },
         { label: 'K', before: 0, goal: 1, after: 1, knock_on: true }],
-      stopped: { already_changed: 2, saved_on_pc: ['backup.csv'], next: null, by_step: null, fresh: null },
+      stopped: { already_changed: 2, saved_on_pc: ['backup.csv'], next: null, by_step: null, fresh: null, left_out: [] },
       skipped: [],
-      job: null, input: null, class_kept: null, id_file: null, remove: null,
+      job: null, input: null, class_kept: null, id_file: null, remove: null, resend: null,
     });
   });
   test('a stop with only saved files, or only a count', () => {
-    expect(outcomeView({ stopped: { saved_on_pc: ['a.csv', 7, ''] } }).stopped).toEqual({ already_changed: null, saved_on_pc: ['a.csv'], next: null, by_step: null, fresh: null });
-    expect(outcomeView({ stopped: { already_changed: 0 } }).stopped).toEqual({ already_changed: 0, saved_on_pc: [], next: null, by_step: null, fresh: null });
+    expect(outcomeView({ stopped: { saved_on_pc: ['a.csv', 7, ''] } }).stopped).toEqual({ already_changed: null, saved_on_pc: ['a.csv'], next: null, by_step: null, fresh: null, left_out: [] });
+    expect(outcomeView({ stopped: { already_changed: 0 } }).stopped).toEqual({ already_changed: 0, saved_on_pc: [], next: null, by_step: null, fresh: null, left_out: [] });
   });
   test('s32 (item d): stopped.next, stopped.by_step and skipped; a malformed part is left out, never guessed', () => {
     const v = outcomeView({ stopped: { next: ' Open the check page. ', by_step: { step: 'Write', object: 'Gift__c', extra: 'x' } },
       skipped: [{ kind: 'locked', count: 2 }, { kind: 'edited', count: -1 }, { kind: '', count: 1 }, { kind: 'x'.repeat(81), count: 1 }, 'locked', { count: 3 }] });
-    expect(v.stopped).toEqual({ already_changed: null, saved_on_pc: [], next: 'Open the check page.', by_step: { step: 'Write', object: 'Gift__c' }, fresh: null });
+    expect(v.stopped).toEqual({ already_changed: null, saved_on_pc: [], next: 'Open the check page.', by_step: { step: 'Write', object: 'Gift__c' }, fresh: null, left_out: [] });
     expect(v.skipped).toEqual([{ kind: 'locked', count: 2 }]);
     // A stop with only next (it used to need already_changed or saved_on_pc), and skipped alone.
     expect(outcomeView({ stopped: { next: 'Run the undo.' } }).stopped.next).toBe('Run the undo.');
     expect(outcomeView({ skipped: [{ kind: 'locked', count: 0 }] })).toEqual({ changed: null, rows: [], stopped: null, skipped: [{ kind: 'locked', count: 0 }],
-      job: null, input: null, class_kept: null, id_file: null, remove: null });
+      job: null, input: null, class_kept: null, id_file: null, remove: null, resend: null });
     // Refused: a next over 200 characters or on two lines, a by_step missing a part or too long.
     for (const s of [{ next: 'x'.repeat(201) }, { next: 'a\nb' }, { next: 5 }, { by_step: { step: 'Write' } }, { by_step: { step: 'Write', object: 'y'.repeat(81) } }, { by_step: 'Write' }]) {
       expect(outcomeView({ stopped: s })).toBeNull();
@@ -197,16 +198,30 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
         "Note__c = 'it\\'s FROM here' AND Selected__c = true AND Fromage__c = 1",
       ]) expect(rp(soql(where))).toEqual([]);
     });
-    test('the WHERE is there, at most 90,000 characters, with no SELECT, FROM, LIMIT or ORDER BY of its own', () => {
+    test('the WHERE is there, at most 90,000 characters, with no clause of its own (OWN_CLAUSE_WORDS)', () => {
       expect(rp(soql(undefined))).toEqual(["Add selected_by.where: diagnosis's WHERE clause, as text."]);
       expect(rp(soql('  '))).toEqual(["Add selected_by.where: diagnosis's WHERE clause, as text."]);
       expect(rp(soql(`Name = '${'a'.repeat(89_990)}'`))).toEqual([]);
       expect(rp(soql('a'.repeat(90_001)))).toEqual(['Fix selected_by.where: at most 90,000 characters (it has 90,001).']);
-      const own = (x) => [`Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has ${x}); the code adds them.`];
+      const own = (x) => [`Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own (it has ${x}); only the condition goes here, the code adds the rest.`];
       expect(rp(soql('SELECT Id FROM Gift WHERE A__c = 1'))).toEqual(own('SELECT'));
       expect(rp(soql('A__c = 1 LIMIT 5'))).toEqual(own('LIMIT'));
       expect(rp(soql('A__c = 1 order  by Id'))).toEqual(own('ORDER BY'));
       expect(rp(soql('A__c = 1) FROM (x'))).toEqual(own('FROM'));
+      // 2.rp1 item 7: the rest of SOQL's clauses after the WHERE, and WITH.
+      expect(rp(soql('A__c = 1 OFFSET 10'))).toEqual(own('OFFSET'));
+      expect(rp(soql('A__c = 1 group\nby Name'))).toEqual(own('GROUP BY'));
+      expect(rp(soql('A__c = 1 HAVING COUNT(Id) > 1'))).toEqual(own('HAVING'));
+      expect(rp(soql('A__c = 1 FOR UPDATE'))).toEqual(own('FOR UPDATE'));
+      expect(rp(soql('A__c = 1 for view'))).toEqual(own('FOR VIEW'));
+      expect(rp(soql('A__c = 1 FOR REFERENCE'))).toEqual(own('FOR REFERENCE'));
+      expect(rp(soql('A__c = 1 UPDATE TRACKING'))).toEqual(own('UPDATE TRACKING'));
+      expect(rp(soql('A__c = 1 UPDATE VIEWSTAT'))).toEqual(own('UPDATE VIEWSTAT'));
+      expect(rp(soql('A__c = 1 WITH SECURITY_ENFORCED'))).toEqual(own('WITH'));
+      // A word inside a quoted value or a field name is not a clause.
+      for (const where of ["Note__c = 'with having offset'", 'With__c = 1 AND Group__c = 2 AND Offset_Days__c > 0', "Status__c = 'For Update'"]) {
+        expect(rp(soql(where))).toEqual([]);
+      }
       expect(rp(soql('A__c = 1', { text: ' ' }))).toEqual(["Add selected_by.text: why these records, in diagnosis's words."]);
     });
     test('whereTopLevel leaves out quoted strings and bracketed parts; whereOwnClause names the first clause', () => {
@@ -1686,6 +1701,98 @@ describe('7b.1 s7: what a run page shows of contract sections 1 to 8', () => {
     expect(freshRetry(r, { ...ended, finished_at: null }, out({ count: 47, inside_tolerance: true }), NOW)).toBeNull();
     expect(freshRetry({ ...r, page: 'precheck' }, ended, out({ count: 47, inside_tolerance: true }), NOW)).toBeNull();
     expect(freshRetry(r, ended, out({ count: 47, inside_tolerance: true }), Date.parse('2026-12-06T12:00:00Z'))).toBeNull();
+  });
+  describe('2.rp1: the left-out list, a resend\'s outcome, the resend link\'s stop and the stop\'s reason', () => {
+    const X = { Id: 'a0B5e00000AbCdEAA1', kind: 'edited', changed_by: 'Jo Smith', changed_at: '2026-11-23T14:02:11Z' };
+    test('leftOutProblem keeps exactly {Id, kind, changed_by, changed_at}, at most LEFT_OUT_MAX', () => {
+      expect(leftOutProblem([])).toBeNull();
+      expect(leftOutProblem([X, { ...X, Id: 'a0B5e00000AbCdE', kind: 'gone' }, { ...X, kind: 'new' }, { ...X, kind: 'unknown', changed_at: '2026-11-23T14:02:11.123+01:00' }])).toBeNull();
+      expect(LEFT_OUT_KINDS).toEqual(['gone', 'edited', 'new', 'unknown']);
+      // s18c (Alex): Salesforce's +HHMM offset as well as Z and +HH:MM; a time it can't read is still refused.
+      expect(leftOutProblem([{ ...X, changed_at: '2026-11-23T14:02:11.000+0000' }, { ...X, changed_at: '2026-11-23T14:02:11-0530' }])).toBeNull();
+      expect(Date.parse('2026-11-23T14:02:11.000+0000')).toBe(Date.parse('2026-11-23T14:02:11Z'));
+      // The page gets the strict form every browser parses (Safari may not read +0000 or 4 to 6 fraction digits).
+      expect(isoStrict('2026-11-23T14:02:11.000+0000')).toBe('2026-11-23T14:02:11.000+00:00');
+      expect(isoStrict('2026-11-23T14:02:11.123456-0530')).toBe('2026-11-23T14:02:11.123-05:30');
+      expect(isoStrict('2026-11-23T14:02:11.5Z')).toBe('2026-11-23T14:02:11.500Z');
+      expect(isoStrict('2026-11-23T14:02:11+05:30')).toBe('2026-11-23T14:02:11+05:30');
+      expect(outcomeView({ stopped: { left_out: [{ ...X, changed_at: '2026-11-23T14:02:11.000+0000' }] } }).stopped.left_out[0].changed_at)
+        .toBe('2026-11-23T14:02:11.000+00:00');
+      expect(outcomeView({ resend: { backup_retaken: true, count: 1, left_out: [{ ...X, changed_at: '2026-11-23T14:02:11+0000' }] } }).resend.left_out[0].changed_at)
+        .toBe('2026-11-23T14:02:11+00:00');
+      for (const at of ['2026-11-23T14:02:11+000', '2026-11-23T14:02:11+00:0', '2026-11-23 14:02:11+0000', '2026-13-23T14:02:11+0000']) {
+        expect(leftOutProblem([{ ...X, changed_at: at }])).toMatch(/^left_out\[0\]/);
+      }
+      expect(leftOutProblem('x')).toMatch(/^left_out must be a list of at most 10,000 records\.$/);
+      expect(leftOutProblem(new Array(LEFT_OUT_MAX + 1).fill(X))).toMatch(/at most 10,000/);
+      for (const bad of [{ ...X, Id: 'short' }, { ...X, Id: 'a0B5e00000AbCdE1' },{ ...X, kind: 'changed' }, { ...X, changed_by: ' ' }, { ...X, changed_by: 'x'.repeat(121) },
+        { ...X, changed_at: 'yesterday' }, { ...X, Name: 'Gift' }, { Id: X.Id, kind: 'gone', changed_by: 'Jo' }, null]) {
+        expect(leftOutProblem([X, bad], 'w.left_out')).toMatch(/^w\.left_out\[1\] must be \{Id/);
+      }
+    });
+    test('outcomeView draws a left-out list whole or not at all, and a resend\'s outcome', () => {
+      const stop = (leftOut) => outcomeView({ changed: 0, stopped: { already_changed: 0, fresh: { count: 43, inside_tolerance: true }, left_out: leftOut } }).stopped;
+      expect(stop([X]).left_out).toEqual([X]);
+      expect(stop([X, { ...X, Name: 'x' }]).left_out).toEqual([]);
+      expect(outcomeView({ stopped: { left_out: [X] } }).stopped.left_out).toEqual([X]);
+      expect(outcomeView({ changed: 43, resend: { backup_retaken: true, count: 43, left_out: [X] } }).resend).toEqual({ backup_retaken: true, count: 43, left_out: [X] });
+      expect(outcomeView({ resend: { backup_retaken: false, count: 43, left_out: [] } }).resend).toEqual({ backup_retaken: false, count: 43, left_out: [] });
+      for (const bad of [{ backup_retaken: 'yes', count: 43, left_out: [] }, { backup_retaken: true, count: -1, left_out: [] },
+        { backup_retaken: true, count: 43 }, { backup_retaken: true, count: 43, left_out: [], extra: 1 }]) {
+        expect(outcomeView({ resend: bad })).toBeNull();
+        expect(resendResultProblem(bad)).toMatch(/^resend/);
+      }
+      expect(resendResultProblem({ backup_retaken: true, count: 43, left_out: [X] })).toBeNull();
+    });
+    test('resendStop: a resend link\'s stop, current only while it is the request\'s stop', () => {
+      const outcome = { changed: 0, stopped: { already_changed: 0, fresh: { count: 43, inside_tolerance: false }, left_out: [X] } };
+      expect(resendStop({ action_id: 'a', outcome, current: true })).toEqual({ count: 43, inside_tolerance: false, left_out: [X], current: true });
+      expect(resendStop({ action_id: 'a', outcome, current: false }).current).toBe(false);
+      expect(resendStop({ action_id: 'a', outcome: null, current: false })).toBeNull();
+      expect(resendStop({ action_id: 'a', outcome: { stopped: { ...outcome.stopped, already_changed: 2 } }, current: true })).toBeNull();
+      expect(resendStop(null)).toBeNull();
+    });
+    test('s18d resendShown: the fresh count in counts, the manifest, the type_count and write words and the headline', () => {
+      const steps = [{ code: 'type_count', text: 'You type the count, 1,245, in the terminal.', group: 'Write' },
+        { code: 'write', text: 'Write the 1,245 records of 11,245 seen; not 1,2450.', group: 'Write' },
+        { code: 'read_back', text: 'Read back the 1,245 records.', group: 'After' }];
+      const r = { page: 'dataop', headline: 'UPDATES 1,245 LIVE GIFTS', counts: { expected: 1245, total: 1245 },
+        manifest: { counts: { records: 1245, update: 1245 }, steps } };
+      const s = resendShown(r, 1203);
+      expect(s.counts).toEqual({ expected: 1203, total: 1203 });
+      expect(s.manifest.counts).toEqual({ records: 1203, update: 1245 });
+      expect(s.manifest.steps.map((x) => x.text)).toEqual(['You type the count, 1,203, in the terminal.',
+        'Write the 1,203 records of 11,245 seen; not 1,2450.', 'Read back the 1,245 records.']);
+      expect(s.headline).toBe('UPDATES 1,203 LIVE GIFTS');
+      expect(s.resend_shown).toBe(true);
+      // The stored request is never changed, and a count that isn't one leaves it as it is.
+      expect(r.counts.total).toBe(1245);
+      expect(resendShown(r, null)).toBe(r);
+      expect(resendShown(r, -1)).toBe(r);
+      // s18d review: a number touching a letter, a hyphen, a colon or a decimal point is not the count; one ending a
+      // sentence is.
+      const t = (text) => resendShown({ counts: { total: 45 }, manifest: { steps: [{ code: 'write', text }] } }, 43).manifest.steps[0].text;
+      expect(t('Write the 45 records at 10:45, ref tix-45a, prod45, 3.45 or 45.5; the count, 45.')).toBe('Write the 43 records at 10:45, ref tix-45a, prod45, 3.45 or 45.5; the count, 43.');
+      expect(resendShown({ counts: { total: 45, expected: 44 }, headline: 'UPDATES 44 OF 45' }, 43).headline).toBe('UPDATES 43 OF 43');
+      expect(afterApproveLines(s).join(' ')).toMatch(/asks you to type the count you typed here, 1,203\./);
+      expect(afterApproveLines(r).join(' ')).toMatch(/asks you to type the count, 1,245\./);
+    });
+    test('stopReason: neutral words, naming the changed records only when the stop lists them', () => {
+      // s18e (hub m65): the neutral sentence inside and outside the tolerance, with or without a list.
+      expect(stopReason({ count: 43, inside_tolerance: true }, [X]))
+        .toBe('Some records changed after the pre-check, so the count no longer matches. They are listed below. The checks found 43 records now, inside the failure tolerance.');
+      expect(stopReason({ count: 1, inside_tolerance: false }, []))
+        .toBe('Some records changed after the pre-check, so the count no longer matches. The checks found 1 record now, OUTSIDE the failure tolerance.');
+      expect(stopReason({ count: 61, inside_tolerance: false }, [X])).toMatch(/^Some records changed after the pre-check, so the count no longer matches\. They are listed below\./);
+      expect(stopReason(null, [X])).toBeNull();
+      expect(stopReason({ count: 61, inside_tolerance: false }, [X])).not.toMatch(/diagnosis/);
+      // Cold review s18e: no list, or not an array, says nothing about a list.
+      expect(stopReason({ count: 2, inside_tolerance: true }, undefined)).not.toMatch(/listed below/);
+      expect(stopReason({ count: 2, inside_tolerance: true }, 'x')).not.toMatch(/listed below/);
+      // The resend's +0000 time reaches the page in the strict form (V8 reads +0000 anyway, so the page test can't see this).
+      expect(outcomeView({ resend: { backup_retaken: true, count: 43, left_out: [X, { ...X, kind: 'new', changed_at: '2026-11-23T14:09:02.000+0000' }] } })
+        .resend.left_out[1].changed_at).toBe('2026-11-23T14:09:02.000+00:00');
+    });
   });
   test('checkResultsOffer and checkResultsFound (contract 7)', () => {
     const r = logic({ page: 'dataop' });

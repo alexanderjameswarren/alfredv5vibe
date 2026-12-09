@@ -385,7 +385,12 @@ test("queue (7b.1 s6, contract 1): any WHERE of diagnosis's own reaches the data
   assert.equal(ok.db.calls[0][1].p_request.selected_by.where, "Status__c = 'Open' OR Account.Type = 'Donor'");
   let db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...DATAOP(), selected_by: { kind: "filter", text: "t" } } }, /the structured filter is gone/);
   assert.equal(db.calls.length, 0);
-  db = await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("A__c = 1 LIMIT 10") }, /no SELECT, FROM, LIMIT or ORDER BY of its own \(it has LIMIT\)/);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("A__c = 1 LIMIT 10") }, /no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own \(it has LIMIT\)/);
+  assert.equal(db.calls.length, 0);
+  // 2.rp1 item 7: the words after the WHERE that the old check let through.
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("A__c = 1 WITH SECURITY_ENFORCED") }, /\(it has WITH\)/);
+  assert.equal(db.calls.length, 0);
+  db = await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("A__c = 1 OFFSET 5") }, /\(it has OFFSET\)/);
   assert.equal(db.calls.length, 0);
   await refusal(m.queueSwitchboardRunRequestTool, { request: SOQL_OP("x".repeat(90_001)) }, /at most 90,000 characters \(it has 90,001\)/);
   await refusal(m.queueSwitchboardRunRequestTool, { request: { ...SOQL_OP(), check: { mode: "separate", query: "Id = 1", reason: "r" } } }, /Fix check: \{mode: read_back\}/);
@@ -472,10 +477,22 @@ test("issue: the link comes back whole; a review link names its review", async (
   const link = { link_id: REQ_ID, url: "https://alfred.example/run/" + "a".repeat(64), headline: "H", version: 1 };
   const { out, db } = await run(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID }, fakeDb({ data: link, error: null }));
   assert.deepEqual(out, link);
-  assert.deepEqual(db.calls[0], ["switchboard_issue_run_link", { p_request_id: REQ_ID, p_review_id: null }]);
+  assert.deepEqual(db.calls[0], ["switchboard_issue_run_link", { p_request_id: REQ_ID, p_review_id: null, p_resend: false }]);
   const r = await run(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, review_id: REVIEW_ID });
   assert.equal(r.db.calls[0][1].p_review_id, REVIEW_ID);
   await refusal(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, review_id: "x" }, /review_id` must be a UUID/);
+});
+
+test("2.rp1: resend true issues a resend link; never with review_id, and only true or false", async () => {
+  const link = { link_id: REQ_ID, url: "https://alfred.example/run/" + "b".repeat(64), resend: true, fresh_count: 43 };
+  const { out, db } = await run(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, resend: true }, fakeDb({ data: link, error: null }));
+  assert.deepEqual(out, link);
+  assert.deepEqual(db.calls[0], ["switchboard_issue_run_link", { p_request_id: REQ_ID, p_review_id: null, p_resend: true }]);
+  let refused = await refusal(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, review_id: REVIEW_ID, resend: true }, /a resend link is not a code review link/);
+  assert.equal(refused.calls.length, 0);
+  refused = await refusal(m.issueSwitchboardRunLinkTool, { request_id: REQ_ID, resend: "yes" }, /`resend` must be true or false/);
+  assert.equal(refused.calls.length, 0);
+  assert.ok(m.issueSwitchboardRunLinkTool.tables.reads.includes("switchboard_actions"));
 });
 
 test("record review: codeReviewProblems first (the full commit, no file text, {path, line}), then the database; Alex's side and the helper's diff refused", async () => {

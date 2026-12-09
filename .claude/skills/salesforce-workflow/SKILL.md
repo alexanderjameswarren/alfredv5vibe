@@ -5,7 +5,7 @@ description: "Runs Salesforce client work (Team IMPACT, ActBlue, any client org)
 
 # Salesforce workflow (with Switchboard)
 
-Skill version: 2026-12-06a (reads by SELECT, labelled by contract revision 5: a grouped field returns record values; field lookups by SELECT on EntityDefinition and FieldDefinition; each query at most 15,000 characters once encoded, Salesforce's limit)
+Skill version: 2026-12-08a (a stop before the write is resent on a resend link, issue_switchboard_run_link with resend true, where Alex types the fresh count; contract revision 19)
 
 Client work is real work on someone else's system. Alex cares most about the
 **code changes**: he must always be able to say exactly what changed, and nothing
@@ -570,6 +570,18 @@ a vaulted org):
 
 - One pre-check backs one data operation; a stopped count needs a fresh pre-check.
 - The checks expire 24 hours after the oldest one in use.
+
+### A stop before the write: the resend link
+
+When a data operation's run stops before its write with a fresh count and
+nothing changed (its outcome has `stopped.fresh`, `already_changed` 0), the
+stopped run's page shows the fresh count and any records changed since the
+pre-check (Id, gone/edited/new, who changed it, when), and takes no count.
+**Offer Alex a resend link:** `issue_switchboard_run_link` with `resend: true`
+on the same request. Its page shows the stop and the records the resend leaves
+out; Alex types the fresh count there and the run goes again, its checks first.
+Don't offer one after a run that changed records, or once the checks expired
+(those need a fresh pre-check). The database refuses a count anywhere else.
 - The class in the org must equal the reviewed commit.
 - Each org's Id must match orgs.json.
 - Failed rows above the tolerance (0 by default) stop the run.

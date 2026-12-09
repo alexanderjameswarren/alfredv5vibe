@@ -293,7 +293,7 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /pretend \{scenario: "<name>"\}/);
   assert.match(q.cfg.description, /interrupted\.request_id, that request's id, on a check page only/);
   // 7b.1 s6: contract sections 1 to 5, 7's request fields and 8's undo rule, in the validator's limits.
-  assert.match(q.cfg.description, /kind soql \{kind: soql, text, where\}.*at most 90,000 characters, with no SELECT, FROM, LIMIT or ORDER BY of its own/);
+  assert.match(q.cfg.description, /kind soql \{kind: soql, text, where\}.*at most 90,000 characters, with no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own/);
   assert.match(q.cfg.description, /1 to 10,000 Salesforce Ids \(15 or 18 characters, none twice\) inline, or \{kind: ids, text, ids_file: \{path, sha256, count\}\}/);
   assert.match(q.cfg.description, /The structured filter kind, selected_by\.sandbox_text and the "records" and "sandbox records" queries are gone/);
   assert.match(q.cfg.description, /one \{fields: \{Field: value\}\} \(1 to 100 fields.*null blanks the field\) or per_row \{file, columns, sha256\} \(columns Id first, then 1 to 99 fields/);
@@ -414,7 +414,11 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   }
   assert.deepEqual(Object.keys(registered.find((r) => r.name === "correct_switchboard_run_request").cfg.inputSchema).sort(),
     ["changed", "edit_kind", "request", "request_id"]);
-  assert.deepEqual(Object.keys(registered.find((r) => r.name === "issue_switchboard_run_link").cfg.inputSchema).sort(), ["request_id", "review_id"]);
+  assert.deepEqual(Object.keys(registered.find((r) => r.name === "issue_switchboard_run_link").cfg.inputSchema).sort(), ["request_id", "resend", "review_id"]);
+  // 2.rp1 (contract revision 19): Claude offers a resend link after a stop before the write; the count is typed there.
+  const il2 = registered.find((r) => r.name === "issue_switchboard_run_link").cfg.description;
+  assert.match(il2, /Resend link \(resend true\): after a data operation's run stopped before its write with a fresh count/);
+  assert.match(il2, /the stopped run's own page takes no count, and a count sent there is refused/);
   const rv = registered.find((r) => r.name === "record_switchboard_code_review");
   assert.deepEqual(Object.keys(rv.cfg.inputSchema).sort(), ["request_id", "review"]);
   assert.match(rv.cfg.description, /never send status, acks or answers/);

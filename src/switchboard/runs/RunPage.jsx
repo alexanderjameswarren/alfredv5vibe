@@ -13,7 +13,7 @@ import {
   REMOVE_CLASS_PAGE, classInputLine, classKeptLine, idFileLeftLine, predictedView, removePageOrgProblem, tempCodeLine,
   isLogic, selectionView, valuesView, checkView, rehearsalView, writesView, batchScopeLine, freshRetry, checkResultsOffer,
   checkResultsFound, runRetriedLine, runCheckResultsLine, runDeployCountLine, deployCountFound, logicPhase, backupRetakenLine, shownTotal,
-  checkResultsGone, deployCountClassLine,
+  checkResultsGone, deployCountClassLine, resendStop, stopReason, resendShown,
 } from './runContract';
 import { desktopLine, notReadyReason } from './desktopCheck';
 
@@ -431,12 +431,14 @@ function Outcome({ r, outcome, used, checkRun = null }) {
           {view.stopped.already_changed !== null && <p className="m-0 mb-1 font-medium">Stopped. Already changed: {records(view.stopped.already_changed)}</p>}
           {view.stopped.by_step && <p data-testid="run-outcome-by-step" className="m-0 mb-1">Stopped at {view.stopped.by_step.step} on {view.stopped.by_step.object}</p>}
           {view.stopped.next && <p data-testid="run-outcome-next" className="m-0 mb-1">Next: {view.stopped.next}</p>}
-          {/* 7b.1 s7 (contract 6): the fresh count the checks before the write found, and against the tolerance. */}
+          {/* 7b.1 s7 (contract 6): the fresh count the checks before the write found, and against the tolerance.
+              2.rp1 (hub m65): in neutral words, naming the changed records when the stop lists them. */}
           {view.stopped.fresh && (
-            <p data-testid="run-outcome-fresh" data-inside={view.stopped.fresh.inside_tolerance ? 'true' : 'false'} className="m-0 mb-1 font-medium">
-              Fresh count: {records(view.stopped.fresh.count)}, {view.stopped.fresh.inside_tolerance ? 'inside' : 'outside'} the failure tolerance.
+            <p data-testid="run-outcome-fresh" data-inside={view.stopped.fresh.inside_tolerance ? 'true' : 'false'} className="m-0 mb-1 font-medium break-words">
+              {stopReason(view.stopped.fresh, view.stopped.left_out)}
             </p>
           )}
+          {view.stopped.left_out.length > 0 && <LeftOut list={view.stopped.left_out} testid="run-outcome-left-out" />}
           {view.stopped.saved_on_pc.length > 0 && (
             <>
               <p className="m-0">Saved on the PC:</p>
@@ -448,7 +450,45 @@ function Outcome({ r, outcome, used, checkRun = null }) {
           )}
         </div>
       )}
+      {/* 2.rp1 (contract 6, Q42): a resend's own outcome: the count it was sent at, the backup, and what it left out. */}
+      {view.resend && (
+        <div data-testid="run-outcome-resend" data-backup-retaken={view.resend.backup_retaken ? 'true' : 'false'}>
+          <p className="m-0 mb-1 font-medium break-words">
+            Resent at count {num(view.resend.count)}. {view.resend.backup_retaken ? 'The backup was retaken just before the write.' : 'The backup was not retaken.'}
+          </p>
+          {view.resend.left_out.length > 0
+            ? <LeftOut list={view.resend.left_out} testid="run-outcome-resend-left-out" lead="Left out of the resend:" />
+            : <p className="m-0 mb-1">No record was left out.</p>}
+        </div>
+      )}
     </section>
+  );
+}
+
+/**
+ * 2.rp1 (contract 6, Q52): records a resend leaves out, each with who changed it and when. A long list scrolls in its
+ * own box so the page stays readable on a phone.
+ */
+const LEFT_OUT_WORDS = { gone: 'gone', edited: 'edited', new: 'new', unknown: 'unknown' };
+function LeftOut({ list, testid, lead = 'Changed since the pre-check, so left out:' }) {
+  return (
+    <div data-testid={testid} className="mb-2">
+      <p className="m-0 mb-1">{lead} {records(list.length)}</p>
+      <div className="max-h-72 overflow-auto border border-border rounded">
+        <table className="w-full border-collapse text-sm">
+          <thead><tr className="text-left border-b border-border"><th className="px-2 py-1 font-medium">Id</th><th className="px-2 py-1 font-medium">What</th><th className="px-2 py-1 font-medium">Changed by</th><th className="px-2 py-1 font-medium">When</th></tr></thead>
+          <tbody>
+            {list.map((x, i) => (
+              // eslint-disable-next-line react/no-array-index-key -- an Id can repeat across kinds; the order is fixed
+              <tr key={i} data-testid="run-left-out-row" data-kind={x.kind} className="border-b border-border">
+                <td className="px-2 py-1 font-mono break-all">{x.Id}</td><td className="px-2 py-1">{LEFT_OUT_WORDS[x.kind]}</td>
+                <td className="px-2 py-1 break-words">{x.changed_by}</td><td className="px-2 py-1">{localTime(x.changed_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -732,7 +772,11 @@ export default function RunPage({ source }) {
   // sb3_runpages-w4p (D10): a logic data operation (or its correction) is never offered the rerun: a new pre-check,
   // with its tests and code review, is queued from the chat instead.
   const logic = isLogic(r) && (r?.page === 'dataop' || (r?.page === 'correction' && r?.base_page === 'dataop'));
-  const offered = closed || waiting || used || rerunWaiting || (expired && (written || logic)) ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
+  // 2.rp1 (contract revision 19): a resend link's stop. Unused, the link offers only the typed count (its own Approve,
+  // switchboard_resend_run_link); consume refuses Approve on it, so the page never offers that.
+  const resendLink = loaded?.resend ?? null;
+  const resendUnused = Boolean(resendLink) && !run?.consumed_at;
+  const offered = resendUnused || closed || waiting || used || rerunWaiting || (expired && (written || logic)) ? null : expired ? 'rerun' : unpicked ? 'resend' : 'approve';
   // s16: the real source marks a write whose shown count isn't the database's; that page offers no Approve.
   const countRefused = offered === 'approve' && typeof r?.count_mismatch === 'string' ? r.count_mismatch : null;
   // s50 (spec 17.28.4): without the module's manifest the page offers no Approve, no Try again and no rerun; without
@@ -747,11 +791,20 @@ export default function RunPage({ source }) {
   const action = logicStep?.phase === 'deploy' ? 'deploy_count'
     : logicStep && (logicStep.phase === 'deploy_waiting' || logicStep.moved) ? null : mode;
   const quiet = waiting || used || rerunWaiting;
-  // 7b.1 s7: on a used link, a data operation stopped before the write takes a retyped count (option B, contract 6),
-  // and a logic data operation's ended run offers "Check results" (contract 7). Each is its own request.
+  // 7b.1 s7: a logic data operation's ended run offers "Check results" (contract 7), its own request. 2.rp1 (contract
+  // revision 19): a stop before the write is resent on a resend link, which takes the retyped count (option B); the
+  // stopped run's page says to ask Claude for one, and closes once one was used (resent_at).
   const checkRun = loaded?.check_results ?? null;
-  const retry = used && !closed && !expired ? freshRetry(r, run, loaded.outcome) : null;
-  const crOffer = used && !closed && !retry ? checkResultsOffer(r, run, loaded.outcome, checkRun) : null;
+  const stopped = used && !closed && !expired ? freshRetry(r, run, loaded.outcome) : null;
+  // Cold review s18b: once the resend records its own outcome this page has none, so resent_at alone says it.
+  const resentAt = used && typeof loaded?.resent_at === 'string' ? loaded.resent_at : null;
+  const stop = resendUnused && !closed && !expired ? resendStop(resendLink) : null;
+  // s18d: a resend link's page shows the fresh count everywhere (the stop's, or once sent its run's), never the approved
+  // one; the stored request still drives every check.
+  const resendCount = resendLink ? resendStop(resendLink)?.count ?? (Number.isInteger(run?.count) ? run.count : null) : null;
+  const shown = resendCount !== null ? resendShown(r, resendCount) : r;
+  const retry = stop?.current ? stop : null;
+  const crOffer = used && !closed && !stopped ? checkResultsOffer(r, run, loaded.outcome, checkRun) : null;
   const extra = retry ? 'retry_count' : crOffer ? 'check_results' : null;
   // One value decides both the action button and the red bar.
   const canApprove = Boolean(r) && ((Boolean(action) && !quiet) || Boolean(extra)) && ready && !sent && !cancelled;
@@ -813,7 +866,8 @@ export default function RunPage({ source }) {
     }
   });
 
-  // 7b.1 s7: option B's retyped count, or Check results. The desktop is asked once more at the click (Q9).
+  // 7b.1 s7: option B's retyped count (2.rp1: on a resend link), or Check results. The desktop is asked once more at
+  // the click (Q9).
   const runExtra = once(async () => {
     try {
       if (extra === 'retry_count' && pageExpired(r)) { setExpiredAtClick(true); return; }
@@ -862,8 +916,8 @@ export default function RunPage({ source }) {
   // A closed undo changes nothing: its banner says so, and the count sentence, "After you approve" and the desktop go.
   // In rerun mode the action is the pre-check and rehearsal: its banners, not the write's.
   // s50: a closed undo's banner is its target's, by org_type.
-  const banners = closed ? { production: null, sandbox: null, [targetWord(r)]: 'Nothing changes: this kind of run is no longer offered.' } : bannerLines(mode === 'rerun' ? rerunRequest(r) : r);
-  const sentence = closed ? null : countSentence(r);
+  const banners = closed ? { production: null, sandbox: null, [targetWord(r)]: 'Nothing changes: this kind of run is no longer offered.' } : bannerLines(mode === 'rerun' ? rerunRequest(r) : shown);
+  const sentence = closed ? null : countSentence(shown);
   // A closed undo says "Undo: not offered" in its status line; a second "Undo:" line would only repeat it.
   const undo = closed ? null : undoLine(r);
   const linkId = loaded.link_id;
@@ -873,7 +927,7 @@ export default function RunPage({ source }) {
       <OrgBanners production={banners.production} sandbox={banners.sandbox} />
       {/* data-settled: the request and the desktop's first answer are both in, so the page is drawn whole. */}
       {/* s52: a retired kind's stored headline (e.g. "RESTORES … FROM THE RECYCLE BIN") would promise a run that never comes. */}
-      <p data-testid="run-headline" data-settled={desktop ? 'true' : 'false'} className="font-bold text-dark mb-2 break-words">{closed ? 'NO LONGER OFFERED' : r.headline}</p>
+      <p data-testid="run-headline" data-settled={desktop ? 'true' : 'false'} className="font-bold text-dark mb-2 break-words">{closed ? 'NO LONGER OFFERED' : shown.headline}</p>
       <p className="text-sm text-dark">Project</p>
       <p
         className="font-mono text-dark mb-4 break-all" data-switchboard-project={r.project_code} data-switchboard-kind={marked ? 'run' : 'simulation'}
@@ -883,7 +937,7 @@ export default function RunPage({ source }) {
       <h2 data-testid="run-phase-header" className="text-xl font-bold text-dark mb-1">{PHASE_HEADERS[r.page]}</h2>
       <p data-testid="run-client-org" className="text-dark mb-4 break-words">{clientOrgLine(r)}</p>
       {sentence && <p data-testid="run-count-sentence" className="text-2xl font-bold text-dark mb-3 break-words">{sentence}</p>}
-      <ProblemBox r={r} closed={closed} />
+      <ProblemBox r={shown} closed={closed} />
       <StatusLine r={r} run={used ? run : null} closed={closed} outcome={loaded.outcome} checkRun={loaded.check_results ?? null} deployRun={deployRun} />
       <Outcome r={r} outcome={loaded.outcome} used={used} checkRun={loaded.check_results ?? null} />
       <ChangedBlock changed={r.changed} />
@@ -898,9 +952,9 @@ export default function RunPage({ source }) {
         </div>
       )}
       {/* s50: what the run reads and writes, above the steps, before Approve. */}
-      {!closed && <ReadsWrites r={r} problems={manifestOff} offered={Boolean(offered)} />}
+      {!closed && <ReadsWrites r={shown} problems={manifestOff} offered={Boolean(offered)} />}
       {/* A closed undo will run nothing, so "This run will:" is left out (A7). */}
-      {!closed && <RunWill r={r} />}
+      {!closed && <RunWill r={shown} />}
       <StillValid r={r} />
 
       {!notReady && !closed && !quiet && (
@@ -912,7 +966,7 @@ export default function RunPage({ source }) {
       {countRefused && !sent && !cancelled && (
         <p data-testid="run-count-mismatch" role="alert" className="mb-4 text-dark break-words">{countRefused}</p>
       )}
-      {expired && !closed && !quiet && !sent && !cancelled && !unpicked && (
+      {expired && !closed && !quiet && !sent && !cancelled && !unpicked && !resendUnused && (
         <p data-testid="run-expired" className="mb-4 text-dark break-words">
           {logic
             ? 'The checks have expired: they last 24 hours from the oldest one. This logic run can\'t be approved now.'
@@ -984,16 +1038,32 @@ export default function RunPage({ source }) {
       )}
       {/* 7b.1 s7 (contract 7): the logic run's Check results request, once asked for: how it went, and what it found. */}
       {checkRun && isLogic(r) && <CheckResultsRun cr={checkRun} />}
+      {/* 2.rp1 (contract revision 19): the stopped run's page takes no count; a resend link does. */}
+      {(stopped || resentAt) && (
+        <p data-testid="run-resend-ask" data-resent={resentAt ? 'true' : 'false'} className="mb-4 text-dark font-medium break-words">
+          {resentAt
+            ? `Resent on its own link, ${localTime(resentAt)}: this page is closed, and that link's page follows the resend.`
+            : 'Stopped before the write: nothing changed. To resend it at the fresh count, ask Claude for a resend link; you type the count there.'}
+        </p>
+      )}
+      {resendUnused && !retry && !sent && !closed && (
+        <p data-testid="run-resend-gone" className="mb-4 text-dark font-medium break-words">
+          {expired
+            ? 'This resend link has nothing to resend: the checks expired. Ask Claude to run the pre-check again.'
+            : 'This resend link has nothing to resend: another run replaced the stop it resends, or something changed since. Ask Claude.'}
+        </p>
+      )}
       {extra && !cancelled && (
         <section data-testid={extra === 'retry_count' ? 'run-retry' : 'run-check-results'} className={PANEL}>
           {extra === 'retry_count' ? (
             <>
-              <h2 className="text-lg font-bold mb-2">Stopped before the write: nothing changed</h2>
+              <h2 className="text-lg font-bold mb-2">Resend the data operation at the fresh count</h2>
               <p data-testid="run-retry-fresh" data-inside={retry.inside_tolerance ? 'true' : 'false'} className="m-0 mb-2 break-words font-medium">
-                The checks found {num(retry.count)} {retry.count === 1 ? 'record' : 'records'} now, {retry.inside_tolerance ? 'inside' : 'OUTSIDE'} the failure tolerance.
+                The last run stopped before the write: nothing changed. {stopReason(retry, retry.left_out)}
               </p>
+              {retry.left_out.length > 0 && <LeftOut list={retry.left_out} testid="run-retry-left-out" lead="The resend leaves out:" />}
               <p className="m-0 mb-2 break-words">
-                {retry.inside_tolerance ? '' : 'The count moved further than diagnosis allowed. '}To run the data operation again at that count, type it below. It goes as a new request (a new PIN on a vaulted org): the checks before the write run again first, and stop it again if anything differs.
+                To run it again at that count, type it below. It goes as a new request (a new PIN on a vaulted org): the checks before the write run again first, and stop it again if anything differs.
               </p>
               {!sent && (
                 <label className="block mb-3">
@@ -1046,11 +1116,12 @@ export default function RunPage({ source }) {
         </section>
       )}
 
-      {!closed && !quiet && (
+      {!closed && !quiet && !(resendUnused && !retry) && (
         <section data-testid="run-after" className="mb-4 text-sm text-dark min-w-0">
-          <h2 className="text-lg font-bold mb-2">After you approve</h2>
+          {/* s18d: a resend link has no Approve; its button sends. */}
+          <h2 className="text-lg font-bold mb-2">{shown.resend_shown ? 'After you send' : 'After you approve'}</h2>
           {/* In rerun mode the action on offer is the pre-check, so these lines describe it. */}
-          <ul className="list-disc pl-6 space-y-1 m-0 break-words">{afterApproveLines(mode === 'rerun' ? rerunRequest(r) : r).map((l) => <li key={l}>{l}</li>)}</ul>
+          <ul className="list-disc pl-6 space-y-1 m-0 break-words">{afterApproveLines(mode === 'rerun' ? rerunRequest(r) : shown).map((l) => <li key={l}>{l}</li>)}</ul>
         </section>
       )}
 
@@ -1070,7 +1141,7 @@ export default function RunPage({ source }) {
           <p className="font-medium m-0 mb-1">Not offered</p>
           <p className="m-0 break-words">{closed}</p>
         </div>
-      ) : quiet ? null : sent ? (
+      ) : quiet || resendUnused ? null : sent ? (
         <div data-testid="run-sent" data-mode={action ?? mode} className={PANEL}>
           <p className="font-medium m-0 mb-1">
             {pretend ? 'Pretend: ' : sim ? 'Simulated: ' : ''}{sent.deploy_count ? 'Deploy and count sent to the desktop helper' : sent.rerun ? 'The pre-check and rehearsal were sent to the desktop helper' : sent.as_rerun ? 'The checks to run again were sent to the desktop helper' : sent.resent ? 'Resent to the desktop helper' : 'Sent to the desktop helper'}

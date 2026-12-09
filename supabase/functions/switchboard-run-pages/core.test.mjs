@@ -143,9 +143,10 @@ test("resend reads the preview, calls switchboard_retry_run and keeps the link i
   assert.equal(calls.rpc[1].args.p_count, null);
 });
 
-test("7b.1 s7 option B: resend with a retyped count passes p_count and says the count; a bad count is refused", async () => {
+test("7b.1 s7 option B: resend with a retyped count passes p_count (2.rp1: retry_run refuses it) and says the count; a bad count is refused", async () => {
   const { deps, calls } = fakes();
   const { body } = await read(await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 38 }, asAlex), deps));
+  assert.deepEqual(calls.rpc.map((c) => c.fn), ["switchboard_run_preview", "switchboard_retry_run"]);
   assert.equal(calls.rpc[1].args.p_count, 38);
   assert.equal(body.line, `run ${LINK} resent at count 38`);
   for (const count of [1.5, -1, "38", 1_000_000_000]) {
@@ -153,6 +154,38 @@ test("7b.1 s7 option B: resend with a retyped count passes p_count and says the 
     assert.equal((await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count }, asAlex), d2)).status, 400);
     assert.equal(c2.rpc.length, 0);
   }
+});
+
+test("2.rp1: on a resend link (the preview's link.resend_of), a count goes to switchboard_resend_run_link; without one, retry_run", async () => {
+  const resendFakes = () => {
+    const calls = { rpc: [] };
+    return { ...fakes({
+      rpcAsUser: async (jwt, fn, args) => {
+        calls.rpc.push({ fn, args });
+        if (fn === "switchboard_run_preview") return { data: { link_id: LINK, request: { simulation: false }, link: { resend_of: "act-0" } }, error: null };
+        if (fn === "switchboard_resend_run_link") return { data: { resent: true, link_id: LINK, action_id: "act-3", count: args.p_count }, error: null };
+        if (fn === "switchboard_retry_run") return { data: { resent: true, link_id: LINK, action_id: "act-2" }, error: null };
+        return { data: null, error: { message: "unexpected", code: "XX000" } };
+      },
+    }), calls };
+  };
+  const a = resendFakes();
+  const { body } = await read(await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 43 }, asAlex), a.deps));
+  assert.deepEqual(a.calls.rpc.map((c) => c.fn), ["switchboard_run_preview", "switchboard_resend_run_link"]);
+  assert.deepEqual(a.calls.rpc[1].args, { p_token: TOKEN, p_fingerprint: "fp", p_desktop: READY, p_count: 43 });
+  assert.equal(body.line, `run ${LINK} resent at count 43`);
+  assert.equal(body.action_id, "act-3");
+  // A resend link's own run that never started is resent unchanged, by retry_run.
+  const b = resendFakes();
+  await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY }, asAlex), b.deps);
+  assert.deepEqual(b.calls.rpc.map((c) => c.fn), ["switchboard_run_preview", "switchboard_retry_run"]);
+  // The resend function's refusal comes back unchanged.
+  const c = fakes({ rpcAsUser: async (jwt, fn) => fn === "switchboard_run_preview"
+    ? { data: { link_id: LINK, request: { simulation: false }, link: { resend_of: "act-0" } }, error: null }
+    : { data: null, error: { message: "switchboard_resend_run_link: the count typed (45) is not the fresh count (43). Nothing was resent.", code: "55000" } } });
+  const refused = await read(await handle(post("resend", { token: TOKEN, fingerprint: "fp", desktop: READY, count: 45 }, asAlex), c.deps));
+  assert.equal(refused.body.ok, false);
+  assert.equal(refused.body.error, "switchboard_resend_run_link: the count typed (45) is not the fresh count (43). Nothing was resent.");
 });
 
 test("7b.1 s7 Check results: consume with p_mode check_results and no count; the line says check results", async () => {

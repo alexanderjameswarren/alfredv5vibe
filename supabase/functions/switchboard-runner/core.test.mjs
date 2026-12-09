@@ -1866,6 +1866,27 @@ test("sf_run kind: 251's rule, from the link's action_id and rerun_action_id and
   assert.equal(sfRunKind("a9", link, { page: "precheck", base_page: "precheck" }), "other");
 });
 
+test("2.rp1 (contract 6, Q52 and Q42): a data operation's write reports left_out on its stop and a resend's outcome, each exact", async () => {
+  const { sfRunReportProblem } = await import("./core.ts");
+  const X = { Id: "a0B5e00000AbCdEAA1", kind: "edited", changed_by: "Jo Smith", changed_at: "2026-11-23T14:02:11Z" };
+  const stop = (leftOut) => ({ ok: true, pass: false, write: { changed: 0, stopped: { already_changed: 0, fresh: { count: 43, inside_tolerance: true }, left_out: leftOut } } });
+  assert.equal(sfRunReportProblem(stop([X]), "write", WRITE_REQ), null);
+  assert.equal(sfRunReportProblem(stop([]), "write", WRITE_REQ), null);
+  // s18c (Alex): Salesforce's LastModifiedDate as it comes, +0000, is kept.
+  assert.equal(sfRunReportProblem(stop([{ ...X, changed_at: "2026-11-23T14:02:11.000+0000" }]), "write", WRITE_REQ), null);
+  assert.equal(sfRunReportProblem({ ok: true, pass: true, write: { changed: 43, resend: { backup_retaken: true, count: 43,
+    left_out: [{ ...X, changed_at: "2026-11-23T14:02:11.000+0000" }] } } }, "write", WRITE_REQ), null);
+  assert.match(sfRunReportProblem(stop([{ ...X, Name: "Gift" }]), "write", WRITE_REQ), /^write\.stopped\.left_out\[0\] must be \{Id/);
+  assert.match(sfRunReportProblem(stop("x"), "write", WRITE_REQ), /^write\.stopped\.left_out must be a list/);
+  assert.match(sfRunReportProblem(stop([X]), "write", { ...WRITE_REQ, page: "undo", base_page: "undo" }), /left_out is reported only by a data operation's write/);
+  assert.match(sfRunReportProblem(stop([X]), "pre-check", WRITE_REQ), /left_out is reported only by a data operation's write/);
+  const resend = (r) => ({ ok: true, pass: true, write: { changed: 43, resend: r } });
+  assert.equal(sfRunReportProblem(resend({ backup_retaken: true, count: 43, left_out: [X] }), "write", WRITE_REQ), null);
+  assert.match(sfRunReportProblem(resend({ backup_retaken: "yes", count: 43, left_out: [] }), "write", WRITE_REQ), /^write\.resend must be \{backup_retaken/);
+  assert.match(sfRunReportProblem(resend({ backup_retaken: true, count: 43, left_out: [{ ...X, kind: "moved" }] }), "write", WRITE_REQ), /^write\.resend\.left_out\[0\]/);
+  assert.match(sfRunReportProblem(resend({ backup_retaken: true, count: 43, left_out: [] }), "write", CHECK_REQ), /write\.resend is reported only by a data operation's write/);
+});
+
 test("sf_run write: no evidence, no sample stored; the sample is dropped by its own request id at its final status", async () => {
   for (const [over, status, line] of [[{}, "succeeded", "done: PASS"], [{ ok: false, pass: undefined }, "failed", "failed"]]) {
     const drops = [];

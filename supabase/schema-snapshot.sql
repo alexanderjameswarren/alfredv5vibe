@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-06 13:25, through migration 272 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-08 17:09, through migration 273 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -11128,7 +11128,7 @@ COMMENT ON FUNCTION "public"."switchboard_issue_link"("p_action_id" "uuid") IS '
 
 
 
-CREATE OR REPLACE FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid" DEFAULT NULL::"uuid") RETURNS "jsonb"
+CREATE OR REPLACE FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid" DEFAULT NULL::"uuid", "p_resend" boolean DEFAULT false) RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
     AS $$
@@ -11139,6 +11139,7 @@ declare
   v_base  text;
   v_token text;
   v_id    uuid;
+  v_stop  jsonb;
 begin
   if v_user is null then
     raise exception 'switchboard_issue_run_link: no signed-in user.' using errcode = '28000';
@@ -11148,10 +11149,25 @@ begin
   if not found then
     raise exception 'switchboard_issue_run_link: no such request.' using errcode = 'P0002';
   end if;
+  if coalesce(p_resend, false) then
+    -- 2.rp1 (contract revision 19): a resend link, on a data operation whose recorded outcome is a stop before the
+    -- write with a fresh count. Its own Approve takes the count Alex types (switchboard_resend_run_link).
+    if p_review_id is not null then
+      raise exception 'switchboard_issue_run_link: a resend link is not a code review link.' using errcode = '22023';
+    end if;
+    if v_row.page <> 'dataop' then
+      raise exception 'switchboard_issue_run_link: only a data operation that stopped before its write is resent (this request is on its % page). No link was issued.', v_row.page
+        using errcode = '55000';
+    end if;
+    v_stop := public.switchboard_resend_stop(v_row.id);
+    if v_stop is null then
+      raise exception 'switchboard_issue_run_link: this request''s outcome is not a stop before the write with a fresh count, or a run since has changed something; there is nothing to resend. No link was issued.'
+        using errcode = '55000';
+    end if;
   -- A request version is approved once: after a used run link, a further run is a new request (or a correction).
-  if p_review_id is null and exists (select 1 from public.switchboard_run_links
-                                      where request_id = v_row.id and request_version = v_row.version
-                                        and review_id is null and used_at is not null) then
+  elsif p_review_id is null and exists (select 1 from public.switchboard_run_links
+                                         where request_id = v_row.id and request_version = v_row.version
+                                           and review_id is null and used_at is not null) then
     raise exception 'switchboard_issue_run_link: this request was already approved; a further run is a new request or a correction.'
       using errcode = '55000';
   end if;
@@ -11174,20 +11190,25 @@ begin
 
   -- As switchboard_issue_link: two v4 UUIDs, only the hash kept.
   v_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
-  insert into public.switchboard_run_links (user_id, request_id, request_version, review_id, token_hash)
-  values (v_user, v_row.id, v_row.version, p_review_id, encode(sha256(convert_to(v_token, 'UTF8')), 'hex'))
+  insert into public.switchboard_run_links (user_id, request_id, request_version, review_id, token_hash, resend_of)
+  values (v_user, v_row.id, v_row.version, p_review_id, encode(sha256(convert_to(v_token, 'UTF8')), 'hex'),
+          (v_stop->>'action_id')::uuid)
   returning id into v_id;
   return jsonb_build_object('link_id', v_id,
                             'url', v_base || case when p_review_id is null then '/run/' else '/review/' end || v_token,
-                            'headline', v_row.request->>'headline', 'version', v_row.version);
+                            'headline', v_row.request->>'headline', 'version', v_row.version)
+         || case when v_stop is not null
+                 then jsonb_build_object('resend', true, 'resend_of', v_stop->'action_id', 'fresh_count', v_stop->'count',
+                                         'inside_tolerance', v_stop->'inside_tolerance')
+                 else '{}'::jsonb end;
 end;
 $$;
 
 
-ALTER FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid") OWNER TO "postgres";
+ALTER FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid", "p_resend" boolean) OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid") IS 'Switchboard 3: issue the page link for one of the caller''s run requests (or, with p_review_id, its code review). Returns {link_id, url, headline, version}; the token is only in the url, the row keeps its hash. No expiry of its own (Q2). Refused while a link for the same request, version and review is unused and not voided, and (a run link) once a run link of that version has been used: a version is approved once.';
+COMMENT ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid", "p_resend" boolean) IS 'Switchboard 3: issue a run page link (/run/) for a queued request, or a code review link (/review/) with p_review_id. One live link per request version; a version is approved once, so after a used run link a further run is a new request or a correction. 2.rp1 (contract revision 19): with p_resend true, a resend link on an approved data operation whose outcome is a stop before the write with a fresh count (switchboard_resend_stop); resend_of is that stop''s action, and the link''s Approve is switchboard_resend_run_link at the count Alex types. Returns {link_id, url, headline, version} and, for a resend link, resend, resend_of, fresh_count and inside_tolerance.';
 
 
 
@@ -13277,10 +13298,240 @@ COMMENT ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid")
 
 
 
+CREATE OR REPLACE FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_user    uuid := auth.uid();
+  v_req     uuid;
+  v_row     public.switchboard_run_requests;
+  v_link    public.switchboard_run_links;
+  v_stop    jsonb;
+  v_fresh   integer;
+  v_until   timestamptz;
+  v_future  boolean;
+  v_missing text[];
+  v_logic   boolean;
+  v_commit  text;
+  v_live    uuid;
+  v_from    public.switchboard_actions;
+  v_action  uuid;
+  c_write_checks constant text[] := array['count', 'login', 'automation', 'backup', 'rehearsal'];
+begin
+  if v_user is null then
+    raise exception 'switchboard_resend_run_link: no signed-in user.' using errcode = '28000';
+  end if;
+  -- The request, then the link, as consume, correct and retry lock them.
+  select request_id into v_req from public.switchboard_run_links
+   where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'UTF8')), 'hex') and user_id = v_user;
+  if v_req is null then
+    raise exception 'switchboard_resend_run_link: no such link.' using errcode = 'P0002';
+  end if;
+  select * into v_row from public.switchboard_run_requests where id = v_req for update;
+  select * into v_link from public.switchboard_run_links
+   where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'UTF8')), 'hex') and user_id = v_user
+   for update;
+  if v_link.voided_at is not null then
+    raise exception 'switchboard_resend_run_link: this link was voided (%). Nothing was resent.', v_link.void_reason using errcode = '55000';
+  end if;
+  if v_link.resend_of is null then
+    raise exception 'switchboard_resend_run_link: this is not a resend link. Nothing was resent.' using errcode = '55000';
+  end if;
+  if v_link.used_at is not null then
+    raise exception 'switchboard_resend_run_link: this resend link has already been used.' using errcode = '55000';
+  end if;
+  if v_row.version <> v_link.request_version then
+    raise exception 'switchboard_resend_run_link: the request was corrected since this link was issued. Nothing was resent.' using errcode = '55000';
+  end if;
+  if p_fingerprint is distinct from public.switchboard_fingerprint(v_row.request || jsonb_build_object('version', v_row.version)) then
+    raise exception 'switchboard_resend_run_link: the page you approved is not the current request; reload it. Nothing was resent.' using errcode = '55000';
+  end if;
+  v_stop := public.switchboard_resend_stop(v_row.id);
+  if v_stop is null then
+    raise exception 'switchboard_resend_run_link: the request''s outcome is no longer a stop before the write with a fresh count, or a run since has changed something; ask Claude. Nothing was resent.'
+      using errcode = '55000';
+  end if;
+  if (v_stop->>'action_id')::uuid is distinct from v_link.resend_of then
+    raise exception 'switchboard_resend_run_link: a later run replaced the stop this link resends; ask Claude for a new resend link. Nothing was resent.'
+      using errcode = '55000';
+  end if;
+  v_fresh := (v_stop->>'count')::integer;
+  if p_count is null then
+    raise exception 'switchboard_resend_run_link: type the fresh count (%) to resend. Nothing was resent.', v_fresh using errcode = '22023';
+  end if;
+  if p_count <> v_fresh then
+    raise exception 'switchboard_resend_run_link: the count typed (%) is not the fresh count (%). Nothing was resent.', p_count, v_fresh
+      using errcode = '55000';
+  end if;
+
+  -- A resend starts a new write, so it passes consume's write gates again: every check in use and in date, the code's
+  -- commit rehearsed and reviewed, and a logic run's class at its reviewed commit.
+  select min((e->>'passed_at')::timestamptz) + interval '24 hours',
+         coalesce(bool_or((e->>'passed_at')::timestamptz > now()), false)
+    into v_until, v_future
+    from jsonb_array_elements(v_row.evidence) e
+   where e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false;
+  if v_future then
+    raise exception 'switchboard_resend_run_link: a check is dated in the future; the evidence is wrong. Nothing was resent.' using errcode = '55000';
+  end if;
+  if v_until is not null and v_until <= now() then
+    raise exception 'switchboard_resend_run_link: the checks expired at %; run the pre-check and rehearsal again instead. Nothing was resent.', v_until using errcode = '55000';
+  end if;
+  v_logic := (v_row.request->'operation'->>'kind') = 'logic';
+  v_commit := v_row.request->'operation'->'class'->>'commit';
+  select coalesce(array_agg(c), '{}') into v_missing
+    from unnest(c_write_checks || case when v_logic then array['tests', 'code_review'] else array[]::text[] end) c
+   where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                      where e->>'check' = c and e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false);
+  if v_until is null or cardinality(v_missing) > 0 then
+    raise exception 'switchboard_resend_run_link: not every check is in use (missing %); run the pre-check again. Nothing was resent.',
+      array_to_string(v_missing, ', ') using errcode = '55000';
+  end if;
+  if v_row.request ? 'code'
+     and (not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                       where e->>'check' = 'rehearsal' and coalesce((e->>'voided')::boolean, false) = false
+                         and e->>'commit' = v_row.request->'code'->>'commit')
+          or not exists (select 1 from public.switchboard_code_reviews
+                          where request_id = v_row.id and status = 'reviewed' and commit = v_row.request->'code'->>'commit')) then
+    raise exception 'switchboard_resend_run_link: the code at % was not both rehearsed and reviewed. Nothing was resent.', v_row.request->'code'->>'commit'
+      using errcode = '55000';
+  end if;
+  if v_logic
+     and (exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                   where coalesce((e->>'voided')::boolean, false) = false and (e ? 'commit') and (e->>'commit') is distinct from v_commit)
+          or exists (select 1 from unnest(array['rehearsal', 'tests', 'code_review']) k
+                      where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
+                                         where (e->>'check') = k and coalesce((e->>'voided')::boolean, false) = false and (e->>'commit') = v_commit))
+          or not exists (select 1 from public.switchboard_code_reviews cr
+                          where cr.id::text = (v_row.request->'code_review'->>'review_id') and cr.user_id = v_user
+                            and cr.status = 'reviewed' and cr.commit = v_commit
+                            and (not (to_jsonb(cr) ? 'commit_full')
+                                 or (to_jsonb(cr)->>'commit_full' is not null and jsonb_typeof(to_jsonb(cr)->'diff') = 'object')))) then
+    raise exception 'switchboard_resend_run_link: the logic run''s class at % was not both rehearsed and reviewed, or its code review is no longer reviewed. Nothing was resent.', v_commit
+      using errcode = '55000';
+  end if;
+
+  -- The desktop answered at the click (Q9): the panel and the helper both running.
+  if jsonb_typeof(p_desktop) is distinct from 'object' or p_desktop->>'answer' is distinct from 'running'
+     or p_desktop->'panel' is distinct from 'true'::jsonb or p_desktop->'helper' is distinct from 'true'::jsonb then
+    raise exception 'switchboard_resend_run_link: the desktop is not ready (panel and helper running). Nothing was resent.' using errcode = '55000';
+  end if;
+  -- One path per project (Q10), under the same lock as consume and retry.
+  perform pg_advisory_xact_lock(hashtextextended('switchboard_issue_link:' || v_user::text || ':' || v_row.project_code, 0));
+  select a.id into v_live from public.switchboard_actions a
+   where a.user_id = v_user and a.project_code = v_row.project_code
+     and ((a.link_hash is not null and a.link_used_at is null and a.link_expires_at > now())
+          or (a.status = 'consumed'
+              and (a.picked_up_at is not null or coalesce(a.link_used_at, a.created_at) >= now() - interval '15 minutes')))
+   limit 1;
+  if v_live is not null then
+    raise exception 'switchboard_resend_run_link: action % is live for %; one at a time per project. Nothing was resent.', v_live, v_row.project_code
+      using errcode = '55000';
+  end if;
+
+  -- The stopped action's payload (pretend kept), with this link's id and the count the write's own checks now expect.
+  select * into v_from from public.switchboard_actions where id = v_link.resend_of and user_id = v_user;
+  -- Cold review s18b: never a run without the stopped one's payload.
+  if v_from.id is null or jsonb_typeof(v_from.payload) <> 'object' then
+    raise exception 'switchboard_resend_run_link: the stopped run''s action is gone; ask Claude. Nothing was resent.' using errcode = '55000';
+  end if;
+  insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by)
+  values (v_user, 'sf_run', v_row.project_code,
+          (v_from.payload - array['link_id', 'count', 'phase'])
+            || jsonb_build_object('link_id', v_link.id::text, 'count', p_count),
+          left(coalesce(v_from.headline, nullif(btrim(v_row.request->>'headline'), ''), 'Run page ' || v_row.page), 300), 'claude')
+  returning id into v_action;
+  update public.switchboard_run_links
+     set used_at = now(), action_id = v_action, desktop = p_desktop
+   where id = v_link.id;
+  return jsonb_build_object('resent', true, 'link_id', v_link.id, 'action_id', v_action, 'resends', v_link.resend_of,
+                            'count', p_count, 'simulated', v_row.simulation, 'pretend', v_row.pretend);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) IS '2.rp1 (contract revision 19): the Approve of a resend link (switchboard_issue_run_link with p_resend). While the request''s outcome is still the stop the link resends (switchboard_resend_stop), p_count must be its fresh count; the write gates run again (checks in date and in use, code and a logic class at their rehearsed and reviewed commit), then the desktop and one live action per project. Inserts an sf_run whose payload is the stopped action''s with this link''s id and count, and marks the link used with that action. Returns {resent, link_id, action_id, resends, count, simulated, pretend}.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."switchboard_resend_stop"("p_request_id" "uuid") RETURNS "jsonb"
+    LANGUAGE "plpgsql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public', 'pg_temp'
+    AS $_$
+declare
+  v_row  public.switchboard_run_requests;
+  v_run  public.switchboard_runs;
+  v_act  public.switchboard_actions;
+begin
+  select * into v_row from public.switchboard_run_requests where id = p_request_id and user_id = auth.uid();
+  if v_row.id is null or v_row.page <> 'dataop' or v_row.outcome_run_id is null then
+    return null;
+  end if;
+  select * into v_run from public.switchboard_runs where id = v_row.outcome_run_id;
+  if v_run.id is null or v_run.finished_at is null then
+    return null;
+  end if;
+  -- The outcome's run is the write of one of this request's used run links (no phase: never Deploy and count or Check
+  -- results), at the request's current version: consume's "approved through another link" is per version, so a resend
+  -- link (issued at the current version) only exists beside that used link, and consume refuses Approve on it. A
+  -- correction since the stop raises the version, and the stop is no longer resendable (cold review s18b).
+  select * into v_act from public.switchboard_actions where id = v_run.action_id and user_id = v_row.user_id;
+  if v_act.id is null or v_act.kind <> 'sf_run' or coalesce(v_act.payload->>'phase', '') <> ''
+     or not exists (select 1 from public.switchboard_run_links l
+                     where l.request_id = v_row.id and l.review_id is null and l.id::text = v_act.payload->>'link_id'
+                       and l.request_version = v_row.version and l.used_at is not null) then
+    return null;
+  end if;
+  -- 270's v_fresh: a fresh count (a whole number, with whether it is inside the tolerance) and nothing changed.
+  if not coalesce(jsonb_typeof(v_row.outcome->'stopped') = 'object'
+                  and jsonb_typeof(v_row.outcome->'stopped'->'fresh') = 'object'
+                  and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'count') = 'number'
+                  and (v_row.outcome->'stopped'->'fresh'->'count')::text ~ '^[0-9]{1,9}$'
+                  and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'inside_tolerance') = 'boolean'
+                  and coalesce(v_row.outcome->'changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb)
+                  and coalesce(v_row.outcome->'stopped'->'already_changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb), false) then
+    return null;
+  end if;
+  -- Q49: a write action of this request newer than the stop leaves it resendable only when it ended having changed
+  -- nothing: it never started, the module refused it before its first step ("nothing ran", as a count that isn't the
+  -- fresh one is), or it stopped (ok true, pass false) with nothing changed. One waiting, running, passed or failed
+  -- otherwise means no.
+  if exists (select 1 from public.switchboard_actions b
+               join public.switchboard_run_links l on l.id::text = b.payload->>'link_id' and l.request_id = v_row.id and l.review_id is null
+              where b.user_id = v_row.user_id and b.kind = 'sf_run' and coalesce(b.payload->>'phase', '') = ''
+                and b.id <> v_act.id and (b.created_at, b.id) > (v_act.created_at, v_act.id)
+                and not exists (select 1 from public.switchboard_runs r
+                                 where r.action_id = b.id and r.finished_at is not null
+                                   and (coalesce(r.failure_reason = 'expired_not_picked_up', false)
+                                        -- Cold review s18b: "nothing ran" counts only with nothing changed reported too.
+                                        or ((coalesce(r.summary ~ '\mnothing ran\M', false)
+                                             or coalesce((r.result->'ok') = 'true'::jsonb and (r.result->'pass') = 'false'::jsonb, false))
+                                            and coalesce(r.result->'write'->'changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb)
+                                            and coalesce(r.result->'write'->'stopped'->'already_changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb))))) then
+    return null;
+  end if;
+  return jsonb_build_object('action_id', v_act.id,
+                            'count', (v_row.outcome->'stopped'->'fresh'->'count')::text::integer,
+                            'inside_tolerance', (v_row.outcome->'stopped'->'fresh'->>'inside_tolerance')::boolean);
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."switchboard_resend_stop"("p_request_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."switchboard_resend_stop"("p_request_id" "uuid") IS '2.rp1 (contract revision 19, Q49): the signed-in user''s data operation request''s recorded outcome as a resendable stop before the write: {action_id (the stopped sf_run), count, inside_tolerance} from outcome.stopped.fresh, with nothing changed, else null. A later write action of the request leaves it resendable only when it never started, was refused before its first step (nothing ran) or stopped with nothing changed. Called by switchboard_issue_run_link, switchboard_resend_run_link and switchboard_run_preview.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer DEFAULT NULL::integer) RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public', 'pg_temp'
-    AS $_$
+    AS $$
 declare
   v_user    uuid := auth.uid();
   v_link    public.switchboard_run_links;
@@ -13303,16 +13554,15 @@ declare
   v_left_file boolean;
   v_want    text[];
   v_codes   text[];
-  -- 7b.1 (contract 6, option B): the fresh count a stop before the write reported, when the page may take it, and
-  -- consume's write gates, which a resend at a count passes again (it starts a new write).
-  v_fresh   integer;
-  v_logic   boolean;
-  v_commit  text;
-  v_missing text[];
-  c_write_checks constant text[] := array['count', 'login', 'automation', 'backup', 'rehearsal'];
 begin
   if v_user is null then
     raise exception 'switchboard_retry_run: no signed-in user.' using errcode = '28000';
+  end if;
+  -- 2.rp1 (contract revision 19, Alex Q2): a stop before the write is resent on its own resend link, where the fresh
+  -- count is typed (switchboard_resend_run_link); this page takes no count.
+  if p_count is not null then
+    raise exception 'switchboard_retry_run: a count is typed on a resend link now, not on the stopped run''s page; ask Claude for one. Nothing was resent.'
+      using errcode = '55000';
   end if;
   -- The request, then the link, as in consume and correct.
   select request_id into v_req from public.switchboard_run_links
@@ -13415,71 +13665,9 @@ begin
   end if;
   select r.failure_reason into v_reason from public.switchboard_runs r
    where r.action_id = v_newest.id order by r.started_at desc limit 1;
-  -- 7b.1 (contract 6, option B): a data operation whose write the link approved stopped before the write: its run
-  -- finished, it is the request's recorded outcome, the outcome reports a fresh count (a whole number, with whether
-  -- it is inside the tolerance) and nothing was changed (changed and already_changed each 0 or not given). Then Alex
-  -- may resend it at the fresh count he typed.
-  if v_row.page = 'dataop' and v_link.action_id = v_newest.id
-     and v_row.outcome_run_id is not null
-     and exists (select 1 from public.switchboard_runs r
-                  where r.id = v_row.outcome_run_id and r.action_id = v_newest.id and r.finished_at is not null)
-     and jsonb_typeof(v_row.outcome->'stopped') = 'object'
-     and jsonb_typeof(v_row.outcome->'stopped'->'fresh') = 'object'
-     and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'count') = 'number'
-     and (v_row.outcome->'stopped'->'fresh'->'count')::text ~ '^[0-9]{1,9}$'
-     and jsonb_typeof(v_row.outcome->'stopped'->'fresh'->'inside_tolerance') = 'boolean'
-     and coalesce(v_row.outcome->'changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb)
-     and coalesce(v_row.outcome->'stopped'->'already_changed', 'null'::jsonb) in ('null'::jsonb, '0'::jsonb) then
-    v_fresh := (v_row.outcome->'stopped'->'fresh'->'count')::text::integer;
-  end if;
-  if p_count is not null then
-    if v_fresh is null then
-      raise exception 'switchboard_retry_run: a count is taken only after a data operation stopped before its write and reported a fresh count. Nothing was resent.'
-        using errcode = '55000';
-    end if;
-    if p_count <> v_fresh then
-      raise exception 'switchboard_retry_run: the count typed (%) is not the fresh count (%). Nothing was resent.', p_count, v_fresh
-        using errcode = '55000';
-    end if;
-    -- A resend at a count starts a new write, so it passes consume's write gates again (cold review s7b): every check
-    -- in use, the code's commit rehearsed and reviewed, and a logic run's class at its reviewed commit.
-    v_logic := (v_row.request->'operation'->>'kind') = 'logic';
-    v_commit := v_row.request->'operation'->'class'->>'commit';
-    select coalesce(array_agg(c), '{}') into v_missing
-      from unnest(c_write_checks || case when v_logic then array['tests', 'code_review'] else array[]::text[] end) c
-     where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
-                        where e->>'check' = c and e ? 'passed_at' and coalesce((e->>'voided')::boolean, false) = false);
-    if v_until is null or cardinality(v_missing) > 0 then
-      raise exception 'switchboard_retry_run: not every check is in use (missing %); run the pre-check again. Nothing was resent.',
-        array_to_string(v_missing, ', ') using errcode = '55000';
-    end if;
-    if v_row.request ? 'code'
-       and (not exists (select 1 from jsonb_array_elements(v_row.evidence) e
-                         where e->>'check' = 'rehearsal' and coalesce((e->>'voided')::boolean, false) = false
-                           and e->>'commit' = v_row.request->'code'->>'commit')
-            or not exists (select 1 from public.switchboard_code_reviews
-                            where request_id = v_row.id and status = 'reviewed' and commit = v_row.request->'code'->>'commit')) then
-      raise exception 'switchboard_retry_run: the code at % was not both rehearsed and reviewed. Nothing was resent.', v_row.request->'code'->>'commit'
-        using errcode = '55000';
-    end if;
-    if v_logic
-       and (exists (select 1 from jsonb_array_elements(v_row.evidence) e
-                     where coalesce((e->>'voided')::boolean, false) = false and (e ? 'commit') and (e->>'commit') is distinct from v_commit)
-            or exists (select 1 from unnest(array['rehearsal', 'tests', 'code_review']) k
-                        where not exists (select 1 from jsonb_array_elements(v_row.evidence) e
-                                           where (e->>'check') = k and coalesce((e->>'voided')::boolean, false) = false and (e->>'commit') = v_commit))
-            or not exists (select 1 from public.switchboard_code_reviews cr
-                            where cr.id::text = (v_row.request->'code_review'->>'review_id') and cr.user_id = v_user
-                              and cr.status = 'reviewed' and cr.commit = v_commit
-                              -- 7b.1 s9: with the full commit and the helper's diff (either order of the two files).
-                              and (not (to_jsonb(cr) ? 'commit_full')
-                                   or (to_jsonb(cr)->>'commit_full' is not null and jsonb_typeof(to_jsonb(cr)->'diff') = 'object')))) then
-      raise exception 'switchboard_retry_run: the logic run''s class at % was not both rehearsed and reviewed, or its code review is no longer reviewed. Nothing was resent.', v_commit
-        using errcode = '55000';
-    end if;
-  elsif not (coalesce(v_reason = 'expired_not_picked_up', false)
-             or (v_newest.status = 'consumed' and v_newest.picked_up_at is null
-                 and v_newest.created_at < now() - interval '15 minutes')) then
+  if not (coalesce(v_reason = 'expired_not_picked_up', false)
+          or (v_newest.status = 'consumed' and v_newest.picked_up_at is null
+              and v_newest.created_at < now() - interval '15 minutes')) then
     raise exception 'switchboard_retry_run: the last approval (%) is not "not started"; only a run that never started is resent.', v_newest.status
       using errcode = '55000';
   end if;
@@ -13528,27 +13716,26 @@ begin
               jsonb_build_object('ok', false, 'expired', true, 'reason', 'expired_not_picked_up'), 'expired_not_picked_up', now());
     end if;
   end if;
-  -- The same run, the same payload and so the same fingerprint, the same link id (4.5 point 3). 7b.1: a resend at a
-  -- typed count carries it as payload.count, the count the write's own checks now expect.
+  -- The same run, the same payload and so the same fingerprint, the same link id (4.5 point 3). A resend link's
+  -- payload keeps its count.
   insert into public.switchboard_actions (user_id, kind, project_code, payload, headline, created_by)
-  values (v_user, 'sf_run', v_newest.project_code,
-          v_newest.payload || case when p_count is not null then jsonb_build_object('count', p_count) else '{}'::jsonb end,
-          v_newest.headline, 'claude')
+  values (v_user, 'sf_run', v_newest.project_code, v_newest.payload, v_newest.headline, 'claude')
   returning id into v_action;
   update public.switchboard_run_links
      set action_id       = case when v_newest.id = v_link.rerun_action_id then action_id else v_action end,
          rerun_action_id = case when v_newest.id = v_link.rerun_action_id then v_action else rerun_action_id end,
          desktop         = p_desktop
    where id = v_link.id;
-  return jsonb_build_object('resent', true, 'link_id', v_link.id, 'action_id', v_action, 'replaces', v_newest.id, 'count', p_count);
+  return jsonb_build_object('resent', true, 'link_id', v_link.id, 'action_id', v_action, 'replaces', v_newest.id,
+                            'count', v_newest.payload->'count');
 end;
-$_$;
+$$;
 
 
 ALTER FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) IS 'Switchboard 3: resends a run page''s approved run, with the same link id. With no p_count (4.5), only a run that never started (expired_not_picked_up, or consumed, unpicked and over 15 minutes old): its stale action fails in the same step, and the same payload goes again. 7b.1 (contract 6, option B): with p_count, only a data operation whose approved run finished and recorded outcome.stopped.fresh {count, inside_tolerance} having changed nothing (changed and already_changed 0 or absent), and p_count must be that count; as a new write it passes consume''s write gates again (every check in use, the code''s and a logic class''s commit rehearsed and reviewed); the new sf_run''s payload is the last one''s with count (the helper reads it). Either way: the request unchanged since the page (fingerprint), the checks in date (never for an undo), a delete page''s and a removal page''s state re-checked as at Approve, the desktop ready, one live action per project. A Check results action (payload phase check_results), nor (s8) a Deploy and count action (phase deploy_count), is never the one resent. Returns {resent, link_id, action_id, replaces, count}. Called by switchboard-run-pages with Alex''s JWT.';
+COMMENT ON FUNCTION "public"."switchboard_retry_run"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) IS 'Switchboard 3: resends a run page''s approved run that never started (expired_not_picked_up, or consumed, unpicked and over 15 minutes old), with the same link id: its stale action fails in the same step, and the same payload goes again (a resend link''s count included). 2.rp1 (contract revision 19, Q2): p_count is refused; a stop before the write is resent on its own resend link (switchboard_issue_run_link p_resend, then switchboard_resend_run_link). Re-checks a delete page''s kept TEST records and a removal page''s left code as consume does; the desktop and one live action per project.';
 
 
 
@@ -13573,6 +13760,9 @@ declare
   -- 7b.1 s8 (contract 7): and its newest Deploy and count action and its run.
   v_dc      public.switchboard_actions;
   v_dc_run  public.switchboard_runs;
+  -- 2.rp1 (contract revision 19): a resend link's stop, and when a resend link resent this link's run.
+  v_resend  jsonb;
+  v_resent  timestamptz;
 begin
   if v_user is null then
     raise exception 'switchboard_run_preview: no signed-in user.' using errcode = '28000';
@@ -13627,6 +13817,22 @@ begin
   -- 254: the outcome is shown only on the link whose approved run recorded it, never on a later link of the request.
   v_mine := v_row.outcome_run_id is not null and exists (
     select 1 from public.switchboard_runs r where r.id = v_row.outcome_run_id and r.action_id = v_link.action_id);
+  -- 2.rp1 (contract revision 19): a resend link shows the stop it resends, the request's outcome while that is still
+  -- the resent action's run's, and whether it may still be resent (current); the stopped run's own link says when a
+  -- resend link of it was used, so that page closes.
+  if v_link.resend_of is not null then
+    v_resend := jsonb_build_object(
+      'action_id', v_link.resend_of,
+      'outcome', case when exists (select 1 from public.switchboard_runs r where r.id = v_row.outcome_run_id and r.action_id = v_link.resend_of)
+                      then v_row.outcome end,
+      'current', coalesce((public.switchboard_resend_stop(v_row.id)->>'action_id')::uuid = v_link.resend_of, false));
+  end if;
+  -- Cold review s18b: any of this link's sf_run actions, not only action_id, since a resend of a run that never started
+  -- adds an action on the same link.
+  select max(l.used_at) into v_resent from public.switchboard_run_links l
+   where l.request_id = v_row.id and l.used_at is not null
+     and l.resend_of in (select a.id from public.switchboard_actions a
+                          where a.user_id = v_user and a.kind = 'sf_run' and a.payload->>'link_id' = v_link.id::text);
 
   return jsonb_build_object(
     'link_id', v_link.id,
@@ -13644,7 +13850,10 @@ begin
     'outcome_recorded_at', case when v_mine then v_row.outcome_recorded_at end,
     'link', jsonb_build_object('version', v_link.request_version, 'current', v_link.request_version = v_row.version,
                                'used_at', v_link.used_at, 'rerun_at', v_link.rerun_at,
-                               'voided_at', v_link.voided_at, 'void_reason', v_link.void_reason),
+                               'voided_at', v_link.voided_at, 'void_reason', v_link.void_reason,
+                               'resend_of', v_link.resend_of),
+    'resend', v_resend,
+    'resent_at', v_resent,
     'valid_until', v_until,
     'expired', v_row.page <> 'undo' and v_until is not null and v_until <= now(),
     'run', case when v_action.id is null then null else jsonb_build_object(
@@ -13662,7 +13871,7 @@ begin
              -- 260 (17.13 item 1): what a delete's or an undelete's pre-check read, only when its result carries an object.
              || case when jsonb_typeof(v_run.result->'reads') = 'object'
                      then jsonb_build_object('reads', v_run.result->'reads') else '{}'::jsonb end
-             -- 7b.1 s8 (contract 6): a resend at a typed count (retry's p_count), so the page says the backup was retaken.
+             -- 7b.1 s8 (contract 6): a resend at a typed count (2.rp1: a resend link's), so the page says the backup was retaken.
              || case when jsonb_typeof(v_action.payload->'count') = 'number'
                      then jsonb_build_object('count', v_action.payload->'count') else '{}'::jsonb end end,
     -- 7b.1 s8 (contract 7): the newest Deploy and count run, and what it found (the code checks and the count) when its
@@ -13788,7 +13997,8 @@ begin
         end if;
         v_own := public.switchboard_where_own_clause(v_s->>'where');
         if v_own is not null then
-          return format('Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has %s); the code adds them.', v_own);
+          -- 2.rp1 (contract 1 and 14): every clause word, in runContract's words.
+          return format('Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own (it has %s); only the condition goes here, the code adds the rest.', v_own);
         end if;
       end if;
       if v_sk = 'ids' then
@@ -14000,7 +14210,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
+COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1, 2.rp1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8; a WHERE with a clause of its own, contract 1 and 14), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
 
 
 
@@ -14524,7 +14734,9 @@ begin
       v_c[i] := ' ';
     end if;
   end loop;
-  v_m := substring(array_to_string(v_c, '') from '(?i)(?:^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY)(?:[^A-Za-z0-9_]|$)');
+  -- 2.rp1 (contract 1 and 14, revisions 12 and 13): every clause SOQL puts after the WHERE, and WITH.
+  v_m := substring(array_to_string(v_c, '') from
+           '(?i)(?:^|[^A-Za-z0-9_])(SELECT|FROM|LIMIT|ORDER\s+BY|OFFSET|GROUP\s+BY|HAVING|FOR\s+(?:UPDATE|VIEW|REFERENCE)|UPDATE\s+(?:TRACKING|VIEWSTAT)|WITH)(?:[^A-Za-z0-9_]|$)');
   return case when v_m is null then null else regexp_replace(upper(v_m), '\s+', ' ', 'g') end;
 end;
 $_$;
@@ -14533,7 +14745,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") IS '7b.1: the SELECT, FROM, LIMIT or ORDER BY (upper-cased) a WHERE clause has of its own, outside quoted strings and brackets, or null. runContract.js whereOwnClause.';
+COMMENT ON FUNCTION "public"."switchboard_where_own_clause"("p_where" "text") IS '7b.1, 2.rp1: the SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH (upper-cased, one space) a WHERE clause has of its own, outside quoted strings and brackets, or null. runContract.js whereOwnClause.';
 
 
 
@@ -24440,11 +24652,13 @@ CREATE TABLE IF NOT EXISTS "public"."switchboard_run_links" (
     "voided_at" timestamp with time zone,
     "void_reason" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "resend_of" "uuid",
     CONSTRAINT "switchboard_run_links_check" CHECK ((("voided_at" IS NULL) = ("void_reason" IS NULL))),
     CONSTRAINT "switchboard_run_links_check1" CHECK ((("used_at" IS NULL) OR ("desktop" IS NOT NULL))),
     CONSTRAINT "switchboard_run_links_check2" CHECK ((("rerun_at" IS NULL) OR ("desktop" IS NOT NULL))),
     CONSTRAINT "switchboard_run_links_desktop_check" CHECK ((("desktop" IS NULL) OR ("jsonb_typeof"("desktop") = 'object'::"text"))),
     CONSTRAINT "switchboard_run_links_request_version_check" CHECK (("request_version" >= 1)),
+    CONSTRAINT "switchboard_run_links_resend_check" CHECK ((("resend_of" IS NULL) OR ("review_id" IS NULL))),
     CONSTRAINT "switchboard_run_links_token_hash_check" CHECK (("token_hash" ~ '^[0-9a-f]{64}$'::"text")),
     CONSTRAINT "switchboard_run_links_void_reason_check" CHECK ((("void_reason" IS NULL) OR ("char_length"("void_reason") <= 220)))
 );
@@ -24510,6 +24724,10 @@ COMMENT ON COLUMN "public"."switchboard_run_links"."void_reason" IS 'Why: "cance
 
 
 COMMENT ON COLUMN "public"."switchboard_run_links"."created_at" IS 'When it was issued.';
+
+
+
+COMMENT ON COLUMN "public"."switchboard_run_links"."resend_of" IS '2.rp1 (contract revision 19): on a resend link, the sf_run action whose stop before the write it resends (switchboard_resend_stop). Null on every other link.';
 
 
 
@@ -33651,9 +33869,9 @@ GRANT ALL ON FUNCTION "public"."switchboard_issue_link"("p_action_id" "uuid") TO
 
 
 
-REVOKE ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid", "p_resend" boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid", "p_resend" boolean) TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_issue_run_link"("p_request_id" "uuid", "p_review_id" "uuid", "p_resend" boolean) TO "service_role";
 
 
 
@@ -33727,6 +33945,17 @@ GRANT ALL ON FUNCTION "public"."switchboard_record_run_outcome"("p_run_id" "uuid
 
 REVOKE ALL ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."switchboard_refresh_still_left"("p_run_id" "uuid") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) TO "authenticated";
+GRANT ALL ON FUNCTION "public"."switchboard_resend_run_link"("p_token" "text", "p_fingerprint" "text", "p_desktop" "jsonb", "p_count" integer) TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."switchboard_resend_stop"("p_request_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."switchboard_resend_stop"("p_request_id" "uuid") TO "service_role";
 
 
 
