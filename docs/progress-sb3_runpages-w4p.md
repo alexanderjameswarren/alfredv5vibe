@@ -1170,6 +1170,121 @@ order across runs; Q5 partial deletes; Q6 marking Q50 sets; Q7 11-18 as their ow
   test 7 691e5fc4-6c89-4850-ab8e-66de082d8e52.
 - Test 9's line 2 still names the _pending_ file (a comment); test 9 was not in s26's scope: fix at s27.
 
+## s36 (sb3_runpages-w4p-s36-k5wz): the replacements pass; the replaced h6v tests deleted
+
+Results (Alex, s36 prompt): test 13 passed 36/36, test 14 177/177, test 15 111/111.
+
+Deleted from supabase/tests/sb3_pages-h6v/: 11_reads_cannot_undo, 12_logic_runs, 13_logic_fixes, 14_already_gone,
+15_keep_left, 16_sf_read_queries and 18_org_type_label (_test.sql). The deletions were made without git rm, since
+git rm stages them and the Switchboard rules allow no state-changing git command; they are left unstaged.
+17_manifest_words_test.sql stays for 2.sw7, and so do 1 to 9.
+
+Names still found in the repo, all history, none changed: docs/progress-sb3_pages-h6v.md, the h6v spec (17.32.3),
+the header comments of migrations 260 to 265 and 267, and the origin lines of tests 13 to 15.
+
+## s35 (sb3_runpages-w4p-s35-q3bk): tests 13, 14 and 15 queued with --test
+
+| Test | Action id |
+|---|---|
+| 13_data_op_reads_test.sql | eba0ec6c-48c1-40c8-aba8-92960759e28f |
+| 14_logic_runs_test.sql | 070ad694-8309-4150-90f5-bebc86806c82 |
+| 15_logic_outcome_test.sql | 80c64dc2-ea27-4bdd-a6fa-1623a0b12009 |
+
+No test file changed. Queued is not run: the results come back to the chat.
+
+## s34 (sb3_runpages-w4p-s34-f2ym): test 15 written from h6v 13, 14 and 15, not queued
+
+supabase/tests/sb3_runpages-w4p/15_logic_outcome_test.sql: one shared setup of 21 logic data operations on test 14's
+7b base (reviews with commit_full and diff, a passed Deploy and count, then Start), one project each. Sections, each
+naming its h6v origin: h6v 13 (id_file none, the job's counts on 272's message, search, report_refused), h6v 14
+(already_gone, its refusals, queue/consume/retry once what is left changed), h6v 15 (resend cases a to g). New: job
+{id, started_at} refusals; Check results (refused before an outcome, a failed one refreshes nothing, a passed one closes
+both, then refused again, the removal page refused, a resend carries nothing); both database-only keys refused.
+
+Dropped: the comment checks; h6v 13's job_whole_nothing_left, now job_whole_carries_earlier_class (264's carry); the
+60,000 counts (now 3); the filter selection; the three setup checks, now setup_all_started.
+
+Cold review (read-only Agent; no tool was refused): no failing check traced. Wording findings 1 to 5 (a loop comment,
+the live-body list, two new checks and the setup merge missing from the header, a migration number) fixed; v_run is
+reset before the refusal loop. Unprotected setup calls left as they are, as at s33.
+
+## s33 (sb3_runpages-w4p-s33-t8hw): test 14 written from h6v 12 and 18, not queued
+
+supabase/tests/sb3_runpages-w4p/14_logic_runs_test.sql uses one 7b logic base:
+- ids selection (soql for search input), operation.writes, class with input, batch_size and the rehearsal list;
+- 270's step lists;
+- reviews with commit_full and diff.
+
+It keeps, each section naming its h6v item:
+- from h6v 12: the queue, removal page, consume, outcome, evidence and correct checks;
+- from h6v 18: the code_review label loop.
+
+What is new:
+- 7b shape refusals replace h6v's filter-only and operation.fields checks;
+- batch size and rehearsal comparisons;
+- a review with no diff refused;
+- the job {id, started_at};
+- a records_filter edit to a file refused.
+
+Consume's class gate is tested through Deploy and count, which passes the same gate. Start runs after a passed Deploy and count (270, contract 7).
+
+Dropped:
+- the 50,000-record input rule;
+- the filter-only selection;
+- operation.fields' own checks;
+- the comments_say_261/267 checks.
+
+Cold review (read-only Agent; no tool was refused): it found no failing check. Its three findings:
+- one drop (pre_search_over_50000_accepted) was not named in the header. Fixed.
+- some refusals write no *_got entry when they fail. Left: this only costs a reason in the output.
+- some set-up calls are unprotected, as in h6v. Left: each was traced as succeeding.
+
+## s32 (sb3_runpages-w4p-s32-c7rd): test 13 written from h6v 11, not queued
+
+supabase/tests/sb3_runpages-w4p/13_data_op_reads_test.sql, on 270's shapes and 277's shape check:
+- item 0: a delete selected by soql and an update by values.one selected by ids, each pre-check with its rehearsal list.
+  Knock-on counts may differ; the other count, expected, total, an operation detail, the selection (new), the rehearsal
+  (new) and the values (new) are refused.
+- item 1: the preview's run.reads.
+- item 2: cannot_undo wording edits, as before. The check page drops rehearsal from the row and the edits, because a
+  check carries none.
+Dropped: the undelete (days_left) cases, removed at s51, and operation.field/value, gone at 270.
+Cold review (read-only Agent; no tool was refused): it traced every check as passing. Two findings, both fixed:
+- h6v's total-count case was lost; it is now delete_total_still_refused.
+- the check-page guard pattern now matches its check's.
+Claimed the file at the step, since the scope names it.
+
+## 2.rp1 status (hub m101)
+
+2.rp1 stays open. s17 to s30 are done; its step-list (manifest) parts wait on the helper's 2.sw7.
+
+## s31 (sb3_runpages-w4p-s31-n4ge): 2.rp2 plan, the h6v tests 11 to 18 on today's contract (hub m101), read only
+
+Common to 12 to 15 and 18: each queues its logic runs with selected_by {kind: filter} (gone at 270, contract 1) and
+without operation.writes, batch_size or a list-shaped rehearsal (270 sections 3 and 7; 274), so every case now fails at
+set-up. The functions under test (261 to 264, 267) are still live inside 270 and 272's bodies.
+- 11_reads_cannot_undo (260): a data operation vs its pre-check (undelete days_left, a delete's knock-on counts),
+  the preview's run.reads, the cannot_undo wording edit. Stale: undelete gone (s51), an update by operation.field (270
+  section 2). Not covered by 2 to 12. Rewrite without the undelete parts.
+- 12_logic_runs (261): logic queue, removal page, tests evidence, consume, correct, outcome. Stale: filter selection,
+  no writes, batch_size or rehearsal. Test 2 covers the 7b logic shape only. Rewrite, on a shared 7b logic base.
+- 13_logic_fixes (262), 14_already_gone (263), 15_keep_left (264): record_run_outcome on logic runs (id_file, the
+  job's counts, report_refused, already_gone, what an earlier run left). Stale: the same logic set-up. Test 6 covers
+  272's still_left repo only. Fold the three into one file on the shared base.
+- 16_sf_read_queries (265): structured sf_read queries. Stale: 271 refuses 265's shapes on a new row; test 5 covers
+  271 and 265's shapes on old rows. Retire.
+- 17_manifest_words (266): manifests through a correction. Waits on 2.sw7 (the manifest): leave for later.
+- 18_org_type_label (267): the code_review label by the target's org type. Stale: the logic set-up. Fold into the
+  rewritten 12 (a few cases).
+
+New files, in supabase/tests/sb3_runpages-w4p/, run in order:
+- 13_data_op_reads_test.sql (from 11), 14_logic_runs_test.sql (from 12 and 18), 15_logic_outcome_test.sql (from 13,
+  14 and 15). Each restates the checks it keeps, notes which h6v file and item each came from, and lists what it drops.
+No migration and no deploy: tests only, queued with --test (no db: claims). Old h6v files 11 to 16 and 18 are deleted
+only after their replacements pass, in a step of their own; 17 stays.
+2.rp2 steps: s31 plan; s32 build 13; s33 build 14; s34 build 15; s35 queue 13 to 15 and fix; s36 delete the
+replaced h6v files; s37 Checkpoint. Seven.
+
 ## s30d (sb3_runpages-w4p-s30d-v5qa): an insert-only multi's kept objects live (hub m99)
 
 - 278 applied (CONFORMANT); tests passed: 12 17/17, 9 127/127.
@@ -1404,29 +1519,21 @@ database step. Deploys: mcp only, after 277 is applied.
 | s30b (to the report) | 13:26:45 | 13:32:01 | 5m 16s |
 | s30c (to the report) | 13:35:49 | 13:37:08 | 1m 19s |
 | s30d (to the report) | 13:46:29 | 13:46:49 | 0m 20s |
+| s31 (to the report) | 13:51:07 | 13:52:59 | 1m 52s |
+| s32 (to the report) | 13:54:05 | 14:00:19 | 6m 14s |
+| s33 (to the report) | 14:01:43 | 14:15:00 | 13m 17s |
+| s34 (to the report) | 14:18:09 | 14:30:41 | 12m 32s |
+| s35 (to the report) | 14:41:36 | 14:41:48 | 0m 12s |
+| s36 (to the report) | 14:59:27 | 14:59:48 | 0m 21s |
 
 ## Next step's scope
 
-Before 2.rp2: Alex's Checkpoint for s30 with these UNCOMMITTED paths, releasing
-db:fn:switchboard_record_kept_test_records, db:deploy and db:migration:278:
-- docs/progress-sb3_runpages-w4p.md
-- supabase/functions/switchboard-runner/core.ts
-- supabase/functions/switchboard-runner/core.test.mjs
-- supabase/migrations/278_multi_kept_objects.sql
-- supabase/tests/sb3_runpages-w4p/12_multi_kept_objects_test.sql
-- supabase/tests/sb3_runpages-w4p/9_kept_sets_test.sql
-
-2.rp2, first step: a plan only, read only. Rewriting supabase/tests/sb3_pages-h6v/ files 11 to 18
-(11_reads_cannot_undo, 12_logic_runs, 13_logic_fixes, 14_already_gone, 15_keep_left, 16_sf_read_queries,
-17_manifest_words, 18_org_type_label) to today's contract (7b request shapes: values.one/per_row, soql/ids/file
-selection, the rehearsal block by kind (277), kept sets per object (275, 278), delete page by_object). For each file:
-what it covers, which checks are stale and why (the migration or revision that changed it), whether each is already
-covered by a sb3_runpages-w4p test (2 to 12), and whether to rewrite, fold into another file, or retire it. Name the
-new or changed test files, their numbering and run order, and the claims (none on db:, tests only, queued --test).
+s37 (2.rp2, step 7 of 7): Alex runs gitpush Checkpoint for this worktree with the paths below (the three new tests,
+the seven deletions, this progress file). No CLI work.
 
 - create: nothing
-- update: docs/progress-sb3_runpages-w4p.md
+- update: nothing
 - delete: nothing
 - deploy: nothing
 - SQL: none
-- Estimated run: 10m
+- Estimated run: 0m (Alex's Checkpoint only)
