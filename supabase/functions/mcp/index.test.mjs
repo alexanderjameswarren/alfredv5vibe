@@ -318,6 +318,8 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /The old \{count, sandbox\} is refused\./);
   assert.match(q.cfg.description, /recorded only when it stopped at the rehearsal \(ok true, pass false, failed_check "rehearsal"; Q50\)/);
   assert.match(q.cfg.description, /counts\.by_object \[\{object, count\}\], checked by the database against the recorded sets/);
+  // 2.rp1 s29b (contract 5 revision 25, hub m93): no rehearsal block on an insert, an upsert or an insert-only multi.
+  assert.match(q.cfg.description, /an insert, an upsert, or a multi whose every step is one, carries no rehearsal block, on any page, and one sent is refused \("Leave rehearsal out: an insert or an upsert carries no rehearsal block\."; revision 25\)/);
   assert.match(q.cfg.description, /merge by object .*and delete children first across all of them \(an object after every object some run cleaned up before it, then by name, case ignored\)/);
   assert.match(q.cfg.description, /a delete is all or nothing/);
   assert.match(q.cfg.description, /"left after the stop", apart from records kept on purpose/);

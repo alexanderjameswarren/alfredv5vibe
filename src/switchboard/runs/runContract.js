@@ -1579,9 +1579,15 @@ function runPartsProblems(r) {
   }
   const h = r.rehearsal;
   const codes = (Array.isArray(r.steps) ? r.steps : []).map((s) => s?.code);
+  // Revision 25 (hub m93): an insert, an upsert, or a multi of only those selects no records, so carries no rehearsal.
+  const ms = r.operation?.steps;
+  const inserting = ['insert', 'upsert'].includes(r.operation?.kind) || (r.operation?.kind === 'multi' && Array.isArray(ms)
+    && ms.length > 0 && ms.every((s) => isPlain(s) && ['insert', 'upsert'].includes(s.kind)));
   if (h !== undefined && !WRITE_PAGES.includes(r.page)) {
     out.push('Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.');
-  } else if (h === undefined && ['precheck', 'correction'].includes(r.page) && codes.includes('rehearse_operation')) {
+  } else if (h !== undefined && inserting) {
+    out.push('Leave rehearsal out: an insert or an upsert carries no rehearsal block.');
+  } else if (h === undefined && ['precheck', 'correction'].includes(r.page) && codes.includes('rehearse_operation') && !inserting) {
     out.push('Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.');
   } else if (h !== undefined) out.push(...rehearsalShapeProblems(h, r));
   return out;

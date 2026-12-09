@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-09 12:39, through migration 276 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-09 13:16, through migration 277 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -14066,6 +14066,8 @@ declare
   v_own_obj text;
   v_own_f   text[];
   v_key     text;
+  -- Section 5 (revision 25): an insert, an upsert, or a multi of only those: nothing selects records.
+  v_ins     boolean;
 begin
   -- A request that isn't an object is each caller's own refusal.
   if jsonb_typeof(p) is distinct from 'object' then
@@ -14079,6 +14081,11 @@ begin
   v_sk    := v_s->>'kind';
   select array_remove(coalesce(array_agg(s->>'code'), '{}'), null) into v_codes
     from jsonb_array_elements(case when jsonb_typeof(p->'steps') = 'array' then p->'steps' else '[]'::jsonb end) s;
+  v_ins := coalesce(v_kind in ('insert', 'upsert')
+                    or case when v_kind = 'multi' and jsonb_typeof(v_op->'steps') = 'array'
+                            then jsonb_array_length(v_op->'steps') >= 1
+                                 and not exists (select 1 from jsonb_array_elements(v_op->'steps') st
+                                                  where not coalesce(jsonb_typeof(st) = 'object' and (st->>'kind') in ('insert', 'upsert'), false)) end, false);
 
   -- ---- Section 1: the selection, on every page that selects (a check, delete page or removal page selects nothing).
   if v_page not in ('check', 'delete_test_data', 'remove_temp_code') then
@@ -14242,13 +14249,16 @@ begin
     end if;
   end if;
 
-  -- ---- Section 5 (revision 22): the rehearsal, needed wherever the rehearsal runs. runContract.js
-  -- rehearsalShapeProblems' order and words.
+  -- ---- Section 5 (revisions 22 and 25): the rehearsal, needed wherever the rehearsal selects records; an insert,
+  -- an upsert, or a multi of only those, carries none. runContract.js requestProblems' order and words.
   if p ? 'rehearsal' and not (v_page = any(c_write)) then
     return 'Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.';
   end if;
+  if p ? 'rehearsal' and v_ins then
+    return 'Leave rehearsal out: an insert or an upsert carries no rehearsal block.';
+  end if;
   if not (p ? 'rehearsal') then
-    if v_page in ('precheck', 'correction') and 'rehearse_operation' = any(v_codes) then
+    if v_page in ('precheck', 'correction') and 'rehearse_operation' = any(v_codes) and not v_ins then
       return 'Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.';
     end if;
   else
@@ -14410,7 +14420,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1, 2.rp1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8; a WHERE with a clause of its own, contract 1 and 14; the rehearsal block in section 5 revision 22: test_records a list of {object, soql}, set-up files bare names, Q58), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
+COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1, 2.rp1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8; a WHERE with a clause of its own, contract 1 and 14; the rehearsal block in section 5 revision 22: test_records a list of {object, soql}, set-up files bare names, Q58; and revision 25: none on an insert, an upsert or a multi of only those), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
 
 
 

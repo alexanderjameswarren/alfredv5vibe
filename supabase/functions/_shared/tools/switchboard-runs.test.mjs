@@ -350,8 +350,16 @@ test("correct (s36b): an echoed test_data_of.request_id in capitals is lower-cas
 
 // s37 (O29, O27): an insert whose rows come from a file of rows on the PC, with the file's SHA-256.
 const SHA = "0123456789abcdef".repeat(4);
-const BY_FILE = () => ({ ...DATAOP(), operation: { kind: "insert", object: "Gift__c", file: "gifts.csv", file_sha256: SHA, match_field: "Import_Ref__c" },
+// 2.rp1 s29b (revision 25): an insert carries no rehearsal block.
+const NO_REHEARSAL = ({ rehearsal: _h, ...r }) => r;
+const BY_FILE = () => ({ ...NO_REHEARSAL(DATAOP()), operation: { kind: "insert", object: "Gift__c", file: "gifts.csv", file_sha256: SHA, match_field: "Import_Ref__c" },
   selected_by: { kind: "file", text: "The 45 rows in gifts.csv." }, details: {} });
+
+test("queue (2.rp1 s29b, revision 25): an insert with a rehearsal block is refused before the database", async () => {
+  const db = await refusal(m.queueSwitchboardRunRequestTool, { request: { ...BY_FILE(), rehearsal: DATAOP().rehearsal } },
+    /Leave rehearsal out: an insert or an upsert carries no rehearsal block\./);
+  assert.equal(db.calls.length, 0);
+});
 
 test("queue (s37, O29/O27): a file selection with its hash reaches the database unchanged, with no records query", async () => {
   const { db } = await run(m.queueSwitchboardRunRequestTool, { request: BY_FILE() });

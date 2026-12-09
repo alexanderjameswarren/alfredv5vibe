@@ -93,6 +93,9 @@ jest.mock('../../supabaseClient', () => ({ supabaseUrl: 'https://db.example', su
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
+/** Revision 25: an insert, an upsert, or a multi whose every step is one, carries no rehearsal block. */
+const inserting = (op) => ['insert', 'upsert'].includes(op?.kind) || (op?.kind === 'multi' && Array.isArray(op.steps) && op.steps.length > 0
+  && op.steps.every((s) => ['insert', 'upsert'].includes(s?.kind)));
 /** A sample pre-check request, invented values. */
 const precheck = (over = {}) => ({
   page: 'precheck', project_code: 'demo_gifts-x1y', run_tag: 'demo_gifts-x1y-s4-ab12', client: 'Demo Client',
@@ -102,9 +105,12 @@ const precheck = (over = {}) => ({
   // 7b.1 s6 (contract 1, 2, 5): values under operation.values, the Ids inline, and the rehearsal's TEST records.
   operation: { kind: 'update', object: 'Gift', values: { one: { fields: { Campaign__c: 'Spring 2026' } } } },
   selected_by: { kind: 'ids', text: '45 Ids listed by diagnosis', ids: ['a0B000000000001AAA', 'a0B000000000002'] },
-  // Contract 5 (revision 22): one entry, for the operation's object, whichever the test names.
-  rehearsal: ((o) => ({ test_records: [{ object: o, soql: `SELECT Id, Name FROM ${o} WHERE Name LIKE 'TEST-%'` }], expect: { key_field: 'Name', pick: ['TEST-1'], skip: ['TEST-2'] } }))(
-    typeof over.operation?.object === 'string' ? over.operation.object : 'Gift'),
+  // Contract 5 (revision 22): one entry, for the operation's object, whichever the test names. Revision 25: none on
+  // an insert, an upsert or a multi of only those.
+  ...(inserting(over.operation) ? {} : {
+    rehearsal: ((o) => ({ test_records: [{ object: o, soql: `SELECT Id, Name FROM ${o} WHERE Name LIKE 'TEST-%'` }], expect: { key_field: 'Name', pick: ['TEST-1'], skip: ['TEST-2'] } }))(
+      typeof over.operation?.object === 'string' ? over.operation.object : 'Gift'),
+  }),
   counts: { expected: 45, total: 45 },
   steps: ['count_listed', 'login_can_change', 'list_automation', 'save_backup', 'create_test', 'rehearse_operation', 'rehearse_undo', 'delete_test']
     .map((code) => ({ code })),
@@ -311,6 +317,30 @@ describe('requestProblems, s28: pretend, O17, O2 and O5', () => {
       expect(rp(dataop({ page: 'undo', counts: { expected: 45, undo_up_to: 45 }, steps: [{ code: 'skip_edited' }, { code: 'write' }],
         undo_of: { run_tag: 'x-s1-ab12', request_id: ID }, rehearsal: undefined, check: { mode: 'read_back' } })))
         .toEqual(['Leave check out: only a pre-check, a data operation or a correction says how success is checked.']);
+    });
+    test('revision 25 (hub m93): an insert, an upsert, or a multi of only those, carries no rehearsal block', () => {
+      const LEAVE = 'Leave rehearsal out: an insert or an upsert carries no rehearsal block.';
+      const ADD = 'Add rehearsal: {test_records, expect}, how the rehearsal finds its TEST records and which the selection must pick.';
+      const h = precheck().rehearsal;
+      const reh = (r) => rp(r).filter((m) => /^(Leave rehearsal out|Add rehearsal):/.test(m));
+      const ins = { kind: 'insert', object: 'Gift', file: 'g.csv', match_field: 'Ref__c' };
+      const ups = { kind: 'upsert', object: 'Gift', file: 'g.csv', external_id: 'Ref__c' };
+      const multi = (kinds) => ({ kind: 'multi', steps: kinds.map((kind, i) => ({ object: `O${i}__c`, kind, count: 1 })) });
+      for (const page of ['precheck', 'dataop', 'correction']) {
+        const make = page === 'dataop' ? dataop : (o) => precheck({ page, ...o });
+        for (const operation of [ins, ups, multi(['insert', 'upsert'])]) {
+          expect(reh(make({ operation, rehearsal: h }))).toEqual([LEAVE]);
+          expect(reh(make({ operation }))).toEqual([]);
+        }
+        // Update, delete and logic still need it where the rehearsal runs; a multi with any other step too.
+        for (const operation of [{ kind: 'update', object: 'Gift' }, { kind: 'delete', object: 'Gift' }, { kind: 'logic', object: 'Gift' }, multi(['insert', 'update'])]) {
+          expect(reh(make({ operation, rehearsal: undefined }))).toEqual(page === 'dataop' ? [] : [ADD]);
+          expect(reh(make({ operation }))).not.toContain(LEAVE);
+        }
+      }
+      // A page that doesn't write keeps its own words, whatever the kind.
+      expect(reh(precheck({ page: 'check', operation: ins, rehearsal: h })))
+        .toEqual(['Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.']);
     });
     test('rehearsal: needed where the rehearsal runs; setup, test_records and expect each checked', () => {
       expect(rp(precheck({ rehearsal: undefined })))

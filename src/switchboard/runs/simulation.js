@@ -229,7 +229,10 @@ const passedEvidence = (now, hoursAgo) => ['count', 'login', 'automation', 'back
 /** A data operation page on the update scenario's frame, with its own operation, counts, undo and sample. */
 function dataop(now, over, records) {
   const s = SCENARIOS['dataop-update'].build(now);
-  return { request: { ...s.request, ...over }, sample: { records } };
+  // 2.rp1 s29b (revision 25): an insert, an upsert or a multi (every step an insert) carries no rehearsal block.
+  const { rehearsal: _h, ...noRehearsal } = s.request;
+  const frame = ['insert', 'upsert', 'multi'].includes(over.operation?.kind) ? noRehearsal : s.request;
+  return { request: { ...frame, ...over }, sample: { records } };
 }
 
 const UNDO_STEPS = ['skip_edited', 'login_can_write', 'automation_unchanged', 'type_count', 'write', 'read_back', 'save_results'];
