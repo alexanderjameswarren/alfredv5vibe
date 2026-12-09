@@ -299,6 +299,13 @@ test("sb3 B3: the four run page tools are registered, say approval is only on th
   assert.match(q.cfg.description, /one \{fields: \{Field: value\}\} \(1 to 100 fields.*null blanks the field\) or per_row \{file, columns, sha256\} \(columns Id first, then 1 to 99 fields/);
   assert.match(q.cfg.description, /\{mode: read_back\}.*\{mode: separate, query \(a SELECT of at most 20,000 characters\), reason \(1 to 300 characters\)\}/);
   assert.match(q.cfg.description, /\{setup\?, test_records, expect\}: setup 1 to 10 sandbox steps.*expect \{key_field, pick: \[values\], skip: \[values\]\}/);
+  // s21b (contract 5, revision 22): test_records as a list, Q58, the refusals and manifest.setup.
+  assert.match(q.cfg.description, /test_records a list \[\{object, soql\}\], one entry per object, no object twice, each soql a SELECT of Id FROM that object, the operation's object's entry also selecting expect\.key_field/);
+  assert.match(q.cfg.description, /each key value once across pick and skip together/);
+  assert.match(q.cfg.description, /Refused for now: set-up on a logic run, and set-up with keep_test_records\./);
+  assert.match(q.cfg.description, /manifest\.setup \{layers: \[\[step numbers\], \.\.\.\]\}, each step once/);
+  assert.match(q.cfg.description, /A single-string test_records is refused\./);
+  assert.doesNotMatch(q.cfg.description, /test_records a SELECT that finds/);
   assert.match(q.cfg.description, /batch_size \{size, why\}: the batch scope, a whole number 1 to 200/);
   assert.match(q.cfg.description, /EVERY UNDO NAMES THE DATA OPERATION IT UNDOES \(section 8\): undo_of\.request_id/);
   assert.doesNotMatch(q.cfg.description, /50,000|joined by AND|labelled "sandbox records" when/);

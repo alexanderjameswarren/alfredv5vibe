@@ -207,8 +207,16 @@ function ContractRows({ r }) {
                 </ol>
               </span>
             )}
-            <span className="block">The TEST records it made:</span>
-            <pre data-testid="run-rehearsal-test-records" className={PRE}>{reh.test_records}</pre>
+            <span className="block">The TEST records it made, by object:</span>
+            {/* Contract 5 (revision 22): one line per object, its SELECT under it. */}
+            <ul data-testid="run-rehearsal-test-records" className="list-none pl-0 m-0">
+              {reh.test_records.map((t) => (
+                <li key={t.object} data-testid="run-rehearsal-test-records-row" data-object={t.object} className="mb-1">
+                  <span className="font-mono">{t.object}</span>
+                  <pre className={PRE}>{t.soql}</pre>
+                </li>
+              ))}
+            </ul>
             <span data-testid="run-rehearsal-expect" className="block mt-1">
               By <span className="font-mono">{reh.key_field}</span>, the selection must pick {reh.pick.length ? reh.pick.join(', ') : 'none'} and skip {reh.skip.length ? reh.skip.join(', ') : 'none'}.
             </span>

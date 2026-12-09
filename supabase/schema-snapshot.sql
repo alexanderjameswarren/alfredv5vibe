@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-08 17:09, through migration 273 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-09 07:50, through migration 274 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -13939,6 +13939,21 @@ declare
   v_own   text;
   v_k     text;
   v_i     bigint;
+  -- Section 5 (revision 22): the test_records entries, each read as runContract.js testRecordsSelect reads it.
+  v_t       jsonb;
+  v_e       jsonb;
+  v_n       bigint;
+  v_q       text;
+  v_prev    text;
+  v_l       text;
+  v_pos     integer;
+  v_obj     text;
+  v_fields  text[];
+  v_bad     bigint;
+  v_bad_obj text;
+  v_own_obj text;
+  v_own_f   text[];
+  v_key     text;
 begin
   -- A request that isn't an object is each caller's own refusal.
   if jsonb_typeof(p) is distinct from 'object' then
@@ -14115,7 +14130,8 @@ begin
     end if;
   end if;
 
-  -- ---- Section 5: the rehearsal, needed wherever the rehearsal runs.
+  -- ---- Section 5 (revision 22): the rehearsal, needed wherever the rehearsal runs. runContract.js
+  -- rehearsalShapeProblems' order and words.
   if p ? 'rehearsal' and not (v_page = any(c_write)) then
     return 'Leave rehearsal out: only a pre-check, a data operation or a correction carries the rehearsal.';
   end if;
@@ -14128,18 +14144,7 @@ begin
     if not coalesce(case when jsonb_typeof(v_h) = 'object' then (v_h - array['setup', 'test_records', 'expect']) = '{}'::jsonb end, false) then
       return 'Fix rehearsal: {setup?, test_records, expect}, nothing else.';
     end if;
-    if not coalesce(jsonb_typeof(v_h->'test_records') = 'string' and (v_h->>'test_records') ~* '^\s*select\s', false) then
-      return 'Fix rehearsal.test_records: a SELECT that finds every TEST record the rehearsal made.';
-    end if;
-    v_x := v_h->'expect';
-    if not coalesce(case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'pick') = 'array' and jsonb_typeof(v_x->'skip') = 'array'
-                         then (v_x - array['key_field', 'pick', 'skip']) = '{}'::jsonb
-                              and jsonb_typeof(v_x->'key_field') = 'string' and (v_x->>'key_field') ~ c_api
-                              and jsonb_array_length(v_x->'pick') + jsonb_array_length(v_x->'skip') >= 1
-                              and not exists (select 1 from jsonb_array_elements((v_x->'pick') || (v_x->'skip')) e
-                                               where not (jsonb_typeof(e) = 'number' or (jsonb_typeof(e) = 'string' and (e #>> '{}') ~ '\S'))) end, false) then
-      return 'Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.';
-    end if;
+    -- b. The set-up: 1 to 10 inserts, each file a bare file name (in the client repo's data-ops/<project code>/ folder).
     if v_h ? 'setup' then
       v_x := v_h->'setup';
       if not coalesce(case when jsonb_typeof(v_x) = 'array'
@@ -14149,10 +14154,93 @@ begin
                                                                          then (e - 'insert'::text) = '{}'::jsonb
                                                                               and ((e->'insert') - array['object', 'file', 'sha256']) = '{}'::jsonb
                                                                               and jsonb_typeof(e->'insert'->'object') = 'string' and (e->'insert'->>'object') ~ c_api
-                                                                              and jsonb_typeof(e->'insert'->'file') = 'string' and (e->'insert'->>'file') ~ '\S'
+                                                                              and jsonb_typeof(e->'insert'->'file') = 'string' and (e->'insert'->>'file') ~ '[^ \t\n\r\f\v]'
+                                                                              and strpos(e->'insert'->>'file', '/') = 0
+                                                                              and strpos(e->'insert'->>'file', '\') = 0
+                                                                              and strpos(e->'insert'->>'file', '..') = 0
                                                                               and jsonb_typeof(e->'insert'->'sha256') = 'string' and (e->'insert'->>'sha256') ~ c_sha end, false)) end, false) then
-        return 'Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}} (sha256 64 lower-case hex).';
+        return 'Fix rehearsal.setup: 1 to 10 steps, each {insert: {object, file, sha256}}: file a bare file name (no folder), sha256 64 lower-case hex.';
       end if;
+      -- c. Refused for now.
+      if v_logic then
+        return 'Leave rehearsal.setup out of a logic run: set-up is not taken on a logic run yet.';
+      end if;
+      if p ? 'keep_test_records' then
+        return 'Leave rehearsal.setup out, or keep_test_records: set-up and kept TEST records are not taken together yet.';
+      end if;
+    end if;
+    -- d. A list [{object, soql}], one entry per object (case ignored), no object twice.
+    v_t := v_h->'test_records';
+    if not coalesce(case when jsonb_typeof(v_t) = 'array'
+                         then jsonb_array_length(v_t) >= 1
+                              and not exists (select 1 from jsonb_array_elements(v_t) x
+                                               where not coalesce(case when jsonb_typeof(x) = 'object'
+                                                                       then (x - array['object', 'soql']) = '{}'::jsonb
+                                                                            and jsonb_typeof(x->'object') = 'string' and (x->>'object') ~ c_api
+                                                                            and jsonb_typeof(x->'soql') = 'string' end, false))
+                              and (select count(distinct lower(x->>'object')) from jsonb_array_elements(v_t) x) = jsonb_array_length(v_t) end, false) then
+      return 'Fix rehearsal.test_records: a list of {object, soql}, one entry per object, no object twice.';
+    end if;
+    -- e. Each soql: brackets (subqueries) dropped, white space one space, then "select <fields> from <Object>".
+    for v_e, v_n in select t.x, t.n - 1 from jsonb_array_elements(v_t) with ordinality t(x, n) order by t.n loop
+      v_obj := null;
+      v_fields := null;
+      v_q := v_e->>'soql';
+      loop
+        v_prev := v_q;
+        v_q := regexp_replace(v_q, '\([^()]*\)', '', 'g');
+        exit when v_q = v_prev;
+      end loop;
+      -- ASCII white space only, as runContract.js SQL_SPACE (a no-break space is not white space in either).
+      v_q := btrim(regexp_replace(v_q, '[ \t\n\r\f\v]+', ' ', 'g'));
+      v_l := lower(v_q);
+      v_pos := strpos(v_l, ' from ');
+      if left(v_l, 7) = 'select ' and v_pos >= 8 then
+        v_obj := substring(substr(v_q, v_pos + 6) from '^([A-Za-z][A-Za-z0-9_]*)(?: |$)');
+        if v_obj is not null then
+          v_fields := array(select btrim(f) from unnest(string_to_array(substr(v_l, 8, v_pos - 8), ',')) f);
+        end if;
+      end if;
+      if v_bad is null and (v_obj is null or lower(v_obj) <> lower(v_e->>'object') or not ('id' = any(v_fields))) then
+        v_bad := v_n;
+        v_bad_obj := v_e->>'object';
+      end if;
+      if v_own_obj is null and jsonb_typeof(v_op->'object') = 'string' and lower(v_e->>'object') = lower(v_op->>'object') then
+        v_own_obj := v_e->>'object';
+        v_own_f := v_fields;
+      end if;
+    end loop;
+    if v_bad is not null then
+      return format('Fix rehearsal.test_records[%s]: soql must be a SELECT that includes Id, FROM %s.', v_bad, v_bad_obj);
+    end if;
+    -- f. An entry for the operation's object, then each set-up step's, in order (the set-up is whole by here).
+    select u.o into v_k
+      from unnest(case when jsonb_typeof(v_op->'object') = 'string' and (v_op->>'object') <> '' then array[v_op->>'object'] else '{}'::text[] end
+                  || case when v_h ? 'setup' then array(select s.e->'insert'->>'object' from jsonb_array_elements(v_h->'setup') with ordinality s(e, n) order by s.n)
+                          else '{}'::text[] end) with ordinality u(o, i)
+     where not (lower(u.o) = any(array(select lower(x->>'object') from jsonb_array_elements(v_t) x)))
+     order by u.i limit 1;
+    if v_k is not null then
+      return format('Add rehearsal.test_records: an entry for %s; the operation''s object and every set-up step''s object need one.', v_k);
+    end if;
+    -- g. The key field, in the operation object's SELECT only.
+    v_key := case when jsonb_typeof(v_h->'expect') = 'object' and jsonb_typeof(v_h->'expect'->'key_field') = 'string' then v_h->'expect'->>'key_field' end;
+    if v_own_obj is not null and v_key ~ c_api and not (lower(v_key) = any(v_own_f)) then
+      return format('Fix rehearsal.test_records: the %s entry''s SELECT must include the key field %s.', v_own_obj, v_key);
+    end if;
+    -- h. expect, then Q58.
+    v_x := v_h->'expect';
+    if not coalesce(case when jsonb_typeof(v_x) = 'object' and jsonb_typeof(v_x->'pick') = 'array' and jsonb_typeof(v_x->'skip') = 'array'
+                         then (v_x - array['key_field', 'pick', 'skip']) = '{}'::jsonb
+                              and jsonb_typeof(v_x->'key_field') = 'string' and (v_x->>'key_field') ~ c_api
+                              and jsonb_array_length(v_x->'pick') + jsonb_array_length(v_x->'skip') >= 1
+                              and not exists (select 1 from jsonb_array_elements((v_x->'pick') || (v_x->'skip')) e
+                                               where not (jsonb_typeof(e) = 'number' or (jsonb_typeof(e) = 'string' and (e #>> '{}') ~ '\S'))) end, false) then
+      return 'Fix rehearsal.expect: {key_field (an API name), pick, skip (lists of values)}, naming at least one TEST record.';
+    end if;
+    if (select count(distinct case when jsonb_typeof(e) = 'number' then trim_scale((e #>> '{}')::numeric)::text else e #>> '{}' end) <> count(*)
+          from jsonb_array_elements((v_x->'pick') || (v_x->'skip')) e) then
+      return 'Fix rehearsal.expect: each key value once, across pick and skip together.';
     end if;
   end if;
 
@@ -14210,7 +14298,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1, 2.rp1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8; a WHERE with a clause of its own, contract 1 and 14), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
+COMMENT ON FUNCTION "public"."switchboard_run_request_shape_problem"("p" "jsonb") IS '7b.1, 2.rp1: the first problem with a run request''s shape (contract 7b sections 1 to 5, 7 and 8; a WHERE with a clause of its own, contract 1 and 14; the rehearsal block in section 5 revision 22: test_records a list of {object, soql}, set-up files bare names, Q58), in runContract.js requestProblems'' words, or null. Called by switchboard_queue_run_request and switchboard_correct_run_request.';
 
 
 

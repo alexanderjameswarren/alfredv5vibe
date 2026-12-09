@@ -96,7 +96,8 @@ const DATAOP = () => ({
   operation: { kind: "update", object: "Gift__c", values: { one: { fields: { Campaign__c: "Spring" } } } },
   selected_by: { kind: "ids", text: "45 listed ids", ids: ["a0B000000000001AAA"] }, counts: { expected: 45, total: 45 },
   // 7b.1 s6 (contract 5): the rehearsal's TEST records, which its pre-check and any rehearsal correction need.
-  rehearsal: { test_records: "SELECT Id FROM Gift__c WHERE Name LIKE 'TEST-%'", expect: { key_field: "Name", pick: ["TEST-1"], skip: ["TEST-2"] } },
+  // s21b (revision 22): a list, one {object, soql} per object, the key field in the operation object's SELECT.
+  rehearsal: { test_records: [{ object: "Gift__c", soql: "SELECT Id, Name FROM Gift__c WHERE Name LIKE 'TEST-%'" }], expect: { key_field: "Name", pick: ["TEST-1"], skip: ["TEST-2"] } },
   undo: { level: "standard", mechanics: "Sets each campaign back." },
   steps: [{ code: "still_match_backup" }, { code: "login_can_write" }, { code: "automation_unchanged" }, { code: "type_count" },
     { code: "write" }, { code: "read_back" }, { code: "save_results" }],
