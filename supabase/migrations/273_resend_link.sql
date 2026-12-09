@@ -1,4 +1,4 @@
--- _pending_ (numbered at s19), sb3_runpages-w4p 2.rp1 s18b: the resend link (contract revision 19), Q49, and the WHERE
+-- 273, sb3_runpages-w4p 2.rp1 s18b: the resend link (contract revision 19), Q49, and the WHERE
 -- clause's own words (contract sections 1 and 14, revisions 12 and 13).
 --
 --   0. A guard: each function replaced below is still the body this file was written against (prosrc md5, CRLF read as
@@ -229,7 +229,7 @@ $$;
 comment on function public.switchboard_issue_run_link(uuid, uuid, boolean) is
   'Switchboard 3: issue a run page link (/run/) for a queued request, or a code review link (/review/) with p_review_id. One live link per request version; a version is approved once, so after a used run link a further run is a new request or a correction. 2.rp1 (contract revision 19): with p_resend true, a resend link on an approved data operation whose outcome is a stop before the write with a fresh count (switchboard_resend_stop); resend_of is that stop''s action, and the link''s Approve is switchboard_resend_run_link at the count Alex types. Returns {link_id, url, headline, version} and, for a resend link, resend, resend_of, fresh_count and inside_tolerance.';
 revoke all on function public.switchboard_issue_run_link(uuid, uuid, boolean) from public, anon;
-grant execute on function public.switchboard_issue_run_link(uuid, uuid, boolean) to authenticated;
+grant execute on function public.switchboard_issue_run_link(uuid, uuid, boolean) to authenticated, service_role;
 
 -- ============================================================================
 -- 4. switchboard_resend_run_link: the resend link's Approve, at the fresh count.
@@ -1141,9 +1141,9 @@ begin
        or public.switchboard_where_own_clause('With_Field__c = 1') is not null then
       raise exception 'smoke check: switchboard_where_own_clause gave a wrong answer';
     end if;
-    if public.switchboard_run_request_shape_problem(jsonb_build_object('page', 'precheck',
+    if coalesce(public.switchboard_run_request_shape_problem(jsonb_build_object('page', 'precheck',
          'operation', jsonb_build_object('kind', 'delete'),
-         'selected_by', jsonb_build_object('kind', 'soql', 'text', 'x', 'where', 'A = 1 OFFSET 5'))) not like 'Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET,% (it has OFFSET);%' then
+         'selected_by', jsonb_build_object('kind', 'soql', 'text', 'x', 'where', 'A = 1 OFFSET 5'))), '') not like 'Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET,% (it has OFFSET);%' then
       raise exception 'smoke check: the shape message does not name OFFSET';
     end if;
     -- No signed-in user: each new or changed function refuses with 28000 before reading anything.

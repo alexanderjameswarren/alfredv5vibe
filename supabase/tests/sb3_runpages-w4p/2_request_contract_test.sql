@@ -21,9 +21,9 @@
 --   m. a removal page with no outcome (s8b, hub m4): refused with no Deploy and count or one that didn't deploy, queued
 --      once one deployed the class, class steps only; once a removal page removed it, nothing to queue and no Deploy
 --      and count or Start on the request (m6); the outcome's rule again once Start records one (m5);
---   f. retry_run's p_count (s7): no count once the stop changed records, a count other than the fresh one refused in
---      words, no count resends only a run that never started, the fresh count resends with payload.count, and once
---      only; check_results refused on a data operation that is not a logic run;
+--   f. retry_run's p_count (s7; since 273, 2.rp1, refused): any count is refused in words, first, and writes nothing
+--      (a stop is resent on its resend link, test 7); no count resends only a run that never started; check_results
+--      refused on a data operation that is not a logic run;
 --   w. switchboard_where_own_clause on quoted strings, subqueries and ORDER BY across lines;
 --   the comments, the grants (authenticated executes, anon doesn't) and conformance.
 -- Everything is undone. Run after the migration is applied, with --test.
@@ -137,9 +137,10 @@ begin
       jsonb_build_object('k', 'r_filter_gone', 'base', 'pre', 'set', '{"selected_by": {"kind": "filter", "text": "t"}}'::jsonb,
         'want', 'Fix selected_by.kind: the structured filter is gone; select by soql (selected_by.where), ids or file.'),
       jsonb_build_object('k', 'r_where_own_select', 'base', 'pre', 'set', $j${"selected_by": {"kind": "soql", "text": "t", "where": "SELECT Id FROM Gift__c WHERE A__c = 1"}}$j$::jsonb,
-        'want', 'Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has SELECT); the code adds them.'),
+        -- 273 (2.rp1): every clause word in the message.
+        'want', 'Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own (it has SELECT); only the condition goes here, the code adds the rest.'),
       jsonb_build_object('k', 'r_where_own_order_by', 'base', 'pre', 'set', $j${"selected_by": {"kind": "soql", "text": "t", "where": "A__c = 'x' order\n by Id"}}$j$::jsonb,
-        'want', 'Fix selected_by.where: no SELECT, FROM, LIMIT or ORDER BY of its own (it has ORDER BY); the code adds them.'),
+        'want', 'Fix selected_by.where: no SELECT, FROM, LIMIT, ORDER BY, OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE, UPDATE TRACKING, UPDATE VIEWSTAT or WITH of its own (it has ORDER BY); only the condition goes here, the code adds the rest.'),
       jsonb_build_object('k', 'r_where_90001', 'base', 'pre', 'set', jsonb_build_object('selected_by', jsonb_build_object('kind', 'soql', 'text', 't', 'where', repeat('a', 90001))),
         'want', 'Fix selected_by.where: at most 90,000 characters (it has 90,001).'),
       jsonb_build_object('k', 'r_sandbox_text', 'base', 'pre', 'set', jsonb_build_object('selected_by', (c_pre->'selected_by') || '{"sandbox_text": "s"}'::jsonb),
@@ -410,23 +411,25 @@ begin
            outcome_run_id = v_up_run, outcome_recorded_at = now() - interval '55 minutes'
      where id = v_up;
     select public.switchboard_fingerprint(request || jsonb_build_object('version', version)) into v_fp from public.switchboard_run_requests where id = v_up;
-    -- f1. A stop that already changed records takes no count.
+    -- 273 (2.rp1, contract revision 19): retry_run takes no count; a stop is resent on its own resend link
+    -- (test 7). f1 to f5 check the refusal, in words, before anything is read or written.
+    -- f1. A stop that already changed records: a count is refused.
     v_state := null; v_msg := null;
     begin
       perform public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 47);
     exception when others then v_state := sqlstate; v_msg := sqlerrm;
     end;
-    v_checks := v_checks || jsonb_build_object('f1_no_count_once_changed', coalesce(v_state = '55000' and v_msg like '%a count is taken only after%', false));
-    if v_msg is null or v_msg not like '%a count is taken only after%' then v_checks := v_checks || jsonb_build_object('f1_got', coalesce(v_msg, 'resent')); end if;
+    v_checks := v_checks || jsonb_build_object('f1_count_refused_once_changed', coalesce(v_state = '55000' and v_msg like '%a count is typed on a resend link now%', false));
+    if v_msg is null or v_msg not like '%typed on a resend link%' then v_checks := v_checks || jsonb_build_object('f1_got', coalesce(v_msg, 'resent')); end if;
     update public.switchboard_run_requests set outcome = jsonb_set(outcome, '{stopped,already_changed}', '0'::jsonb) where id = v_up;
-    -- f2. A count other than the fresh one is refused, in words.
+    -- f2. A count other than the fresh one is refused with the same words, not compared with the fresh count.
     v_state := null; v_msg := null;
     begin
       perform public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 46);
     exception when others then v_state := sqlstate; v_msg := sqlerrm;
     end;
-    v_checks := v_checks || jsonb_build_object('f2_wrong_count', coalesce(v_state = '55000'
-      and v_msg = 'switchboard_retry_run: the count typed (46) is not the fresh count (47). Nothing was resent.', false));
+    v_checks := v_checks || jsonb_build_object('f2_wrong_count_refused', coalesce(v_state = '55000'
+      and v_msg = 'switchboard_retry_run: a count is typed on a resend link now, not on the stopped run''s page; ask Claude for one. Nothing was resent.', false));
     if v_state is distinct from '55000' then v_checks := v_checks || jsonb_build_object('f2_got', coalesce(v_msg, 'resent')); end if;
     -- f3. With no count, a run that finished is not resent, as before.
     v_state := null; v_msg := null;
@@ -436,50 +439,25 @@ begin
     end;
     v_checks := v_checks || jsonb_build_object('f3_no_count_not_started_only', coalesce(v_state = '55000' and v_msg like '%is not "not started"%', false));
     if v_msg is null or v_msg not like '%not started%' then v_checks := v_checks || jsonb_build_object('f3_got', coalesce(v_msg, 'resent')); end if;
-    -- f3b. A stop that reports changed records takes no count, even without already_changed.
-    update public.switchboard_run_requests set outcome = (outcome || '{"changed": 12}'::jsonb) #- '{stopped,already_changed}' where id = v_up;
-    v_state := null; v_msg := null;
-    begin
-      perform public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 47);
-    exception when others then v_state := sqlstate; v_msg := sqlerrm;
-    end;
-    v_checks := v_checks || jsonb_build_object('f3b_no_count_once_changed', coalesce(v_state = '55000' and v_msg like '%a count is taken only after%', false));
-    if v_msg is null or v_msg not like '%a count is taken only after%' then v_checks := v_checks || jsonb_build_object('f3b_got', coalesce(v_msg, 'resent')); end if;
-    update public.switchboard_run_requests set outcome = outcome || '{"changed": 0}'::jsonb where id = v_up;
-    -- f3c. A resend at a count is a new write, so it needs every check in use, as Approve does.
-    update public.switchboard_run_requests
-       set evidence = (select jsonb_agg(case when e->>'check' = 'backup' then e || '{"voided": true}'::jsonb else e end) from jsonb_array_elements(evidence) e)
-     where id = v_up;
-    v_state := null; v_msg := null;
-    begin
-      perform public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 47);
-    exception when others then v_state := sqlstate; v_msg := sqlerrm;
-    end;
-    v_checks := v_checks || jsonb_build_object('f3c_count_needs_the_checks', coalesce(v_state = '55000' and v_msg like '%not every check is in use (missing backup)%', false));
-    if v_msg is null or v_msg not like '%missing backup%' then v_checks := v_checks || jsonb_build_object('f3c_got', coalesce(v_msg, 'resent')); end if;
-    update public.switchboard_run_requests
-       set evidence = (select jsonb_agg(e - 'voided') from jsonb_array_elements(evidence) e)
-     where id = v_up;
-    -- f4. The fresh count resends: the same payload with count, the link's write now the new action.
+    -- f4. The fresh count on a resendable stop (nothing changed, every check in use) is refused too, and nothing is
+    -- written: no new action, and the link's write is still the stopped one.
     v_state := null; v_msg := null; v_reply := null;
     begin
       v_reply := public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 47);
     exception when others then v_state := sqlstate; v_msg := sqlerrm;
     end;
-    v_checks := v_checks || jsonb_build_object('f4_fresh_count_resends', coalesce(v_state is null and (v_reply->'count') = '47'::jsonb
-      and (v_reply->>'replaces')::uuid = v_up_act
-      and exists (select 1 from public.switchboard_actions a where a.id = (v_reply->>'action_id')::uuid and a.status = 'consumed'
-                    and a.payload = jsonb_build_object('link_id', v_up_link::text, 'pretend', true, 'count', 47))
-      and exists (select 1 from public.switchboard_run_links l where l.id = v_up_link and l.action_id = (v_reply->>'action_id')::uuid), false));
-    if v_msg is not null then v_checks := v_checks || jsonb_build_object('f4_got', v_msg); end if;
-    -- f5. The resent run is the link's write now and has no outcome, so the count is not taken again.
+    v_checks := v_checks || jsonb_build_object('f4_fresh_count_refused_nothing_written', coalesce(v_state = '55000' and v_msg like '%a count is typed on a resend link now%'
+      and not exists (select 1 from public.switchboard_actions a where a.payload->>'link_id' = v_up_link::text and a.id <> v_up_act)
+      and exists (select 1 from public.switchboard_run_links l where l.id = v_up_link and l.action_id = v_up_act), false));
+    if v_msg is null or v_msg not like '%typed on a resend link%' then v_checks := v_checks || jsonb_build_object('f4_got', coalesce(v_msg, 'resent')); end if;
+    -- f5. The refusal comes first: a bad token with a count is refused for the count, not "no such link".
     v_state := null; v_msg := null;
     begin
-      perform public.switchboard_retry_run('w4p-7b-fr-token', v_fp, c_desk, 47);
+      perform public.switchboard_retry_run('w4p-7b-no-such-token', v_fp, c_desk, 47);
     exception when others then v_state := sqlstate; v_msg := sqlerrm;
     end;
-    v_checks := v_checks || jsonb_build_object('f5_count_once_per_stop', coalesce(v_state = '55000' and v_msg like '%a count is taken only after%', false));
-    if v_msg is null or v_msg not like '%a count is taken only after%' then v_checks := v_checks || jsonb_build_object('f5_got', coalesce(v_msg, 'resent')); end if;
+    v_checks := v_checks || jsonb_build_object('f5_count_refused_first', coalesce(v_state = '55000' and v_msg like '%a count is typed on a resend link now%', false));
+    if v_msg is null or v_msg not like '%typed on a resend link%' then v_checks := v_checks || jsonb_build_object('f5_got', coalesce(v_msg, 'resent')); end if;
     -- f6. check_results on a data operation that is not a logic run is refused.
     v_state := null; v_msg := null;
     begin
@@ -794,7 +772,8 @@ begin
       position('7b.1:' in coalesce(obj_description('public.switchboard_queue_run_request(jsonb)'::regprocedure, 'pg_proc'), '')) > 0
       and position('7b.1:' in coalesce(obj_description('public.switchboard_correct_run_request(uuid, text, jsonb, jsonb)'::regprocedure, 'pg_proc'), '')) > 0
       and position('7b.1' in coalesce(obj_description('public.switchboard_consume_run_link(text, text, jsonb, integer, text)'::regprocedure, 'pg_proc'), '')) > 0
-      and position('7b.1' in coalesce(obj_description('public.switchboard_retry_run(text, text, jsonb, integer)'::regprocedure, 'pg_proc'), '')) > 0
+      -- 273 rewrote retry_run's comment for 2.rp1.
+      and position('2.rp1' in coalesce(obj_description('public.switchboard_retry_run(text, text, jsonb, integer)'::regprocedure, 'pg_proc'), '')) > 0
       and position('7b.1' in coalesce(obj_description('public.switchboard_run_preview(text)'::regprocedure, 'pg_proc'), '')) > 0
       and position('7b.1 s8' in coalesce(obj_description('public.switchboard_check_results_gone(uuid, text)'::regprocedure, 'pg_proc'), '')) > 0
       and position('7b.1 s8b' in coalesce(obj_description('public.switchboard_deploy_count_deployed(uuid)'::regprocedure, 'pg_proc'), '')) > 0, false));

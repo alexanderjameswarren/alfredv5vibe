@@ -961,6 +961,48 @@ the hub's shape and 2.sw7.
   Left: "nothing changed. Some records changed" in the retry box (wording not in this step's brief), and
   docs/7b-run-contract.md:63 still says the stopped page takes the count (out of scope; stale since revision 19).
 
+## s19 (sb3_runpages-w4p-s19-h3vm): M1's database step, prepared
+
+- Drift: main is 71577e5, already in this branch (2c86b25 sits on it). Since 272 (c410de0) the only migration or
+  function change on main is e3a9e99's switchboard-panel/core.ts (a run tag regex): none of switchboard_run_links or
+  the seven functions. No re-plan.
+- Claimed: db:table:switchboard_run_links; db:fn: issue_run_link, resend_run_link, resend_stop, retry_run,
+  run_preview, where_own_clause, run_request_shape_problem; db:deploy. All were free.
+- number-migration writes no file (its help says so), so it ran: 273, supabase/migrations/273_resend_link.sql; it
+  claimed db:migration:273 and that path.
+- md5 check: queued with --test from a scratchpad file (no repo file in scope), action
+  aa9359f9-0104-4b3c-be85-23d72b80df82; returns each function's live md5 beside the guard's, and matches.
+
+## s19b (sb3_runpages-w4p-s19b-r8kc): 273 written and queued, with test 7
+
+- md5 check run dd7eac8f: all five match. 273_resend_link.sql written from the _pending_ file (a diff showed only the
+  header differed), the _pending_ file deleted. It ends with platform_check_conformance(); every new or replaced
+  function has its revoke and grant.
+- Test 2: f1, f2, f4, f5 now check retry_run's refusal of any count (first, in words, nothing written); f3 and f6
+  unchanged; the comments check reads 2.rp1 on retry_run; r_where_own_select and r_where_own_order_by expect 273's
+  WHERE message. Test 7's header names 273.
+- Cold review (16:55:14-16:58:22, read only): fixed test 2's two WHERE messages (would have failed), the smoke check's
+  null-safe shape test, and issue_run_link's service_role grant (the dropped one had it). Left: run_preview's comment
+  doesn't name resend or resent_at. Deploy order: 273 before mcp.
+- Queued: 273, b0ab3cd1-e537-4776-bf6e-2169a65c4dd6; test 7 (--test), dba3945d-5bd4-44f0-ad75-8bef90264c50.
+
+## s19c (sb3_runpages-w4p-s19c-m2tw): deployed
+
+- 273 applied (run 039b6166, smoke check passed, CONFORMANT, 123 tables); test 7 passed 44/44 (run 47fa0564); hub
+  cleared the deploys in sb_dataruns3-h4q-m67.
+- main and origin/main (71577e5) are in this branch. Deployed in order, each "Deployed Functions.":
+  switchboard-runner, mcp (--no-verify-jwt), switchboard-run-pages.
+- check_platform_conformance: CONFORMANT, all 123 non-exempt public tables, anon reaches nothing undecided.
+- Test 2 queued with --test: 626c1e5e-8477-4ba4-b73d-c1f30c03060a.
+
+## s20 (sb3_runpages-w4p-s20-v6jd): M1 done; M2 waits on the hub
+
+- M1 (s18 to s20) is done and live: 273_resend_link.sql applied (run 039b6166, smoke check passed, CONFORMANT, 123
+  tables); test 7 passed 44/44 (run 47fa0564); test 2 passed 87/87 after 273 (run d32ad86e); switchboard-runner, mcp
+  and switchboard-run-pages deployed 2026-12-08 17:02; CONFORMANT. Checkpoint by link after this step.
+- Hub m67: docs/7b-run-contract.md is now one line; the contract lives only in the Project doc claude/7b-run-contract.md.
+- M2 (s21 to s23: s17 items 6 and 8) waits on the hub's revision 22 of contract section 5 (2.sw3's shape).
+
 ## Timing log
 
 | Step | Start | End | Took |
@@ -998,29 +1040,34 @@ the hub's shape and 2.sw7.
 | s18c (to the report) | 15:48:29 | 15:53:12 | 4m 43s |
 | s18d (to the report) | 16:00:48 | 16:08:32 | 7m 44s |
 | s18e (to the report) | 16:17:35 | 16:22:55 | 5m 20s |
+| s19 (to the report) | 16:36:39 | 16:37:55 | 1m 16s |
+| s19b (to the report) | 16:50:46 | 16:59:12 | 8m 26s |
+| s19c (to the report) | 17:01:53 | 17:03:11 | 1m 18s |
+| s20 (to the report) | 17:05:21 | 17:05:50 | 0m 29s |
 
 ## Next step's scope
 
-First, Alex: gitcom in this worktree for s18 to s18e (every changed file in git status except
-supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql, which is numbered at s19 and has no place in history).
+WAITING ON THE HUB: s21 starts only once the hub sends revision 22 of contract section 5 (2.sw3's rehearsal shape) and
+the per-object kept_test_records shape (s17 items 6 and 8); the delete page's steps also wait on 2.sw7.
 
-s19 (2.rp1): M1's database step. Ask Alex for gitsync; drift check (any migration or function change since 272 on
-switchboard_run_links or the seven functions: stop and re-plan); `claims.cmd check` then claim db:table:switchboard_run_links,
-db:fn:switchboard_issue_run_link, db:fn:switchboard_resend_run_link, db:fn:switchboard_resend_stop,
-db:fn:switchboard_retry_run, db:fn:switchboard_run_preview, db:fn:switchboard_where_own_clause,
-db:fn:switchboard_run_request_shape_problem, db:deploy; `claims.cmd number-migration
-supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql`; check the five md5s live (get_sql_read); queue M1, then
-test 7 with --test; deploy switchboard-runner, mcp (--no-verify-jwt), switchboard-run-pages; then Checkpoint.
-Test 2's f-checks are retired or updated here (they call retry_run with a count).
+s21 (2.rp1): M2's build side, read-only plan first if revision 22 changes s17's items 6 or 8. First, `claims.cmd
+status`: the s19 db: claims, db:deploy and db:migration:273 should be gone after s20's Checkpoint; release any still held.
+- Item 6 (Q50/Q57): drop keep_test_records as required for an ok true, pass false, failed_check rehearsal (259's rule and
+  runner core.ts), and per-object kept sets, children first, with the delete page's sums (retry_run, consume).
+- Item 8 (2.sw3, Q58): rehearsal.test_records as [{object, soql}] and unique expect pick/skip values, in
+  switchboard_run_request_shape_problem and runContract.
+- New SQL under supabase/migrations/_pending_sb3_runpages-w4p_kept_sets.sql with its test
+  supabase/tests/sb3_runpages-w4p/8_kept_sets_test.sql; not queued (s22 numbers, queues and deploys; s23 Checkpoint).
 
-- create: supabase/migrations/NNN_resend_link.sql (the number from number-migration)
-- update: supabase/tests/sb3_runpages-w4p/2_request_contract_test.sql, supabase/tests/sb3_runpages-w4p/7_resend_link_test.sql,
+- create: supabase/migrations/_pending_sb3_runpages-w4p_kept_sets.sql, supabase/tests/sb3_runpages-w4p/8_kept_sets_test.sql
+- update: supabase/functions/switchboard-runner/core.ts, supabase/functions/switchboard-runner/core.test.mjs,
+  src/switchboard/runs/runContract.js, src/switchboard/runs/runContract.test.js, src/switchboard/runs/RunPage.jsx,
+  src/switchboard/runs/RunPage.test.jsx, src/switchboard/runs/simulation.js, src/switchboard/runs/simulation.test.js,
   docs/progress-sb3_runpages-w4p.md
-- delete: supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql
-- deploy: switchboard-runner, mcp, switchboard-run-pages
-- SQL: switchboard_run_links, switchboard_actions, switchboard_run_requests, switchboard_runs, switchboard_run_samples,
-  switchboard_code_reviews, switchboard_settings
-- Estimated run: 30m
+- delete: nothing
+- deploy: nothing
+- SQL: none
+- Estimated run: 30m (to be confirmed against revision 22)
 
 (Earlier, s12c's Checkpoint, now done:) Alex: once test 6 (4e77ce2c…, s12d) reports all_passed (test 5 passed 41/41), and /queue answers 401 without a key
 (checked by Alex, or a curl without -o that he allows), run gitcom, then Checkpoint, with these paths:

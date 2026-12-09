@@ -1,5 +1,5 @@
--- sb3_runpages-w4p 2.rp1 s18b: the resend link, Q49 and the WHERE clause's own words (the resend_link migration,
--- supabase/migrations/_pending_sb3_runpages-w4p_resend_link.sql until it is numbered at s19). Acting as Alex
+-- sb3_runpages-w4p 2.rp1 s18b: the resend link, Q49 and the WHERE clause's own words (migration 273,
+-- supabase/migrations/273_resend_link.sql, numbered at s19). Acting as Alex
 -- (auth.uid() from the JWT claims). Requests, links, actions and runs are made by hand, as in tests 2 and 6.
 -- Covers:
 --   w. switchboard_where_own_clause and the queue: OFFSET, GROUP BY, HAVING, FOR UPDATE, FOR VIEW, FOR REFERENCE,
