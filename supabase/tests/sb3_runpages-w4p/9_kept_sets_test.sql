@@ -10,7 +10,8 @@
 --     it; a correction never drops keep_test_records nor swaps keep_test for delete_test, and keeps keep_test on a
 --     rehearsal rerun; a set recorded after a correction (unlike evidence); preview's two keys, and neither without them;
 --   revision 24: kept_test_records {sandbox, objects: [{object, count}]} in clean-up order; the old {count, sandbox}
---     and every other shape refused; an object outside operation.object and rehearsal.test_records refused; one set
+--     and every other shape refused; an object outside operation.object, the steps' objects (278) and
+--     rehearsal.test_records refused, in 278's words; one set
 --     per object, its position and left_after_stop, the request's own spelling; once per run;
 --   Q50: without keep_test_records, only a stop at the rehearsal is recorded, left_after_stop true; a pass refused;
 --   Q57: switchboard_kept_by_object merges by object across runs, children first, a set from before M2b as the
@@ -216,7 +217,7 @@ begin
       ('kept_not_object_refused', '{"ok": true, "pass": true, "kept_test_records": [4]}'::jsonb, c_shape),
       ('kept_other_sandbox_refused', '{"ok": true, "pass": true, "kept_test_records": {"sandbox": "test-w4p-prod", "objects": [{"object": "Gift__c", "count": 4}]}}'::jsonb, '%not the request''s rehearsal sandbox%'),
       ('kept_other_object_refused', '{"ok": true, "pass": true, "kept_test_records": {"sandbox": "test-w4p-sb", "objects": [{"object": "Gift__c", "count": 1}, {"object": "Contact", "count": 1}]}}'::jsonb,
-        '%Contact is not the request''s operation object or a rehearsal.test_records object%')
+        '%Contact is not the request''s operation object, a step''s object or a rehearsal.test_records object%')
     ) t(name, res, words) loop
       insert into public.switchboard_runs (user_id, action_id, mode, summary, result, finished_at)
       values (c_alex, v_act, 'real', 'test', v_case.res, now()) returning id into v_run;

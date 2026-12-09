@@ -1148,14 +1148,16 @@ export function sfRunReportProblem(body: Record<string, unknown>, kind: SfRunKin
     // As the database: any of the request's rehearsal sandboxes (cold review: not only the first).
     const rehearsals = orgs.filter((o) => isPlain(o) && o.role === "rehearsal" && o.org_type === "sandbox");
     if (rehearsals.length && !rehearsals.some((o) => o.alias === k.sandbox)) return "kept_test_records.sandbox must be the request's rehearsal sandbox.";
-    // Each object is the request's operation.object or a rehearsal.test_records object (case ignored).
+    // Each object is the request's operation.object, one of its operation.steps[].object (2.rp1 s30b: an insert-only
+    // multi, with no operation.object and no rehearsal block) or a rehearsal.test_records object (case ignored).
     if (req) {
       const op = isPlain(req.operation) && typeof req.operation.object === "string" ? [req.operation.object] : [];
+      const steps = isPlain(req.operation) && Array.isArray(req.operation.steps) ? req.operation.steps : [];
       const tr = isPlain(req.rehearsal) && Array.isArray(req.rehearsal.test_records) ? req.rehearsal.test_records : [];
-      const names = [...op, ...tr.filter((t) => isPlain(t) && typeof t.object === "string").map((t) => (t as { object: string }).object)]
-        .map((m) => m.toLowerCase());
+      const named = (list: unknown[]) => list.filter((t) => isPlain(t) && typeof t.object === "string").map((t) => (t as { object: string }).object);
+      const names = [...op, ...named(steps), ...named(tr)].map((m) => m.toLowerCase());
       const bad = (objs as { object: string }[]).find((o) => !names.includes(o.object.toLowerCase()));
-      if (bad) return `kept_test_records: ${bad.object} is not the request's operation object or a rehearsal.test_records object.`;
+      if (bad) return `kept_test_records: ${bad.object} is not the request's operation object, a step's object or a rehearsal.test_records object.`;
     }
   }
   // s38 (O25, 17.13): what a delete's or an upsert's pre-check read, its shape as runContract's readsProblem (the one

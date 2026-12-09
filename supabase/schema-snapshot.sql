@@ -1,4 +1,4 @@
--- schema snapshot 2026-12-09 13:16, through migration 277 (supabase db dump --linked --schema public,platform)
+-- schema snapshot 2026-12-09 13:49, through migration 278 (supabase db dump --linked --schema public,platform)
 
 
 
@@ -12671,8 +12671,14 @@ begin
     raise exception 'switchboard_record_kept_test_records: the TEST records were kept in %, which is not the request''s rehearsal sandbox. Nothing is recorded.', v_kept->>'sandbox'
       using errcode = '23514';
   end if;
-  -- The objects the request's TEST records can be of: operation.object first, then rehearsal.test_records' objects.
+  -- The objects the request's TEST records can be of: operation.object first, then each operation.steps[].object in
+  -- step order (an insert-only multi, which has no operation.object and no rehearsal block), then
+  -- rehearsal.test_records' objects.
   v_names := array_remove(array[v_row.request->'operation'->>'object']
+               || coalesce((select array_agg(s->>'object' order by n)
+                              from jsonb_array_elements(case when jsonb_typeof(v_row.request->'operation'->'steps') = 'array'
+                                                             then v_row.request->'operation'->'steps' else '[]'::jsonb end) with ordinality x(s, n)
+                             where jsonb_typeof(s) = 'object' and jsonb_typeof(s->'object') = 'string'), '{}'::text[])
                || coalesce((select array_agg(t->>'object' order by n)
                               from jsonb_array_elements(case when jsonb_typeof(v_row.request->'rehearsal'->'test_records') = 'array'
                                                              then v_row.request->'rehearsal'->'test_records' else '[]'::jsonb end) with ordinality x(t, n)
@@ -12682,7 +12688,7 @@ begin
    where not exists (select 1 from unnest(v_names) m where lower(m) = lower(o->>'object'))
    order by n limit 1;
   if v_bad is not null then
-    raise exception 'switchboard_record_kept_test_records: % is not the request''s operation object or a rehearsal.test_records object; the TEST records are of those only. Nothing is recorded.', v_bad
+    raise exception 'switchboard_record_kept_test_records: % is not the request''s operation object, a step''s object or a rehearsal.test_records object; the TEST records are of those only. Nothing is recorded.', v_bad
       using errcode = '23514';
   end if;
   v_list := case when jsonb_typeof(v_row.kept_test_records) = 'array' then v_row.kept_test_records else '[]'::jsonb end;
@@ -12709,7 +12715,7 @@ $_$;
 ALTER FUNCTION "public"."switchboard_record_kept_test_records"("p_run_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."switchboard_record_kept_test_records"("p_run_id" "uuid") IS 'Switchboard 3 (s35, O18; 2.rp1 M2b, contract 5 revision 24, Q50, Q57): record the TEST records a finished pre-check run kept or left in its rehearsal sandbox, from that run''s own switchboard_runs row only: result {ok: true, pass: true, or pass: false with failed_check "rehearsal", kept_test_records: {sandbox, objects: [{object, count}]}}, objects 1 to 10 in clean-up order (children first), each once, each the request''s operation.object or a rehearsal.test_records object, count 1 to 999,999,999, sandbox the request''s rehearsal org. Appends one set per object {run_id, run_tag, object, count, sandbox, position, left_after_stop, recorded_at, deleted_by: null} to the request''s kept_test_records, once per run (a repeat returns already true). Without keep_test_records only a stop at the rehearsal is recorded, left_after_stop true (Q50). Refused for ok false or any other FAIL, the old {count, sandbox} or any other shape, another object or sandbox, a run that is not the link''s pre-check or rerun on a base-page precheck request, a plain simulation, and a pretend/real mismatch. Unlike switchboard_record_run_evidence it records on a voided link, an older version and a run finished before a correction: the records are in the sandbox either way. Returns {recorded, already, request_id, kept}, kept the TEST records not yet deleted. Service role only: called by switchboard-runner, before the evidence, after a pre-check''s result.';
+COMMENT ON FUNCTION "public"."switchboard_record_kept_test_records"("p_run_id" "uuid") IS 'Switchboard 3 (s35, O18; 2.rp1 M2b, contract 5 revision 24, Q50, Q57; s30b, an insert-only multi''s steps): record the TEST records a finished pre-check run kept or left in its rehearsal sandbox, from that run''s own switchboard_runs row only: result {ok: true, pass: true, or pass: false with failed_check "rehearsal", kept_test_records: {sandbox, objects: [{object, count}]}}, objects 1 to 10 in clean-up order (children first), each once, each the request''s operation.object, one of its operation.steps[].object or a rehearsal.test_records object, count 1 to 999,999,999, sandbox the request''s rehearsal org. Appends one set per object {run_id, run_tag, object, count, sandbox, position, left_after_stop, recorded_at, deleted_by: null} to the request''s kept_test_records, once per run (a repeat returns already true). Without keep_test_records only a stop at the rehearsal is recorded, left_after_stop true (Q50). Refused for ok false or any other FAIL, the old {count, sandbox} or any other shape, another object or sandbox, a run that is not the link''s pre-check or rerun on a base-page precheck request, a plain simulation, and a pretend/real mismatch. Unlike switchboard_record_run_evidence it records on a voided link, an older version and a run finished before a correction: the records are in the sandbox either way. Returns {recorded, already, request_id, kept}, kept the TEST records not yet deleted. Service role only: called by switchboard-runner, before the evidence, after a pre-check''s result.';
 
 
 
