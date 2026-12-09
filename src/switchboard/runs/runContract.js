@@ -347,7 +347,9 @@ export function whatChanges(r) {
     const objs = deleteObjectsView(r);
     // One object as the operation's own keeps its label; otherwise the objects by_object names, children first.
     const of = objs && !(objs.length === 1 && objs[0].object === r.operation?.object) ? andList(objs.map((x) => x.object)) : obj;
-    return `Deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')} of ${of} that pre-check run ${r.test_data_of?.run_tag ?? '?'} kept in ${targetOrg(r)?.alias ?? '?'}.`;
+    // 2.rp1 s28: kept on purpose, or left after the stop; a mix names each object.
+    const w = deleteLeftWording(r);
+    return `Deletes up to ${n(c.expected)} TEST ${plural(c.expected, 'record')} of ${of} that pre-check run ${r.test_data_of?.run_tag ?? '?'} ${w?.word ?? 'kept'} in ${targetOrg(r)?.alias ?? '?'}${w?.parts ? `: ${w.parts}` : ''}.`;
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `${removalWords(r)} from ${targetOrg(r)?.alias ?? '?'}, which logic run ${r.removal_of?.run_tag ?? '?'} left. No record changes.`;
   switch (o.kind) {
@@ -413,9 +415,11 @@ export function countSentence(r) {
     const e = r.counts?.expected;
     const objs = deleteObjectsView(r);
     // 2.rp1 s27: several objects, each with its count, children first; one object keeps the label form.
-    const of = objs?.length > 1 ? ` (${objs.map((x) => `${n(x.count)} of ${x.object}`).join(', then ')})`
-      : ` of ${objs && objs[0].object !== r.operation?.object ? objs[0].object : objectName(r.operation)}`;
-    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')}${of} in ${targetOrg(r)?.alias ?? '?'}.`;
+    const w = deleteLeftWording(r);
+    // 2.rp1 s28: kept on purpose, or left after the stop, after the objects; a mix names each object.
+    const of = objs?.length > 1 ? ` (${w?.parts ?? objs.map((x) => `${n(x.count)} of ${x.object}`).join(', then ')})`
+      : ` of ${objs && objs[0].object !== r.operation?.object ? objs[0].object : objectName(r.operation)}${w?.parts ? `, ${w.parts},` : ''}`;
+    return `This deletes up to ${n(e)} TEST ${plural(e, 'record')}${of}${w && !w.parts ? ` ${w.word}` : ''} in ${targetOrg(r)?.alias ?? '?'}.`;
   }
   if (r?.page === REMOVE_CLASS_PAGE) return `This removes temporary code from ${targetOrg(r)?.alias ?? '?'}. No record changes.`;
   if (!r || !['dataop', 'undo'].includes(r.page)) return null;
@@ -572,7 +576,11 @@ export function knockOnLines(r) {
 /** "Selected by": diagnosis's words, except a stopped run's undo, which selects only what that run changed (built). */
 export function selectedByText(r) {
   if (r?.page === 'undo' && r.undo_of?.stopped) return `The ${recs(r.undo_of.changed ?? r.counts?.undo_up_to)} the stopped run changed.`;
-  if (r?.page === DELETE_TEST_PAGE) return `The TEST records pre-check run ${r.test_data_of?.run_tag ?? '?'} kept, by the Ids saved on your PC.`;
+  if (r?.page === DELETE_TEST_PAGE) {
+    // 2.rp1 s28: kept on purpose, or left after the stop; a mix names each object.
+    const w = deleteLeftWording(r);
+    return `The TEST records pre-check run ${r.test_data_of?.run_tag ?? '?'} ${w?.word ?? 'kept'}${w?.parts ? ` (${w.parts})` : ''}, by the Ids saved on your PC.`;
+  }
   if (r?.page === REMOVE_CLASS_PAGE) {
     const what = removesClass(r) ? `${className(r)} and its test class${removesFile(r) ? ', and the Id file' : ''}` : 'only its Id file';
     return `What logic run ${r.removal_of?.run_tag ?? '?'} left in production: ${what}.`;
@@ -872,6 +880,48 @@ export function deleteObjectsView(r) {
   if (r?.page !== DELETE_TEST_PAGE) return null;
   const b = r.counts?.by_object;
   return byObjectOk(b) ? b.map(({ object: o, count }) => ({ object: o, count })) : null;
+}
+/**
+ * 2.rp1 s28 (contract 5 revision 24's last sentence): a delete page's objects, children first, each with how many of
+ * its TEST records were kept on purpose and how many were left after the stop, [{object, count, kept, left}], from
+ * request.test_data_sets (the preview's: its pre-check's sets this page deletes). A set from before M2b counts as
+ * operation.object, kept. Null on any other page, or when the preview gave no sets.
+ */
+export function deleteStatesView(r) {
+  if (r?.page !== DELETE_TEST_PAGE || !Array.isArray(r.test_data_sets)) return null;
+  const op = r.operation?.object;
+  const sets = r.test_data_sets.filter((k) => isPlain(k) && wholeCount(k.count));
+  if (!sets.length) return null;
+  const objs = deleteObjectsView(r) ?? (typeof op === 'string' && wholeCount(r.counts?.expected) ? [{ object: op, count: r.counts.expected }] : []);
+  const of = (k) => (typeof k.object === 'string' ? k.object : op);
+  const sum = (o, left) => sets.filter((k) => of(k) === o && (k.left_after_stop === true) === left).reduce((s, k) => s + k.count, 0);
+  // Cold review: a set of an object the page doesn't name, or an object with no set, gives no words (today's).
+  const names = new Set(objs.map((o) => o.object));
+  if (!objs.length || sets.some((k) => !names.has(of(k)))) return null;
+  const out = objs.map((o) => ({ ...o, kept: sum(o.object, false), left: sum(o.object, true) }));
+  return out.every((o) => o.kept + o.left > 0) ? out : null;
+}
+const LEFT_WORDS = 'left after the stop';
+/**
+ * 2.rp1 s28: how a delete page words its records: {word} when every object's were kept ("kept") or every object's
+ * left after the stop; for a mix, word "kept or left after the stop" and parts naming each object (one object: its
+ * two counts). Null when the preview gave no sets (the page then says "kept", as before). One pre-check's sets share
+ * one left_after_stop (keep_test_records never changes on a request), so a mix is a defensive path.
+ */
+export function deleteLeftWording(r) {
+  const states = deleteStatesView(r);
+  if (!states) return null;
+  const state = (o) => (o.left > 0 && o.kept > 0 ? 'mixed' : o.left > 0 ? 'left' : 'kept');
+  const all = [...new Set(states.map(state))];
+  if (all.length === 1 && all[0] !== 'mixed') return { word: all[0] === 'left' ? LEFT_WORDS : 'kept' };
+  const two = (o) => `${n(o.kept)} kept and ${n(o.left)} ${LEFT_WORDS}`;
+  return {
+    word: `kept or ${LEFT_WORDS}`,
+    // Cold review: no brackets inside brackets; an object with both says its two counts after a colon, and then ';'.
+    parts: states.length === 1 ? two(states[0])
+      : states.map((o) => `${n(o.count)} of ${o.object}${state(o) === 'mixed' ? `: ${two(o)}` : ` ${state(o) === 'left' ? LEFT_WORDS : 'kept'}`}`)
+        .join(states.some((o) => state(o) === 'mixed') ? '; then ' : ', then '),
+  };
 }
 const byObjectOk = (b) => Array.isArray(b) && b.length >= 1 && b.length <= 10
   && b.every((x) => isPlain(x) && Object.keys(x).every((y) => y === 'object' || y === 'count') && text(x.object) && wholeCount(x.count))

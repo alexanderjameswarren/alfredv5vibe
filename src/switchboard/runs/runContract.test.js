@@ -7,7 +7,7 @@ import {
   rerunSteps, runRerunsLine, runResentLine, selectedByText, STEPS, statusFromEvidence, notOfferedReason, undoLine, validUntil, whatChanges,
   NO_UNDELETE, NO_DELETE_UNDO, NO_LONGER_OFFERED, retiredKind, NO_DELETE_FIELD_EDIT,
   WRITE_CHECKS, outcomeView, whereTopLevel, whereOwnClause, CHECK_JOBS, checkOutcomeView, checkResultProblem,
-  DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLines, keptByObject, keptBodyOk, deleteObjectsView, stepDef,
+  DELETE_TEST_STEPS, PHASE_HEADERS, deletePageOrgProblem, keptTestLines, keptByObject, keptBodyOk, deleteObjectsView, deleteStatesView, deleteLeftWording, stepDef,
   DELETE_PRECHECK_STEPS, cannotUndoLines, readsProblem, readsView, rerunRequest,
   manifestProblems, manifestShapeProblems, manifestView, orgWord, targetWord, PRECHECK_ORDER, DELETE_RESTORE, knockOnLines,
   precheckCodes, moduleRefusal, isRerunRow, rerunRunRow, ownManifestProblems,
@@ -1139,6 +1139,43 @@ describe('s34 (O24): the delete sandbox test data page', () => {
       expect(countSentence(del({ counts: { expected: 7, by_object: by } }))).toBe('This deletes up to 7 TEST records of Gift (Gift__c) in example-dev1.');
     }
     expect(phaseWord('fail')).toBe('finished: FAIL');
+  });
+  test('2.rp1 s28: kept or left after the stop, from the preview\'s test_data_sets; a mix names each object', () => {
+    const set = (object, count, left, over = {}) => ({ run_id: 'r', object, count, sandbox: 'example-dev1', position: 0, left_after_stop: left, ...over });
+    // No sets from the preview: today's words.
+    expect(deleteLeftWording(del())).toBeNull();
+    expect(deleteStatesView(del({ test_data_sets: [] }))).toBeNull();
+    expect(selectedByText(del())).toBe('The TEST records pre-check run demo-x1y-s3-ef56 kept, by the Ids saved on your PC.');
+    // All kept; a set from before M2b (no object, no flag) is the operation's object, kept.
+    const kept = del({ test_data_sets: [set('Gift__c', 4, false), { run_id: 'o', object: null, count: 3, sandbox: 'example-dev1', position: null, left_after_stop: false }] });
+    expect(deleteStatesView(kept)).toEqual([{ object: 'Gift__c', count: 7, kept: 7, left: 0 }]);
+    expect(countSentence(kept)).toBe('This deletes up to 7 TEST records of Gift (Gift__c) kept in example-dev1.');
+    // All left after the stop.
+    const left = del({ test_data_sets: [set('Gift__c', 7, true)] });
+    expect(countSentence(left)).toBe('This deletes up to 7 TEST records of Gift (Gift__c) left after the stop in example-dev1.');
+    expect(whatChanges(left)).toBe('Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo-x1y-s3-ef56 left after the stop in example-dev1.');
+    expect(selectedByText(left)).toBe('The TEST records pre-check run demo-x1y-s3-ef56 left after the stop, by the Ids saved on your PC.');
+    // One object, a mix: its two counts.
+    const mix = del({ test_data_sets: [set('Gift__c', 4, false), set('Gift__c', 3, true, { run_id: 's' })] });
+    expect(countSentence(mix)).toBe('This deletes up to 7 TEST records of Gift (Gift__c), 4 kept and 3 left after the stop, in example-dev1.');
+    expect(whatChanges(mix)).toBe('Deletes up to 7 TEST records of Gift (Gift__c) that pre-check run demo-x1y-s3-ef56 kept or left after the stop in example-dev1: 4 kept and 3 left after the stop.');
+    expect(selectedByText(mix)).toBe('The TEST records pre-check run demo-x1y-s3-ef56 kept or left after the stop (4 kept and 3 left after the stop), by the Ids saved on your PC.');
+    // Two objects, each its own: named each.
+    const two = del({ counts: { expected: 7, by_object: [{ object: 'Case', count: 3 }, { object: 'Gift__c', count: 4 }] },
+      test_data_sets: [set('Case', 3, true), set('Gift__c', 4, false, { position: 1 })] });
+    expect(countSentence(two)).toBe('This deletes up to 7 TEST records (3 of Case left after the stop, then 4 of Gift__c kept) in example-dev1.');
+    // Another page never has them.
+    expect(deleteStatesView(precheck({ test_data_sets: [set('Gift__c', 4, true)] }))).toBeNull();
+    // Cold review: a set of an object the page doesn't name, or an object with no set: today's words.
+    expect(deleteStatesView(del({ test_data_sets: [set('Gift__c', 4, false), set('Account', 1, true)] }))).toBeNull();
+    expect(deleteStatesView(del({ counts: { expected: 7, by_object: [{ object: 'Case', count: 3 }, { object: 'Gift__c', count: 4 }] },
+      test_data_sets: [set('Gift__c', 4, false)] }))).toBeNull();
+    // Malformed sets are skipped; none left: today's words.
+    expect(deleteStatesView(del({ test_data_sets: [5, { object: 'Gift__c', count: 2.5 }] }))).toBeNull();
+    // A two-object mix: no brackets inside brackets.
+    const mix2 = del({ counts: { expected: 4, by_object: [{ object: 'Gift__c', count: 3 }, { object: 'Account', count: 1 }] },
+      test_data_sets: [set('Gift__c', 1, true), set('Gift__c', 2, false, { run_id: 's' }), set('Account', 1, false, { run_id: 's', position: 1 })] });
+    expect(countSentence(mix2)).toBe('This deletes up to 4 TEST records (3 of Gift__c: 2 kept and 1 left after the stop; then 1 of Account kept) in example-dev1.');
     // s43b: without a label, the API name alone; a label that is the API name, once.
     expect(countSentence({ ...del(), operation: { ...del().operation, object_label: undefined } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');
     expect(countSentence({ ...del(), operation: { ...del().operation, object_label: 'Gift__c' } })).toBe('This deletes up to 7 TEST records of Gift__c in example-dev1.');
